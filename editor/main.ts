@@ -3,7 +3,7 @@
 import "../shared/protocol";
 import type { AgentRow } from "../shared/protocol";
 import { createApi, type SendRequest } from "./api";
-import { openSendSheet, RESUME } from "./send-sheet";
+import { newDesignTarget, openSendSheet, RESUME } from "./send-sheet";
 import { type AgentStatus, mountCanvas } from "./canvas";
 import { pickZip } from "./files";
 import { paintSkeleton } from "./skeleton";
@@ -92,7 +92,11 @@ async function boot(): Promise<void> {
   const side = await orca.storage.get(`side:${ws}`).catch(() => null);
   const api = createApi(ws, request, {
     currentSlug: () => currentSlug,
-    async confirm(req: SendRequest) {
+    async target() {
+      const { rows, workspaceName } = (await request("dc.agents", { ws })) as { rows: AgentRow[]; workspaceName?: string | null };
+      return newDesignTarget(rows, workspaceName ?? null);
+    },
+    async confirm(req: SendRequest, onConfirm?: () => void) {
       const { rows, preferred } = (await request("dc.agents", { ws, ...(req.slug ? { slug: req.slug } : {}) })) as {
         rows: AgentRow[];
         preferred: string | null;
@@ -101,6 +105,7 @@ async function boot(): Promise<void> {
         host: document.querySelector(".dc-root") ?? document.body,
         text: req.text,
         kind: req.kind,
+        ...(onConfirm ? { onConfirm } : {}),
         ...(req.kind === "new" && req.brief ? { summary: req.brief } : {}),
         rows,
         preferred,

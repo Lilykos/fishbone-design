@@ -1,6 +1,6 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
 import { type Anchor, type Comment, type CommentStatus, type DesignKind, isOpen, type MoveStyle, type Rect, type TextTarget } from "../shared/design";
-import { applyTweaksPrompt, commentsPrompt, tweaksPrompt } from "../shared/prompts";
+import { applyTweaksPrompt, commentsPrompt, fixDesignPrompt, tweaksPrompt } from "../shared/prompts";
 import type { RequestKind } from "../shared/protocol";
 import { createKindControl, DEFAULT_KIND, KIND_PLACEHOLDER_KEY, promptKind, type StartKind } from "../shared/kinds";
 import type { ArtboardView, DesignList, DesignSummary, DesignView } from "../shared/views";
@@ -24,7 +24,7 @@ import {
   type TweakValues,
   usesVariable,
 } from "../shared/tweaks";
-import { describeFailure } from "./errors";
+import { describeDesignError, describeFailure } from "./errors";
 import { fileToBase64 } from "./files";
 import { icon, type IconName } from "./icons";
 import {
@@ -43,6 +43,7 @@ import {
   keepCentered,
   labelRoom,
   nextLabelPx,
+  revealRect,
   labelSpaceFor,
   maxRowWidth,
   layoutBoards,
@@ -78,7 +79,11 @@ export interface CanvasApi {
   /** Pins an artboard on the canvas, or with null returns it to the automatic layout. */
   moveArtboard(slug: string, artboardId: string, position: { x: number; y: number } | null): Promise<void>;
   /** Sends a message to the design's agent (Orca: a request file and one line in its terminal). */
-  sendToAgent(text: string, kind?: RequestKind): Promise<void>;
+  sendToAgent(text: string, kind?: RequestKind, onConfirm?: () => void): Promise<void>;
+  /** Where a new design would go, for the New design card; null when it is not known. */
+  sendTarget?(): Promise<string | null>;
+  /** Opens the design's design.json in an editor tab; absent where the host cannot. */
+  openManifest?(slug: string): Promise<void>;
   /** Sets the workspace up for the canvas and asks the agent for a new design. */
   startDesign(brief: string, kind?: DesignKind): Promise<void>;
   /** Gives a design a new title. */
@@ -412,6 +417,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   let popover: { state: Popover; node: HTMLDivElement } | null = null;
   let agentStatus: AgentStatus = null;
   let sending = false;
+  /** True once the person confirmed in the send sheet; before that the Send button keeps its label. */
+  let sendConfirmed = false;
   let sentFlash = false;
   let sentFlashTimer: ReturnType<typeof setTimeout> | null = null;
   /** True once the agent has been seen idle (or working) since the last send: no more "waiting". */
@@ -435,6 +442,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   let expectingNew: Set<string> | null = null;
   let spaceHeld = false;
   let banner: HTMLDivElement | null = null;
+  let unreadable: HTMLDivElement | null = null;
   let empty: HTMLDivElement | null = null;
   let modal: HTMLDivElement | null = null;
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1187,11 +1195,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       const same = [...sideList.querySelectorAll<HTMLElement>(".dc-item")].find((node) => node.dataset.comment === focused);
       (same?.querySelector<HTMLElement>(`.${refocus.split(" ")[0]}`) ?? null)?.focus({ preventScroll: true });
     }
-    if (shown === 0) sideList.append(el("div", "dc-side-empty", t(mode === "comment" ? "noCommentsYetComment" : "noCommentsYet")));
+    if (shown === 0 && design?.manifest) sideList.append(el("div", "dc-side-empty", t(mode === "comment" ? "noCommentsYetComment" : "noCommentsYet")));
     const count = pending().length;
     const running = agentStatus === "running" || agentStatus === "initializing";
     const name = agentName();
-    sendLabel.textContent = sending
+    sendLabel.textContent = sending && sendConfirmed
       ? t("sending")
       : sentFlash
         ? t("sentDone")
@@ -1243,7 +1251,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     // The popover opens when the glide lands, so it does not float over empty canvas on the way; if the
     // person's own input stops the glide, it opens where the view stopped.
     const open = () => openPopover({ kind: "existing", id, boardId: board.view.id, viewport: rect, editing: false });
-    glide(centerOn(view, target, width, height), 240, open, open);
+    // The view moves only when the element is out of sight, and then by the least amount that
+    // brings it in (the side panel is not part of the viewport, so it is already left out).
+    const next = revealRect(view, target, width, height, 48);
+    if (next.x === view.x && next.y === view.y) open();
+    else glide(next, 240, open, open);
   }
 
   // ---- Popover -----------------------------------------------------------------------------
@@ -1341,6 +1353,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     count();
     const cancel = button(t("cancel"), null, onCancel);
     const submit = button(submitLabel, null, () => void go(), "dc-btn dc-primary");
+    // Nothing to add until there is something written.
+    const sync = (): void => {
+      submit.disabled = !area.value.trim();
+    };
+    sync();
+    area.addEventListener("input", sync);
     async function go(): Promise<void> {
       const text = area.value.trim();
       if (!text || submit.disabled) return;
@@ -1349,8 +1367,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       try {
         await onSubmit(text);
       } catch (error) {
-        submit.disabled = false;
         submit.textContent = submitLabel;
+        sync();
         fail(error);
       }
     }
@@ -1508,9 +1526,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const batch = pending();
     if (!slug || batch.length === 0 || sending) return;
     sending = true;
+    sendConfirmed = false;
     renderSide();
     try {
-      await api.sendToAgent(commentsPrompt(slug, design?.manifest ?? null, batch), "comments");
+      await api.sendToAgent(commentsPrompt(slug, design?.manifest ?? null, batch), "comments", () => {
+        sendConfirmed = true;
+        renderSide();
+      });
       await api.markSent(slug, batch.map((comment) => comment.id));
       const sentIds = new Set(batch.map((comment) => comment.id));
       const now = Date.now();
@@ -1631,6 +1653,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   function handleKey(key: string, meta: boolean, shift: boolean): boolean {
+    // Tools, zoom and guides wait until a design is on the canvas.
+    if (!design?.manifest && key !== "Escape" && !(meta && (key === "z" || key === "Z"))) return false;
     if (meta && (key === "=" || key === "+")) zoomStep(1);
     else if (meta && key === "-") zoomStep(-1);
     else if (meta && key === "0") fit();
@@ -2225,6 +2249,68 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     viewport.append(banner);
   }
 
+  /** Where design.json is, to copy when the host can't open it. */
+  async function openManifestFile(): Promise<void> {
+    if (!slug) return;
+    try {
+      if (api.openManifest) {
+        await api.openManifest(slug);
+        return;
+      }
+      const file = `design/${slug}/design.json`;
+      await win?.navigator.clipboard?.writeText(file);
+      toast(t("designJsonPath", { path: file }));
+    } catch (error) {
+      fail(error);
+    }
+  }
+
+  /** The empty state for a design.json that can't be read: the reason in words and two ways forward. */
+  function showUnreadable(raw: string | null): void {
+    if (!raw) {
+      unreadable?.remove();
+      unreadable = null;
+      return;
+    }
+    const reason = describeDesignError(raw);
+    if (unreadable?.dataset.reason === raw) return;
+    unreadable?.remove();
+    unreadable = el("div", "dc-empty dc-unreadable");
+    unreadable.dataset.reason = raw;
+    unreadable.dataset.testid = "design-canvas-unreadable";
+    const card = el("div", "dc-card");
+    const mark = el("span", "dc-banner-icon");
+    mark.innerHTML = icon("alert");
+    const title = el("h2", "", t("cantReadTitle"));
+    const text = el("p", "", reason);
+    text.setAttribute("role", "alert");
+    const row = el("div", "dc-row");
+    const fix = button(t("askAgentFix"), "sparkles", () => void askToFix(reason), "dc-btn dc-primary");
+    row.append(el("span", "dc-spacer"), button(t("openDesignJson"), null, () => void openManifestFile(), "dc-btn"), fix);
+    card.append(mark, title, text, row);
+    unreadable.append(card);
+    viewport.append(unreadable);
+  }
+
+  async function askToFix(reason: string): Promise<void> {
+    if (!slug) return;
+    try {
+      await api.sendToAgent(fixDesignPrompt(slug, reason), "fix");
+    } catch (error) {
+      fail(error);
+    }
+  }
+
+  /** Tools, zoom and the comment hint wait until a design is on the canvas. */
+  function syncLoaded(): void {
+    const loaded = !!design?.manifest;
+    for (const [, node] of tools) node.disabled = !loaded;
+    for (const node of [zoomOut, zoomLabel, zoomIn, fitButton, guidesButton]) node.disabled = !loaded;
+    root.classList.toggle("dc-unloaded", !loaded);
+    // A disabled Comment button must not stay marked on.
+    if (!loaded && mode !== "move") setMode("move");
+  }
+
   function renderPicker(): void {
     const designs = list?.designs ?? [];
     const current = designs.find((summary) => summary.slug === slug);
@@ -2705,6 +2791,18 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (inModal) row.append(el("span", "dc-hint", submitHint()), button(t("cancel"), null, closeModal), submit);
     else row.append(el("span", "dc-hint", submitHint()), button(t("importDesign"), "upload", () => void importFromFile(), "dc-btn dc-ghost"), submit);
     card.append(kinds.node, area, row);
+    if (inModal) {
+      // Where the brief goes, by the same agent choice as the send sheet.
+      const target = el("div", "dc-hint dc-target");
+      target.dataset.testid = "design-canvas-target";
+      row.before(target);
+      void api.sendTarget?.().then(
+        (text) => {
+          target.textContent = text ?? "";
+        },
+        () => {},
+      );
+    }
     setTimeout(() => area.focus(), 0);
     return card;
   }
@@ -2814,6 +2912,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     tweakHoverNames = [];
     sideDecided = false;
     clearBoards();
+    showUnreadable(null);
+    syncLoaded();
     userMoved = false;
     renderPicker();
     renderSide();
@@ -2834,9 +2934,18 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       else maybeFinished();
       // Values the user is still changing win over the saved ones.
       if (!tweakSave && tweaksInFlight === 0) tweakValues = next.tweakValues;
-      showBanner(next.error);
-      if (next.manifest) syncBoards(next);
-      else clearBoards();
+      // A design that can't be read replaces the canvas with an empty state; the poll brings the
+      // canvas back by itself once the file is fixed.
+      if (next.manifest) {
+        showUnreadable(null);
+        showBanner(null);
+        syncBoards(next);
+      } else {
+        showBanner(null);
+        clearBoards();
+        showUnreadable(next.error ?? t("errManifestEmpty"));
+      }
+      syncLoaded();
       refreshComments();
       renderTweaks();
       if (!sideDecided) {
@@ -3177,6 +3286,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   void side.offsetWidth;
   side.style.transition = "";
   renderSide();
+  syncLoaded();
   applyView();
   void tick();
   // Orca pushes changes (refresh); the poll is only a safety net.

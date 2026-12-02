@@ -51,6 +51,32 @@ export function sheetModel(rows: readonly AgentRow[], preferred: string | null):
   return { options, selected, canSend: selected !== null, offerLaunch: options.length === 0, resume };
 }
 
+/** The name of the agent a model preselects, for the line that says where a request goes. */
+function pickedName(model: SheetModel, rows: readonly AgentRow[], terminalId: string | null): string | null {
+  if (!terminalId) return null;
+  if (terminalId === RESUME && model.resume) return capitalised(model.resume);
+  const row = rows.find((candidate) => candidate.terminalId === terminalId);
+  return row ? (row.title ?? row.agent ?? null) : null;
+}
+
+/** Where a request goes, in words: the first line of the send sheet. */
+export function sendLead(model: SheetModel, rows: readonly AgentRow[], terminalId: string | null): string {
+  if (model.offerLaunch) return t("sendSheetLeadNew", { agent: "Claude" });
+  if (terminalId === RESUME && model.resume) return t("sendSheetLeadResume", { agent: capitalised(model.resume) });
+  const name = pickedName(model, rows, terminalId);
+  return name ? t("sendSheetLead", { agent: name }) : t("sendSheetLeadChoose");
+}
+
+/** Where a new design goes, for the New design card: the same agent choice as the send sheet. */
+export function newDesignTarget(rows: readonly AgentRow[], workspaceName: string | null): string {
+  const model = sheetModel(rows, null);
+  const where = workspaceName ?? "";
+  if (model.offerLaunch) return workspaceName ? t("newDesignTargetNew", { agent: "Claude", workspace: where }) : t("sendSheetLeadNew", { agent: "Claude" });
+  const name = pickedName(model, rows, model.selected);
+  if (name) return t("sendSheetLead", { agent: name });
+  return t("newDesignTargetChoose");
+}
+
 /** Whether the sheet may close: not while it is sending or starting an agent (that would lose track of it). */
 export function sheetState(): { busy: boolean; requestClose(): boolean } {
   return {
@@ -68,6 +94,8 @@ export interface SheetOptions {
   kind?: RequestKind;
   /** The person's own words, shown in place of `text` (the full request sits behind a disclosure). */
   summary?: string;
+  /** Called once the person confirms in the sheet, as the send or launch starts. */
+  onConfirm?(): void;
   rows: readonly AgentRow[];
   preferred: string | null;
   onSend(terminalId: string): Promise<void>;
@@ -78,6 +106,7 @@ const TITLES: Record<RequestKind, string> = {
   comments: "sendSheetTitleComments",
   tweaks: "sendSheetTitleTweaks",
   "apply-tweaks": "sendSheetTitleApplyTweaks",
+  fix: "sendSheetTitleFix",
   new: "sendSheetTitleBrief",
 };
 
@@ -121,7 +150,7 @@ export function openSendSheet(options: SheetOptions): Promise<boolean> {
 
     const title = el("h3", "", t(TITLES[options.kind ?? "comments"]));
     title.id = "dc-sheet-title";
-    const subline = el("div", "dc-hint");
+    const subline = el("div", "dc-lead");
     const queued = el("div", "dc-hint", t("sendSheetBusy"));
     // Always in the DOM, so a screen reader announces the error when it is filled in.
     const error = el("div", "dc-error");
@@ -134,7 +163,10 @@ export function openSendSheet(options: SheetOptions): Promise<boolean> {
       full.append(el("summary", "", t("sendSheetFull")), el("pre", "", options.text));
       sheet.append(full);
     } else sheet.append(el("pre", "", options.text));
-    sheet.append(el("div", "dc-hint", t("sendSheetHint")), queued, error);
+    // The file-path explanation is for the curious: plain words, behind a disclosure.
+    const how = el("details", "dc-how");
+    how.append(el("summary", "", t("sendSheetHow")), el("p", "", t("sendSheetHint")));
+    sheet.append(how, queued, error);
     const row = el("div", "dc-row");
     const cancel = button(t("cancel"), null, () => close(false));
 
@@ -142,6 +174,7 @@ export function openSendSheet(options: SheetOptions): Promise<boolean> {
     // still delivered would be sent again. The sheet takes focus while it waits, so Tab stays inside.
     // On failure the message sits above the buttons and focus goes back to the button.
     const run = async (control: HTMLButtonElement, busyLabel: string, select: HTMLSelectElement | null, action: () => Promise<void>) => {
+      options.onConfirm?.();
       const idle = showBusy(control, busyLabel);
       control.disabled = true;
       cancel.disabled = true;
@@ -167,7 +200,8 @@ export function openSendSheet(options: SheetOptions): Promise<boolean> {
     };
 
     if (model.offerLaunch) {
-      row.append(el("span", "dc-hint", t("sendSheetNoAgent")), el("span", "dc-spacer"), cancel);
+      subline.textContent = sendLead(model, options.rows, null);
+      row.append(el("span", "dc-spacer"), cancel);
       const launch = button(t("sendSheetLaunch"), "sparkles", () => void run(launch, t("sendSheetStarting"), null, () => options.onLaunch("claude")), "dc-btn dc-primary");
       row.append(launch);
     } else {
@@ -183,8 +217,7 @@ export function openSendSheet(options: SheetOptions): Promise<boolean> {
       const update = () => {
         const picked = options.rows.find((candidate) => candidate.terminalId === select.value);
         send.disabled = !select.value;
-        const target = select.value === RESUME && model.resume ? capitalised(model.resume) : (picked?.title ?? picked?.agent);
-        subline.textContent = select.value && target ? t("sendSheetGoesTo", { agent: target }) : "";
+        subline.textContent = sendLead(model, options.rows, select.value || null);
         queued.hidden = picked?.state !== "working";
       };
       select.addEventListener("change", update);

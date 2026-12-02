@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { COLUMN_GAP, fitLabel, fitView, fitBoardLabel, groupHeadings, keepCenter, nextLabelPx, keepCentered, labelRoom, labelSpaceFor, layoutBoards, maxRowWidth, type BoardSize } from './layout.ts'
+import { COLUMN_GAP, fitLabel, fitView, fitBoardLabel, groupHeadings, keepCenter, nextLabelPx, keepCentered, labelRoom, labelSpaceFor, layoutBoards, maxRowWidth, revealRect, type BoardSize } from './layout.ts'
 
 const boards = (n: number, width: number, group?: string, prefix = 'b'): BoardSize[] =>
   Array.from({ length: n }, (_, i) => ({ id: `${prefix}${i}`, width, height: 900, ...(group ? { group } : {}) }))
@@ -174,4 +174,13 @@ test('a tall single artboard fits its width and is top-aligned instead of croppe
   const view = fitView({ x: 0, y: 0, width: 1440, height: 20_000 }, 1000, 800)
   assert.ok(Math.abs(view.zoom - 904 / 1440) < 1e-9, `zoom ${view.zoom}`)
   assert.equal(view.y, 48)
+})
+
+test('revealRect leaves a visible rect alone and pans by the least amount otherwise', () => {
+  const view = { x: 0, y: 0, zoom: 1 }
+  assert.deepEqual(revealRect(view, { x: 100, y: 100, width: 50, height: 20 }, 800, 600), view)
+  // Below the fold: scrolled just far enough to leave a 48 px margin under it.
+  assert.deepEqual(revealRect(view, { x: 100, y: 700, width: 50, height: 20 }, 800, 600), { x: 0, y: -168, zoom: 1 })
+  // Left of the view: brought to the margin.
+  assert.deepEqual(revealRect({ x: -300, y: 0, zoom: 1 }, { x: 100, y: 100, width: 50, height: 20 }, 800, 600), { x: -52, y: 0, zoom: 1 })
 })

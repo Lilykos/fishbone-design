@@ -89,6 +89,17 @@ test('with two agents and none recorded, Send is disabled until one is chosen', 
   assert.equal(sent, 'b')
 })
 
+test('the sheet leads with where it goes, and the explanation is plain words behind a disclosure', async () => {
+  const pending = open({ rows: [], text: 'Read design/x/.requests/a.md' })
+  assert.equal(host.querySelector('.dc-lead')?.textContent, 'Send to Claude · new terminal')
+  const how = host.querySelector('details.dc-how')!
+  assert.equal(how.querySelector('summary')?.textContent, 'How this is sent')
+  assert.equal(how.querySelector('pre'), null, 'no monospace in the explanation')
+  assert.equal(how.hasAttribute('open'), false)
+  byLabel('Cancel').click()
+  await pending
+})
+
 test('with no agent, only Start Claude is offered', async () => {
   let launched = ''
   const pending = open({
