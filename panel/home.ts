@@ -26,11 +26,28 @@ select { min-width: 0; flex: 1; height: 28px; border: 1px solid var(--orca-input
 .btn:disabled { opacity: .5; cursor: default; }
 .hint { color: var(--orca-muted-foreground); font-size: 12px; }
 .error { color: var(--orca-destructive); font-size: 12px; margin-top: 6px; }
-.list { display: grid; gap: 10px; }
+.head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 16px 0 8px; }
+.head h2 { margin: 0; }
+.views { display: flex; gap: 2px; }
+.views button { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 5px;
+  background: transparent; color: var(--orca-muted-foreground); cursor: pointer; }
+.views button:hover { color: var(--orca-foreground); }
+.views button[aria-pressed="true"] { background: var(--orca-muted); color: var(--orca-foreground); border-color: var(--orca-border); }
+.views button:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 1px; }
+.views svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.list.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.list.rows { display: block; }
 .design { display: block; width: 100%; text-align: left; padding: 0; border: 1px solid var(--orca-border); border-radius: var(--orca-radius, 8px); overflow: hidden;
   background: var(--orca-card); color: inherit; font: inherit; cursor: pointer; }
-.design:hover { border-color: var(--orca-ring); }
-.thumb { position: relative; overflow: hidden; background: var(--orca-muted); height: 150px; pointer-events: none; }
+.grid .design:hover { border-color: var(--orca-ring); }
+.rows .design { display: flex; align-items: center; gap: 10px; border: 0; border-top: 1px solid var(--orca-border); border-radius: 0; padding: 8px 6px; background: transparent; }
+.rows .design:first-child { border-top-color: transparent; }
+.rows .design:hover { background: var(--orca-muted); }
+.thumb { position: relative; overflow: hidden; background: var(--orca-muted); pointer-events: none; }
+.grid .thumb { height: 110px; }
+.rows .thumb { flex: none; width: 72px; height: 46px; border-radius: 4px; }
+.rows .meta { flex: 1; min-width: 0; padding: 0; }
+.rows .meta b, .rows .meta .hint { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thumb iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; }
 .meta { padding: 8px 10px; }
 .meta b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -209,6 +226,63 @@ startCard.append(tabs, sub, brief, optionsRow, actionsRow, message, picker);
 const list = el("div", "list");
 const empty = el("div", "hint", "No designs yet. Describe one above, or open a workspace's canvas with Design: Open canvas.");
 
+// The view: "grid" cards or "list" rows. Remembered in plugin storage; a failed read or write keeps the default.
+type View = "grid" | "list";
+let view: View = "grid";
+
+async function readView(): Promise<View> {
+  try {
+    const stored = await orca.storage.get("home:view");
+    if (stored === "grid" || stored === "list") return stored;
+  } catch {
+    // Storage is optional: the panel renders with the default view.
+  }
+  return "grid";
+}
+
+async function writeView(next: View): Promise<void> {
+  try {
+    await orca.storage.set("home:view", next);
+  } catch {
+    // The choice just isn't remembered next time.
+  }
+}
+
+const VIEW_ICONS: Record<View, string> = {
+  grid: '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>',
+  list: '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2 4h12M2 8h12M2 12h12"/></svg>',
+};
+const viewButtons: HTMLButtonElement[] = [];
+const viewSwitch = el("div", "views");
+viewSwitch.setAttribute("role", "group");
+viewSwitch.setAttribute("aria-label", "Recent view");
+for (const name of ["grid", "list"] as const) {
+  const label = name === "grid" ? "Grid view" : "List view";
+  const button = el("button");
+  button.type = "button";
+  button.dataset.view = name;
+  button.title = label;
+  button.setAttribute("aria-label", label);
+  button.innerHTML = VIEW_ICONS[name];
+  button.addEventListener("click", () => setView(name));
+  viewButtons.push(button);
+  viewSwitch.append(button);
+}
+const head = el("div", "head");
+head.append(el("h2", "", "Recent"), viewSwitch);
+
+function syncViews(): void {
+  for (const button of viewButtons) button.setAttribute("aria-pressed", String(button.dataset.view === view));
+}
+
+function setView(next: View): void {
+  if (next === view) return;
+  view = next;
+  syncViews();
+  renderList();
+  void writeView(next);
+}
+
 const observer = new IntersectionObserver((entries) => {
   for (const entry of entries) {
     if (!entry.isIntersecting) continue;
@@ -219,17 +293,63 @@ const observer = new IntersectionObserver((entries) => {
   }
 });
 
+type Cover = { text: string; width: number };
+// Fetched cover HTML, keyed by design and update time: a view switch re-renders the list but never downloads a cover twice.
+const covers = new Map<string, Promise<Cover | null>>();
+const coverKey = (design: HomeDesign): string => `${design.ws}/${design.slug}/${design.updatedAt}`;
+
+function fetchCover(ws: string, slug: string, key: string): Promise<Cover | null> {
+  let cover = covers.get(key);
+  if (!cover) {
+    cover = readChunks((offset) => request("dc.cover", { ws, slug, offset })).then(({ text, last }) => (text && last.width ? { text, width: last.width } : null));
+    covers.set(key, cover);
+    // A cover that failed or came back empty is forgotten, so the next render asks again.
+    cover.then(
+      (found) => {
+        if (!found) covers.delete(key);
+      },
+      () => covers.delete(key),
+    );
+  }
+  return cover;
+}
+
+/** Sizes a thumbnail's frame to its box: scaled to fit the width, centred, as tall as the box once scaled. */
+function placeFrame(frame: HTMLIFrameElement, thumb: HTMLElement): void {
+  const width = Number(frame.dataset.width);
+  // A hidden thumbnail has no width to scale to; it is placed when the list resizes after it shows.
+  if (!width || thumb.clientWidth === 0) return;
+  // Fix #21: a narrow artboard is never scaled up; it is centred on the muted thumbnail background.
+  const scale = Math.min(1, thumb.clientWidth / width);
+  frame.style.width = `${width}px`;
+  // The frame is as tall as the thumbnail's box once scaled, so it fits a grid card and a list row alike.
+  frame.style.height = `${Math.ceil(thumb.clientHeight / scale)}px`;
+  frame.style.left = `${Math.max(0, (thumb.clientWidth - width * scale) / 2)}px`;
+  frame.style.transform = `scale(${scale})`;
+}
+
+// The grid's columns stretch as the sidebar resizes, so every loaded frame is placed again from its box (one pass per frame).
+let placing: number | null = null;
+const resizes = new ResizeObserver(() => {
+  if (placing !== null) return;
+  placing = requestAnimationFrame(() => {
+    placing = null;
+    for (const frame of list.querySelectorAll<HTMLIFrameElement>(".thumb > iframe")) placeFrame(frame, frame.parentElement as HTMLElement);
+  });
+});
+
 async function loadCover(thumb: HTMLElement): Promise<void> {
-  const { ws, slug } = thumb.dataset;
-  if (!ws || !slug) return;
+  const { ws, slug, key } = thumb.dataset;
+  if (!ws || !slug || !key) return;
   // Hidden: observe it again and load the cover when it shows, before any download.
   if (thumb.clientWidth === 0) {
     observer.observe(thumb);
     return;
   }
   try {
-    const { text, last } = await readChunks((offset) => request("dc.cover", { ws, slug, offset }));
-    if (!text || !last.width) return;
+    const cover = await fetchCover(ws, slug, key);
+    // The list was re-rendered (a view switch) while the cover loaded: the new thumbnail builds its own frame.
+    if (!cover || !thumb.isConnected) return;
     if (thumb.clientWidth === 0) {
       // Hidden while the cover loaded: observe it again and build the frame when it shows.
       observer.observe(thumb);
@@ -239,14 +359,10 @@ async function loadCover(thumb: HTMLElement): Promise<void> {
     frame.setAttribute("sandbox", "allow-scripts");
     frame.setAttribute("scrolling", "no");
     frame.tabIndex = -1;
-    // Fix #21: a narrow artboard is never scaled up; it is centred on the muted thumbnail background.
-    const scale = Math.min(1, thumb.clientWidth / last.width);
-    frame.style.width = `${last.width}px`;
-    frame.style.height = `${Math.ceil(150 / scale)}px`;
-    frame.style.left = `${Math.max(0, (thumb.clientWidth - last.width * scale) / 2)}px`;
-    frame.style.transform = `scale(${scale})`;
+    frame.dataset.width = String(cover.width);
+    placeFrame(frame, thumb);
     // A thumbnail never scrolls.
-    frame.srcdoc = buildSrcdoc(text).replace(/<\/head>/i, "<style>html,body{overflow:hidden!important}</style></head>");
+    frame.srcdoc = buildSrcdoc(cover.text).replace(/<\/head>/i, "<style>html,body{overflow:hidden!important}</style></head>");
     thumb.append(frame);
   } catch {
     // A design whose cover can't be read still opens.
@@ -254,7 +370,13 @@ async function loadCover(thumb: HTMLElement): Promise<void> {
 }
 
 function renderList(): void {
+  list.className = `list ${view === "list" ? "rows" : "grid"}`;
   list.textContent = "";
+  // Every thumbnail is replaced here, so the observer watches only the new ones.
+  observer.disconnect();
+  // Covers of designs that are gone or have changed since are dropped.
+  const live = new Set(designs.map(coverKey));
+  for (const key of covers.keys()) if (!live.has(key)) covers.delete(key);
   if (designs.length === 0) list.append(empty);
   for (const design of designs) {
     const card = el("button", "design");
@@ -262,6 +384,7 @@ function renderList(): void {
     const thumb = el("div", "thumb");
     thumb.dataset.ws = design.ws;
     thumb.dataset.slug = design.slug;
+    thumb.dataset.key = coverKey(design);
     const meta = el("div", "meta");
     meta.append(el("b", "", design.title), el("span", "hint", `${design.project ?? design.workspaceName} · ${ago(design.updatedAt)}${design.openComments ? ` · ${design.openComments} open` : ""}`));
     card.append(thumb, meta);
@@ -290,13 +413,16 @@ async function refresh(): Promise<void> {
   }
 }
 
+// The empty hint waits for the first answer: until then the list has nothing to show.
+let loaded = false;
 async function loadHome(): Promise<void> {
   const home = await request("dc.home", {});
   workspaces = home.workspaces;
   const changed = JSON.stringify(home.designs.map((d: HomeDesign) => [d.ws, d.slug, d.updatedAt])) !== JSON.stringify(designs.map((d) => [d.ws, d.slug, d.updatedAt]));
   designs = home.designs;
   renderWorkspaces();
-  if (changed) renderList();
+  if (changed || !loaded) renderList();
+  loaded = true;
 }
 
 /** Fix #11: the focused workspace, else the one the panel last used; null otherwise. */
@@ -311,7 +437,11 @@ async function initialWorkspace(): Promise<string | null> {
   return typeof last === "string" ? last : null;
 }
 
-document.body.append(startCard, el("h2", "", "Recent"), list);
+// The saved view is read before the first render, so the list never flashes the other layout.
+view = await readView();
+syncViews();
+document.body.append(startCard, head, list);
+resizes.observe(list);
 renderTabs();
 syncActions();
 chosenWs = await initialWorkspace();
