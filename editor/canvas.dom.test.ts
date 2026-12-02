@@ -355,3 +355,47 @@ test('the first paint names the last design and shows a loading line, before the
     dom.close()
   }
 })
+
+const phones = (n: number) => Array.from({ length: n }, (_, i) => ({
+  id: `p${i}`, title: `Onboarding step ${i + 1}`, file: `p${i}.html`, width: 390, height: 600, html: '<p>x</p>', error: null,
+  version: `v${i}`, source: `s${i}`, group: i < n - 2 ? 'Phones' : 'Desktops',
+}))
+
+test('narrow boards keep a readable label, and the group is a heading above its row, not in the label', async () => {
+  const c = await mount({ artboards: phones(10) })
+  await c.settle(100)
+  for (const node of c.$$('.dc-board-name')) {
+    // Either enough of the title, or only the board's number when there is no room for it.
+    assert.ok(node.textContent!.startsWith('Onboard') || /^\d+$/.test(node.textContent!), `"${node.textContent}"`)
+  }
+  assert.deepEqual(c.$$('.dc-group-head').map((node) => node.textContent), ['Phones · 8', 'Desktops · 2'])
+  // The tooltip still names the group.
+  assert.ok(c.$('.dc-board-label')!.title.includes('Phones'))
+})
+
+test('double-clicking a board label, or Enter on it, glides to that board at 100%', async () => {
+  const c = await mount({ artboards: phones(10) })
+  await c.settle(100)
+  const start = parseInt(zoom(c)!)
+  assert.ok(start < 50, `fit zoom ${start}`)
+  const label = c.$$('.dc-board-label')[3]!
+  label.dispatchEvent(new c.dom.win.MouseEvent('dblclick', { bubbles: true }) as unknown as Event)
+  await c.settle(500)
+  assert.equal(zoom(c), '100%')
+  click(c.byName('Fit to window (⌘/Ctrl+0)'))
+  await c.settle(400)
+  assert.equal(parseInt(zoom(c)!), start)
+  press(c, c.$$('.dc-board-name')[5]!, 'Enter')
+  await c.settle(500)
+  assert.equal(zoom(c), '100%')
+})
+
+test('entering Preview from a small fit zoom glides to the first board', async () => {
+  const c = await mount({ artboards: phones(10) })
+  await c.settle(100)
+  assert.ok(parseInt(zoom(c)!) < 50)
+  press(c, c.root, 'p')
+  await c.settle(500)
+  assert.equal(c.root.dataset.mode, 'preview')
+  assert.equal(zoom(c), '100%')
+})

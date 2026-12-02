@@ -1,5 +1,5 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
-import { type Anchor, type Comment, type CommentStatus, type DesignKind, isOpen, type MoveStyle, type TextTarget } from "../shared/design";
+import { type Anchor, type Comment, type CommentStatus, type DesignKind, isOpen, type MoveStyle, type Rect, type TextTarget } from "../shared/design";
 import { applyTweaksPrompt, commentsPrompt, tweaksPrompt } from "../shared/prompts";
 import type { RequestKind } from "../shared/protocol";
 import { createKindControl, DEFAULT_KIND, KIND_PLACEHOLDER_KEY, promptKind, type StartKind } from "../shared/kinds";
@@ -28,14 +28,21 @@ import { describeFailure } from "./errors";
 import { fileToBase64 } from "./files";
 import { icon, type IconName } from "./icons";
 import {
+  type BoardSize,
   bounds,
   centerOn,
   DEFAULT_PAGE_HEIGHT,
   LABEL_GAP,
+  LABEL_HEIGHT,
   type FittedLabel,
+  fitBoardLabel,
+  type GroupHeading,
   fitLabel,
   fitView,
-  keepCenter,
+  groupHeadings,
+  keepCentered,
+  labelRoom,
+  nextLabelPx,
   labelSpaceFor,
   maxRowWidth,
   layoutBoards,
@@ -129,7 +136,6 @@ interface LabelNodes {
   /** On the label: how many elements of this page the hovered tweak drives. */
   badge: HTMLSpanElement;
   size: HTMLSpanElement;
-  group: HTMLSpanElement;
 }
 
 interface Board {
@@ -566,8 +572,35 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     viewport.style.backgroundSize = `${dots}px ${dots}px`;
     viewport.style.backgroundPosition = `${view.x}px ${view.y}px`;
     for (const board of boards.values()) board.label.style.transform = `scale(${1 / view.zoom})`;
+    placeHeadings();
     queueLabels();
     positionPopover();
+  }
+
+  /** Group headings: drawn at a constant size on screen, never wider than the room before the next heading in the row. */
+  let headings: Array<{ node: HTMLElement; at: GroupHeading }> = [];
+  function placeHeadings(): void {
+    for (const { node, at } of headings) {
+      node.style.transform = `scale(${1 / view.zoom})`;
+      let next: number | undefined;
+      for (const other of headings) if (other.at !== at && Math.abs(other.at.y - at.y) < 1 && other.at.x > at.x && (next === undefined || other.at.x < next)) next = other.at.x;
+      node.style.maxWidth = next === undefined ? "" : `${Math.max(48, (next - at.x) * view.zoom - LABEL_GAP)}px`;
+    }
+  }
+
+  function renderHeadings(sizes: BoardSize[], placed: Placed[], space: number): void {
+    for (const { node } of headings) node.remove();
+    headings = groupHeadings(sizes, placed, space).map((at) => {
+      const node = el("div", "dc-group-head");
+      node.textContent = `${at.group} · ${at.count}`;
+      node.title = node.textContent;
+      // The heading's bottom edge sits one label space above its row, where the board labels start.
+      node.style.left = `${at.x}px`;
+      node.style.top = `${at.y + space - 20}px`;
+      world.append(node);
+      return { node, at };
+    });
+    placeHeadings();
   }
 
   function setView(next: View, byUser: boolean): void {
@@ -665,7 +698,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   function contentBounds() {
-    return bounds([...boards.values()].flatMap((board) => (board.placed ? [board.placed] : [])));
+    const rects: Rect[] = [...boards.values()].flatMap((board) => (board.placed ? [board.placed] : []));
+    // The headings sit above the labels, so the content reaches up to them (bounds adds the label height itself).
+    for (const { at } of headings) rects.push({ x: at.x, y: at.y + LABEL_HEIGHT, width: 1, height: 1 });
+    return bounds(rects);
   }
 
   function fit(): void {
@@ -710,6 +746,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       }));
     const { width: vw, height: vh } = viewportSize();
     const placed = layoutBoards(boardSizes, maxRowWidth(boardSizes, vw > 0 && vh > 0 ? vw / vh : undefined), laidOutSpace);
+    renderHeadings(boardSizes, placed, laidOutSpace);
     for (const rect of placed) {
       const board = boards.get(rect.id);
       if (!board) continue;
@@ -753,7 +790,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const reloadText = el("span", "");
     reload.append(reloadIcon, reloadText);
     const badge = el("span", "dc-count");
-    return { name, status, statusText, reload, reloadIcon, reloadText, badge, size: el("span", ""), group: el("span", "") };
+    return { name, status, statusText, reload, reloadIcon, reloadText, badge, size: el("span", "") };
+  }
+
+  function placedNow(): Placed[] {
+    return [...boards.values()].flatMap((board) => (board.placed ? [board.placed] : []));
   }
 
   function boardLabel(board: Board, measure = labelMeasurer()): void {
@@ -764,10 +805,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       : board.cropped
         ? `${artboard.width} × ${t("heightCapped")} · ${t("cropped")}`
         : `${artboard.width}`;
-    const index = design?.artboards.findIndex((candidate) => candidate.id === artboard.id) ?? -1;
     const onScreen = artboard.width * view.zoom;
     const numberOnly = onScreen < NUMBER_ONLY_PX;
-    // Orca: the label never paints wider than its artboard on screen, and the tooltip always names every part.
+    // Orca: the tooltip always names every part, group included (the group is drawn as a heading above its row).
     board.label.title = [artboard.title, size, group].filter(Boolean).join(" · ");
     const stuck = board.view.html === null ? "broken" : board.stalled ? "stalled" : null;
     const statusText = t(stuck === "broken" ? "boardUnreadable" : "boardNotResponding");
@@ -775,28 +815,31 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     // The status takes its width before the title is fitted; when it does not fit, or the artboard is too small for words, only the alert icon shows.
     const fullStatus = stuck ? LABEL_GAP + STATUS_ICON_PX + 6 + measure(statusText) + LABEL_GAP + measure(reloadLabel) + STATUS_CHROME_PX : 0;
     const reserved = (board.tweakCounts ? BADGE_SPACE : 0) + (mode === "move" ? GRIP_SPACE : 0);
-    const room = Math.max(24, onScreen - reserved - LABEL_PAD);
+    // Orca: a label takes at least LABEL_MIN_PX, overflowing into the gap, but stops short of the next label in its row.
+    const room = Math.max(0, labelRoom(onScreen, nextLabelPx(placedNow(), artboard.id, view.zoom)) - reserved - LABEL_PAD);
     const statusShape = stuck ? (numberOnly || fullStatus > room ? "icon" : "full") : null;
     let nameText: string;
     let showSize = false;
-    let showGroup = false;
+    let hideName = false;
     if (statusShape === "icon") {
       nameText = artboard.title;
-    } else if (numberOnly && index >= 0) {
-      nameText = String(index + 1);
     } else {
-      const fitted = fitLabel(
-        { title: artboard.title, size, ...(group ? { group } : {}) },
+      const index = design?.artboards.findIndex((candidate) => candidate.id === artboard.id) ?? -1;
+      const fitted = fitBoardLabel(
+        { title: artboard.title, size },
         statusShape === "full" ? room - fullStatus : room,
         measure,
+        String(index + 1),
       );
-      nameText = fitted.title;
-      showSize = fitted.size;
-      showGroup = fitted.group;
+      // Too little room for the title: only the board's number; too little for that: nothing, but the label stays focusable.
+      nameText = fitted.mode === "text" ? fitted.title : fitted.mode === "number" ? String(index + 1) : artboard.title;
+      showSize = fitted.mode === "text" && fitted.size;
+      hideName = fitted.mode === "hidden";
     }
     nodes.name.textContent = nameText;
     nodes.name.setAttribute("aria-label", artboard.title);
-    nodes.name.classList.toggle("dc-sr", statusShape === "icon");
+    nodes.name.classList.toggle("dc-sr", statusShape === "icon" || hideName);
+    board.label.classList.toggle("dc-label-off", hideName && !stuck);
     nodes.status.hidden = statusShape !== "full";
     nodes.status.classList.toggle("dc-broken", stuck === "broken");
     nodes.statusText.textContent = statusText;
@@ -818,8 +861,6 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
     nodes.size.hidden = !showSize;
     nodes.size.textContent = size;
-    nodes.group.hidden = !showGroup || !group;
-    nodes.group.textContent = group ?? "";
     board.labelZoom = view.zoom;
   }
 
@@ -940,7 +981,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     wrap.dataset.board = artboard.id;
     const label = el("div", "dc-board-label");
     const nodes = buildLabelNodes();
-    label.append(nodes.name, nodes.status, nodes.reload, nodes.badge, nodes.size, nodes.group);
+    label.append(nodes.name, nodes.status, nodes.reload, nodes.badge, nodes.size);
     const loading = el("div", "dc-board-loading");
     loading.setAttribute("aria-hidden", "true");
     wrap.append(label, loading);
@@ -969,6 +1010,17 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     // The name is the focus target: Enter and Space both click it (detail 0), a mouse press already focuses the board.
     nodes.name.addEventListener("click", (event) => {
       if (event.detail === 0) focusBoard(artboard.id);
+    });
+    // Orca: double-click the label, or Enter on it, goes to that board at 100% (or fitted to it when it is bigger).
+    label.addEventListener("dblclick", (event) => {
+      if ((event.target as HTMLElement).closest("button.dc-board-reload")) return;
+      zoomToBoard(artboard.id);
+    });
+    nodes.name.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      event.stopPropagation();
+      zoomToBoard(artboard.id);
     });
     // The Reload button is not the drag handle, so its press does not start a drag.
     nodes.reload.addEventListener("pointerdown", (event) => event.stopPropagation());
@@ -1015,6 +1067,15 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     glide(centerOn(view, top, width, height));
     // The ring starts to fade at 1300 ms and is gone by 1600 ms (styles.ts sets the 300 ms fade).
     setTimeout(() => board.wrap.classList.remove("dc-focus"), 1300);
+  }
+
+  /** Glides to one artboard at 100%, or fitted to the viewport when it does not fit at 100%. */
+  function zoomToBoard(boardId: string): void {
+    const board = boards.get(boardId);
+    if (!board?.placed) return;
+    const { width, height } = viewportSize();
+    const { x, y, width: w, height: h } = board.placed;
+    glide(fitView({ x, y: y - LABEL_HEIGHT, width: w, height: h + LABEL_HEIGHT }, width, height));
   }
 
   // ---- Pins and comments -------------------------------------------------------------------
@@ -1477,8 +1538,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   // ---- Modes -------------------------------------------------------------------------------
 
+  /** Where the pointer last was over the canvas, for the board Preview starts on. */
+  let pointer: { x: number; y: number } | null = null;
+
   function setMode(next: CanvasMode): void {
     const wasMove = mode === "move";
+    const enteringPreview = next === "preview" && mode !== "preview";
+    if (enteringPreview) previewZoom();
     mode = next;
     root.dataset.mode = mode;
     // The move grip takes room in each label, so the labels are fitted again.
@@ -1525,6 +1591,24 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const open = sideManual ?? (wide && comments_ + tweaks_ > 0);
     if (!open) return setSide(null);
     setSide(comments_ === 0 && tweaks_ > 0 ? "tweaks" : tweaks_ === 0 ? "comments" : sideTab);
+  }
+
+  /** Entering Preview with the whole design under 50%: glide to the board under the pointer, else the first board. */
+  function previewZoom(): void {
+    const { width, height } = viewportSize();
+    if (view.zoom >= 0.5 || fitView(contentBounds(), width, height).zoom >= 0.5) return;
+    let target: Board | undefined;
+    if (pointer) {
+      const rect = viewport.getBoundingClientRect();
+      const wx = (pointer.x - rect.left - view.x) / view.zoom;
+      const wy = (pointer.y - rect.top - view.y) / view.zoom;
+      for (const board of boards.values()) {
+        const at = board.placed;
+        if (at && wx >= at.x && wx <= at.x + at.width && wy >= at.y - LABEL_HEIGHT && wy <= at.y + at.height) target = board;
+      }
+    }
+    target ??= design?.artboards.map((artboard) => boards.get(artboard.id)).find((board) => board?.placed) ?? undefined;
+    if (target) zoomToBoard(target.view.id);
   }
 
   function setSide(tab: "comments" | "tweaks" | null): void {
@@ -2982,6 +3066,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     broadcast({ type: "clear-hover" });
   });
   viewport.addEventListener("pointermove", (event) => {
+    pointer = { x: event.clientX, y: event.clientY };
     if (!drag || event.pointerId !== drag.pointer) return;
     setView({ ...drag.view, x: drag.view.x + event.clientX - drag.x, y: drag.view.y + event.clientY - drag.y }, true);
   });
@@ -3071,7 +3156,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const size = viewportSize();
     const shown = [...boards.values()].some((board) => board.placed);
     if (shown && (lastSize.width > 0 || lastSize.height > 0)) {
-      setView(keepCenter(view, lastSize, size), true);
+      setView(keepCentered(view, contentBounds(), lastSize, size), true);
     } else if (!userMoved) fit();
     else positionPopover();
     lastSize = size;

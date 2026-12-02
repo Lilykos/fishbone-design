@@ -63,11 +63,16 @@ export function layoutBoards(boards: readonly BoardSize[], maxRow = maxRowWidth(
     else groups.set(key, [board]);
   }
   const placed: Placed[] = [];
-  let y = labelSpace;
+  // A row that starts a group draws that group's heading above its labels, which takes one more label's room;
+  // a row that only continues a wrapped group has none.
+  let y = 0;
   let x = 0;
   let tallest = 0;
-  const newRow = () => {
-    y += tallest + ROW_GAP + labelSpace;
+  let started = false;
+  let rowHeaded = false;
+  const newRow = (headed: boolean) => {
+    y += (started ? tallest + ROW_GAP : 0) + labelSpace * (headed ? 2 : 1);
+    started = true;
     x = 0;
     tallest = 0;
   };
@@ -75,11 +80,15 @@ export function layoutBoards(boards: readonly BoardSize[], maxRow = maxRowWidth(
     group.reduce((sum, board) => sum + board.width, 0) + COLUMN_GAP * Math.max(0, group.length - 1);
   for (const group of groups.values()) {
     // A group joins the current row only when all of it fits there.
-    if (x > 0 && x + GROUP_GAP + widthOf(group) > maxRow) newRow();
-    else if (x > 0) x += GROUP_GAP;
+    const headed = group[0]!.group !== undefined;
+    // A headed group never joins a row that has no room reserved for its heading.
+    if (!started || (x > 0 && (x + GROUP_GAP + widthOf(group) > maxRow || (headed && !rowHeaded)))) {
+      newRow(headed);
+      rowHeaded = headed;
+    } else if (x > 0) x += GROUP_GAP;
     let first = true;
     for (const board of group) {
-      if (!first && x + board.width > maxRow) newRow();
+      if (!first && x + board.width > maxRow) newRow(false);
       placed.push({ id: board.id, x, y, width: board.width, height: board.height });
       x += board.width + COLUMN_GAP;
       tallest = Math.max(tallest, board.height);
@@ -104,17 +113,19 @@ export function labelSpaceFor(zoom: number): number {
 export interface LabelParts {
   title: string;
   size: string;
-  group?: string;
 }
 
 export interface FittedLabel {
   title: string;
   size: boolean;
-  group: boolean;
 }
 
 /** Space between a label's parts, in screen px (UP's CSS gap). */
 export const LABEL_GAP = 8;
+/** A label gets at least this many screen px, overflowing into the gap between artboards when it must. */
+export const LABEL_MIN_PX = 120;
+/** However little room there is, this many characters of a title stay (then an ellipsis). */
+export const LABEL_MIN_CHARS = 8;
 
 const segmenter = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
 
@@ -124,28 +135,97 @@ export function graphemes(text: string): string[] {
 }
 
 /**
- * Which parts of an artboard's label fit in `maxPx` (its width on screen): the group goes first,
- * then the size, then the title is cut between characters with an ellipsis. (Orca: UP's labels ran
- * into each other when zoomed out, and cut surrogate pairs in half.)
+ * The room (screen px) a label may use: its artboard's width, but never under `LABEL_MIN_PX`, and
+ * never past the next label in the same row (`nextPx` = distance to it; omit when none).
  */
-export function fitLabel(parts: LabelParts, maxPx: number, measure: (text: string) => number): FittedLabel {
+export function labelRoom(artboardPx: number, nextPx?: number): number {
+  const wanted = Math.max(artboardPx, LABEL_MIN_PX);
+  return nextPx === undefined ? wanted : Math.min(wanted, nextPx);
+}
+
+/**
+ * Which parts of an artboard's label fit in `maxPx`: the size goes first, then the title is cut
+ * between characters with an ellipsis, but never below `minChars` characters. (Orca: UP's labels ran
+ * into each other when zoomed out, cut surrogate pairs in half, and a narrow phone showed "Bo…".)
+ */
+export function fitLabel(parts: LabelParts, maxPx: number, measure: (text: string) => number, minChars = LABEL_MIN_CHARS): FittedLabel {
   const title = measure(parts.title);
   const size = LABEL_GAP + measure(parts.size);
-  const group = parts.group ? LABEL_GAP + measure(parts.group) : 0;
-  if (title + size + group <= maxPx) return { title: parts.title, size: true, group: Boolean(parts.group) };
-  if (title + size <= maxPx) return { title: parts.title, size: true, group: false };
-  if (title <= maxPx) return { title: parts.title, size: false, group: false };
+  if (title + size <= maxPx) return { title: parts.title, size: true };
+  if (title <= maxPx) return { title: parts.title, size: false };
   const chars = graphemes(parts.title);
+  // A short title is kept whole: it is no longer than the floor itself.
+  if (chars.length <= minChars) return { title: parts.title, size: false };
   const cutAt = (count: number) => `${chars.slice(0, count).join("").trimEnd()}…`;
   // The most characters that still fit with the ellipsis; the width only grows with the count.
-  let low = 1;
+  const floor = Math.min(Math.max(1, minChars), chars.length - 1);
+  let low = floor;
   let high = chars.length - 1;
   while (low < high) {
     const middle = Math.ceil((low + high) / 2);
     if (measure(cutAt(middle)) <= maxPx) low = middle;
     else high = middle - 1;
   }
-  return { title: cutAt(low), size: false, group: false };
+  return { title: cutAt(low), size: false };
+}
+
+export interface GroupHeading {
+  group: string;
+  count: number;
+  /** The first artboard's left edge. */
+  x: number;
+  /** Top of the heading's slot: two label spaces above its row. */
+  y: number;
+}
+
+/**
+ * One heading per group (in manifest order), on the group's leftmost board in its first row. It counts
+ * every board of the group, dragged ones included.
+ */
+export function groupHeadings(boards: readonly BoardSize[], placed: readonly Placed[], labelSpace: number): GroupHeading[] {
+  const at = new Map(placed.map((rect) => [rect.id, rect]));
+  const heads = new Map<string, GroupHeading>();
+  for (const board of boards) {
+    if (board.group === undefined) continue;
+    const head = heads.get(board.group) ?? { group: board.group, count: 0, x: Infinity, y: Infinity };
+    head.count += 1;
+    heads.set(board.group, head);
+    const rect = at.get(board.id);
+    if (!rect || (board.x !== undefined && board.y !== undefined)) continue;
+    const top = rect.y - 2 * labelSpace;
+    if (top < head.y || (top === head.y && rect.x < head.x)) {
+      head.y = top;
+      head.x = rect.x;
+    }
+  }
+  return [...heads.values()].filter((head) => Number.isFinite(head.x));
+}
+
+/** Screen px from a board's left edge to the next board's in the same row (undefined for the last). */
+export function nextLabelPx(placed: readonly Placed[], id: string, zoom: number): number | undefined {
+  const here = placed.find((rect) => rect.id === id);
+  if (!here) return undefined;
+  let nearest: number | undefined;
+  for (const rect of placed) {
+    if (rect.id === id || Math.abs(rect.y - here.y) > 1 || rect.x <= here.x) continue;
+    if (nearest === undefined || rect.x < nearest) nearest = rect.x;
+  }
+  return nearest === undefined ? undefined : Math.max(0, (nearest - here.x) * zoom - LABEL_GAP);
+}
+
+export type BoardLabelFit = { mode: "text"; title: string; size: boolean } | { mode: "number" } | { mode: "hidden" };
+
+/**
+ * What a board's label shows in `room` screen px: its text (the size dropped first, the title cut to
+ * no fewer than `minChars` characters), else only its number, else nothing (the label then stays
+ * focusable and keeps its tooltip). Neighbouring labels never overlap because `room` stops at the next one.
+ */
+export function fitBoardLabel(parts: LabelParts, room: number, measure: (text: string) => number, number: string, minChars = LABEL_MIN_CHARS): BoardLabelFit {
+  const chars = graphemes(parts.title);
+  const floor = chars.length <= minChars ? parts.title : `${chars.slice(0, minChars).join("").trimEnd()}…`;
+  if (measure(floor) <= room) return { mode: "text", ...fitLabel(parts, room, measure, minChars) };
+  if (measure(number) <= room) return { mode: "number" };
+  return { mode: "hidden" };
 }
 
 export function bounds(rects: readonly Rect[]): Rect | null {
@@ -212,4 +292,24 @@ export function stepZoom(zoom: number, direction: 1 | -1): number {
 /** The view after the viewport resized: same zoom, same world point under the centre. */
 export function keepCenter(view: View, before: { width: number; height: number }, after: { width: number; height: number }): View {
   return { zoom: view.zoom, x: view.x + (after.width - before.width) / 2, y: view.y + (after.height - before.height) / 2 };
+}
+
+/**
+ * After the viewport resized: keep the zoom. On each axis where the content was centred before and
+ * still fits, centre it in the new viewport; otherwise keep the point at the centre (`keepCenter`), so
+ * a deliberate pan is kept.
+ */
+export function keepCentered(view: View, content: Rect | null, before: { width: number; height: number }, after: { width: number; height: number }): View {
+  const kept = keepCenter(view, before, after);
+  if (!content) return kept;
+  const axis = (pos: number, start: number, size: number, was: number, now: number, keptPos: number) => {
+    const length = size * view.zoom;
+    const middle = pos + start * view.zoom + length / 2;
+    return Math.abs(middle - was / 2) <= 2 && length <= now ? now / 2 - start * view.zoom - length / 2 : keptPos;
+  };
+  return {
+    zoom: view.zoom,
+    x: axis(view.x, content.x, content.width, before.width, after.width, kept.x),
+    y: axis(view.y, content.y, content.height, before.height, after.height, kept.y),
+  };
 }
