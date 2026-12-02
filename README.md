@@ -33,7 +33,7 @@ More on the canvas:
 - **Tools:** **Move** (`V`) drags a named element, and dragging the bottom-right handle of the selected one
   resizes it (Shift keeps the ratio). **Hand** (`H`, or hold Space) pans, and **Preview** (`P`) turns off
   selecting and commenting, so the design works as it would in a browser.
-- **Navigate:** scroll to pan, `Cmd/Ctrl`+scroll to zoom, `Cmd/Ctrl+0` to fit, `Shift+G` for the layout grid.
+- **Navigate:** scroll to pan, `Cmd/Ctrl`+scroll to zoom, `+` and `-` to zoom, `0` to fit, `1` for 100%, `Shift+G` for the layout grid.
   `Cmd/Ctrl+Z` undoes moves, resizes and text edits.
 - **Designs:** **Orcanvas: New design…** opens the canvas on its new-design card. The **Orcanvas** panel lists
   recent designs from every workspace with live thumbnails (as a grid or a list), and imports exported zips.
