@@ -783,6 +783,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   function revealComment(id: string): void {
     const comment = comments.find((candidate) => candidate.id === id);
     if (!comment) return;
+    if (!(popover?.state.kind === "existing" && popover.state.id === id) && guardDraft()) return;
     const board = boards.get(comment.anchor.artboardId);
     if (!board?.placed) return;
     const { width, height } = viewportSize();
@@ -830,6 +831,24 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   /** A background click while a draft is open: flash the popover instead of throwing the text away. */
+  /** True while the open popover holds text that would be lost (a new draft, or an edit not saved yet). */
+  function draftAtRisk(): boolean {
+    if (!popover) return false;
+    const { state, node } = popover;
+    if (state.kind === "new") return state.draft.trim() !== "";
+    if (!state.editing) return false;
+    const comment = comments.find((candidate) => candidate.id === state.id);
+    const area = node.querySelector("textarea");
+    return !!comment && !!area && area.value.trim() !== "" && area.value !== comment.body;
+  }
+
+  /** Pulses the popover and returns true when something would be lost, so the caller leaves it open. */
+  function guardDraft(): boolean {
+    if (!draftAtRisk()) return false;
+    pulsePopover();
+    return true;
+  }
+
   function pulsePopover(): void {
     const node = popover?.node;
     if (!node) return;
@@ -837,7 +856,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     void node.offsetWidth;
     node.classList.add("dc-pulse");
     setTimeout(() => node.classList.remove("dc-pulse"), 160);
-    node.querySelector("textarea")?.focus();
+    // After the click that caused this has finished, or it takes the focus straight back.
+    setTimeout(() => node.querySelector("textarea")?.focus(), 0);
   }
 
   function submitHint(): string {
@@ -997,10 +1017,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
                 label: t("undo"),
                 run: () => {
                   if (slug !== deleted) return;
-                  api.addComment(deleted, comment.body, comment.anchor).then((back) => {
+                  // The API takes a status but not a resolution note: a resolved comment comes back resolved, without its note.
+                  api.addComment(deleted, comment.body, comment.anchor).then(async (back) => {
+                    if (comment.status !== "pending") back = await api.updateComment(deleted, back.id, { status: comment.status });
                     comments = [...comments, back];
                     refreshComments();
-                  }, fail);
+                  }).catch(fail);
                 },
               });
             }, fail);
@@ -1069,7 +1091,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     viewport.classList.toggle("dc-grab", panning);
     world.classList.toggle("dc-panning", panning);
     broadcast({ type: "mode", mode });
-    if (mode !== "comment" && popover?.state.kind === "new") closePopover();
+    if (mode !== "comment" && popover?.state.kind === "new" && !draftAtRisk()) closePopover();
     renderSide();
   }
 
@@ -1853,11 +1875,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   function renderMenu(): void {
     if (!menu) return;
-    const keep = doc.activeElement instanceof win!.HTMLInputElement && doc.activeElement.classList.contains("dc-menu-filter");
-    menu.innerHTML = "";
-    // Orca: sorted by title, not by folder name. The current design is still checked.
+    // The filter input stays in place while the rows are rebuilt, so typing (and IME composition) is not interrupted.
+    const existing = menu.querySelector<HTMLInputElement>(".dc-menu-filter");
     const all = [...(list?.designs ?? [])].sort((a, b) => COLLATOR.compare(titleOf(a), titleOf(b)));
-    if (all.length > 10) {
+    const needFilter = all.length > 10;
+    for (const child of [...menu.children]) if (child !== existing || !needFilter) child.remove();
+    // Orca: sorted by title, not by folder name. The current design is still checked.
+    if (needFilter && !existing) {
       const filter = el("input", "dc-menu-filter");
       filter.type = "search";
       filter.value = menuFilter;
@@ -1867,14 +1891,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         menuFilter = filter.value;
         renderMenu();
       });
-      menu.append(filter);
-      if (keep) {
-        setTimeout(() => {
-          const next = menu?.querySelector<HTMLInputElement>(".dc-menu-filter");
-          next?.focus();
-          next?.setSelectionRange(next.value.length, next.value.length);
-        }, 0);
-      }
+      menu.prepend(filter);
     }
     const needle = all.length > 10 ? menuFilter.trim().toLowerCase() : "";
     const designs = needle ? all.filter((summary) => titleOf(summary).toLowerCase().includes(needle)) : all;
@@ -2096,8 +2113,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         void go();
       } else if (event.key === "Escape" && inModal) closeModal();
     });
-    if (inModal) row.append(el("span", "dc-hint", t("submitHint")), button(t("cancel"), null, closeModal), submit);
-    else row.append(el("span", "dc-hint", t("submitHint")), button(t("importDesign"), "upload", () => void importFromFile(), "dc-btn dc-ghost"), submit);
+    if (inModal) row.append(el("span", "dc-hint", submitHint()), button(t("cancel"), null, closeModal), submit);
+    else row.append(el("span", "dc-hint", submitHint()), button(t("importDesign"), "upload", () => void importFromFile(), "dc-btn dc-ghost"), submit);
     card.append(kinds.node, area, row);
     setTimeout(() => area.focus(), 0);
     return card;
@@ -2344,6 +2361,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         }
         break;
       case "pin":
+        if (!(popover?.state.kind === "existing" && popover.state.id === message.id) && guardDraft()) break;
         openPopover({ kind: "existing", id: message.id, boardId: board.view.id, viewport: message.viewport, editing: false });
         break;
       case "wheel": {
@@ -2421,8 +2439,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (!(onBackground || spaceHeld || mode === "hand" || event.button === 1)) return;
     if (event.button !== 0 && event.button !== 1) return;
     if (popover && onBackground && !spaceHeld && mode !== "hand") {
-      if (popover.state.kind === "new" && popover.state.draft.trim()) pulsePopover();
-      else closePopover();
+      if (!guardDraft()) closePopover();
     }
     drag = { x: event.clientX, y: event.clientY, view, pointer: event.pointerId };
     viewport.setPointerCapture(event.pointerId);
@@ -2459,6 +2476,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   root.addEventListener("keydown", (event) => {
     if (typing(event.target)) return;
+    // Space on a focused button or link activates it; it only pans from the canvas itself.
+    const control = event.target instanceof win!.HTMLElement && !!event.target.closest("button, a, summary");
+    if (event.key === " " && control) return;
     if (event.key === " " && !event.repeat) {
       spaceHeld = true;
       viewport.classList.add("dc-grab");
