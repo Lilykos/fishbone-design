@@ -1106,8 +1106,10 @@ export const RUNTIME_SOURCE = String.raw`(function () {
       return;
     }
     if (key === "Escape" && selected) { selected = null; schedule(); }
+    // The zoom keys also arrive bare, but not when they are typed into a field in the design.
+    var zoomKey = key === "=" || key === "+" || key === "-" || key === "0" || key === "1";
     var wanted = key === "Escape" || (event.shiftKey && (key === "G" || key === "g")) ||
-      (meta && (key === "=" || key === "+" || key === "-" || key === "0" || key === "z" || key === "Z")) ||
+      (meta && (key === "z" || key === "Z")) || (zoomKey && (meta || !editable(event.target))) ||
       (!meta && !event.shiftKey && (key === "c" || key === "v" || key === "h" || key === "p"));
     if (!wanted) return;
     if (meta) event.preventDefault();

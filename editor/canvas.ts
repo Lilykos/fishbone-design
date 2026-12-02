@@ -1680,10 +1680,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   function handleKey(key: string, meta: boolean, shift: boolean): boolean {
     // Tools, zoom and guides wait until a design is on the canvas.
     if (!design?.manifest && key !== "Escape" && !(meta && (key === "z" || key === "Z"))) return false;
-    if (meta && (key === "=" || key === "+")) zoomStep(1);
-    else if (meta && key === "-") zoomStep(-1);
-    else if (meta && key === "0") fit();
-    else if (meta && key === "1") zoomTo100();
+    // Zoom takes the bare keys as well as Cmd/Ctrl: Orca can keep Cmd+= and Cmd+- for its own zoom, so these are the ones that reliably arrive.
+    if (key === "=" || key === "+") zoomStep(1);
+    else if (key === "-") zoomStep(-1);
+    else if (key === "0") fit();
+    else if (key === "1") zoomTo100();
     else if (shift && (key === "G" || key === "g")) setGuides(!guides);
     else if (meta && (key === "z" || key === "Z")) void (shift ? redo() : undo());
     else if (!meta && !shift && key === "v") setMode("move");

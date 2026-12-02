@@ -14,7 +14,7 @@ const request = (name: string, input: unknown, options?: { timeoutMs: number }) 
 
 const css = `
 :root { color-scheme: light dark; }
-/* 56px at the bottom and right keep Orca's floating button in the bottom-right corner clear of the cards (as the editor's side panel does). */
+/* 56px at the bottom keeps Orca's floating button in the bottom-right corner clear of the last card (as the editor's side panel does); the sides stay even with the composer. */
 body { margin: 0; padding: 12px 12px 56px; font: 13px/1.45 var(--orca-font-sans, system-ui); color: var(--orca-foreground); background: var(--orca-background); }
 h2 { margin: 16px 0 8px; font-size: 12px; font-weight: 600; color: var(--orca-muted-foreground); text-transform: uppercase; letter-spacing: .04em; }
 .card { border: 1px solid var(--orca-border); border-radius: var(--orca-radius, 8px); background: var(--orca-card); padding: 10px; }
@@ -53,8 +53,6 @@ select { min-width: 0; width: 100%; height: 28px; border: 1px solid var(--orca-i
 .views button[aria-pressed="true"] { background: var(--orca-muted); color: var(--orca-foreground); border-color: var(--orca-border); }
 .views button:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 1px; }
 .views svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-/* The right gutter: the body's 12px and these 44px make the 56px that keeps the last column clear of Orca's floating button. */
-.list { padding-right: 44px; }
 .list.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); gap: 10px; }
 /* A narrow panel gets two columns. */
 @media (max-width: 419px) { .list.grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -71,6 +69,7 @@ select { min-width: 0; width: 100%; height: 28px; border: 1px solid var(--orca-i
 @media (prefers-reduced-motion: reduce) {
   .design, .grid .design:active { transition: none; transform: none; }
   .design.fresh { animation: card-fade 120ms linear both; }
+  .thumb iframe { transition: none; }
 }
 @keyframes card-fade { from { opacity: 0; } }
 .grid .design:hover { border-color: var(--orca-ring); }
@@ -83,9 +82,13 @@ select { min-width: 0; width: 100%; height: 28px; border: 1px solid var(--orca-i
 .rows .meta { flex: 1; min-width: 0; padding: 0; }
 .rows .meta b, .rows .meta .hint { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rows .meta .sub > span + span::before { content: " · "; }
-.thumb iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; }
+/* Until its cover is drawn a thumbnail shows the design's title on the muted background; the frame fades in over it. */
+.thumb .ph { position: absolute; inset: 0; padding: 8px 10px; overflow: hidden; color: var(--orca-muted-foreground); font-size: 12px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.thumb iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; opacity: 0; transition: opacity 180ms ease; }
+.thumb iframe.on { opacity: 1; }
+.thumb:has(> iframe.on) .ph { opacity: 0; }
 /* A design that can't be read: a warning mark in place of the thumbnail. */
-.thumb .warn { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+.thumb .warn { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: var(--orca-muted); }
 .thumb .warn svg { width: 22px; height: 22px; fill: none; stroke: var(--orca-destructive); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .meta { padding: 8px 10px; }
 .meta b, .meta .hint { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -595,6 +598,8 @@ async function loadCover(thumb: HTMLElement, retried = false): Promise<void> {
     frame.setAttribute("scrolling", "no");
     frame.tabIndex = -1;
     frame.dataset.width = String(cover.width);
+    // The frame fades in once the cover has drawn; until then the title placeholder shows.
+    frame.addEventListener("load", () => frame.classList.add("on"));
     placeFrame(frame, thumb);
     // A thumbnail never scrolls.
     frame.srcdoc = buildSrcdoc(cover.text).replace(/<\/head>/i, "<style>html,body{overflow:hidden!important}</style></head>");
@@ -618,6 +623,7 @@ function buildCard(design: HomeDesign): CardParts {
   const card = el("button", "design");
   card.type = "button";
   const thumb = el("div", "thumb");
+  thumb.append(el("span", "ph"));
   const meta = el("div", "meta");
   const note = el("div", "note");
   note.hidden = true;
@@ -652,6 +658,7 @@ function updateCard(parts: CardParts, design: HomeDesign): void {
   (card as unknown as { design: HomeDesign }).design = design;
   const key = coverKey(design);
   thumb.dataset.broken = design.error ? "1" : "";
+  thumb.querySelector(".ph")!.textContent = design.title;
   if (thumb.dataset.key !== key) {
     // The design changed since the frame was built: the next time it is in view it loads the new cover.
     thumb.querySelector("iframe")?.remove();
