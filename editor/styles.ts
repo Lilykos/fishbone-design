@@ -115,6 +115,18 @@ export const CANVAS_CSS = `
 .dc-status { display: inline-flex; align-items: center; gap: 6px; color: var(--dc-muted); white-space: nowrap; }
 .dc-dot { width: 8px; height: 8px; border-radius: 4px; background: var(--dc-accent); animation: dc-pulse 1.2s ease-in-out infinite; }
 @keyframes dc-pulse { 50% { opacity: .3; } }
+.dc-dot.dc-still { animation: none; background: var(--dc-muted); }
+.dc-dot.dc-still.dc-success { background: var(--dc-success); }
+.dc-dot.dc-still.dc-warning { background: var(--dc-warning); }
+.dc-review { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dc-muted); }
+.dc-review:empty { display: none; }
+.dc-new { padding: 0 5px; border-radius: 8px; font-size: 10px; font-weight: 600; color: var(--dc-accent-fg); background: var(--dc-accent); }
+.dc-check-mark { color: var(--dc-success); }
+.dc-btn.dc-primary.dc-success { background: var(--dc-success); }
+.dc-btn.dc-primary { transition: background-color 150ms; }
+.dc-item.dc-flash { animation: dc-flash 600ms ease-out; }
+@keyframes dc-flash { from { box-shadow: 0 0 0 2px color-mix(in srgb, var(--dc-accent) 35%, transparent); } to { box-shadow: 0 0 0 2px transparent; } }
+@media (prefers-reduced-motion: reduce) { .dc-item.dc-flash, .dc-dot { animation: none; } }
 .dc-body { position: relative; flex: 1; display: flex; min-height: 0; }
 .dc-viewport { position: relative; flex: 1; overflow: hidden; cursor: default; touch-action: none;
   background-color: var(--dc-bg);
@@ -213,9 +225,10 @@ export const CANVAS_CSS = `
 .dc-item.dc-on { border-color: var(--dc-accent); }
 .dc-item-head { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--dc-muted); }
 .dc-num { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px 10px 10px 2px;
-  color: #fff; font-weight: 600; font-size: 11px; }
+  color: #fff; font-weight: 600; font-size: 11px; transition: background-color 200ms ease; }
 .dc-num.pending { background: #d97757; } .dc-num.sent { background: #3b82f6; } .dc-num.resolved { background: #16a34a; }
 .dc-item-body { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dc-item-meta.dc-resolved-note { white-space: normal; }
 .dc-item-meta { margin-top: 2px; font-size: 12px; color: var(--dc-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Orca: 56px on the right keeps the editor's floating button in the bottom-right corner clear of the buttons. */
 .dc-side-foot { padding: 10px 56px 10px 10px; border-top: 1px solid var(--dc-border); display: flex; flex-direction: column; gap: 6px; }

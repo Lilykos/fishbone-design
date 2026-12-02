@@ -83,6 +83,8 @@ async function boot(): Promise<void> {
   }
 
   let currentSlug: string | null = await storageGet(`last:${ws}`);
+  /** The terminal the last send went to: its row is the one whose state the canvas shows. */
+  let lastTarget: string | null = null;
   const api = createApi(ws, request, {
     currentSlug: () => currentSlug,
     async confirm(req: SendRequest) {
@@ -98,10 +100,14 @@ async function boot(): Promise<void> {
         async onSend(terminalId) {
           // RESUME: no terminal, so the worker resumes the design's recorded session first.
           const target = terminalId === RESUME ? {} : { terminalId };
-          await request("dc.send", { ws, ...(req.slug ? { slug: req.slug } : {}), kind: req.kind, text: req.text, ...target }, SEND_TIMEOUT);
+          const sent = await request("dc.send", { ws, ...(req.slug ? { slug: req.slug } : {}), kind: req.kind, text: req.text, ...target }, SEND_TIMEOUT);
+          if (typeof sent?.terminalId === "string") lastTarget = sent.terminalId;
         },
         async onLaunch(agent) {
-          if (req.slug) await request("dc.launch", { ws, slug: req.slug, kind: req.kind, text: req.text, agent }, SEND_TIMEOUT);
+          if (req.slug) {
+            const launched = await request("dc.launch", { ws, slug: req.slug, kind: req.kind, text: req.text, agent }, SEND_TIMEOUT);
+            if (typeof launched?.terminalId === "string") lastTarget = launched.terminalId;
+          }
           else await request("dc.start", { ws, brief: req.brief ?? req.text, agent }, SEND_TIMEOUT);
         },
       });
@@ -118,6 +124,9 @@ async function boot(): Promise<void> {
     api,
     theme: readTheme(),
     initialSlug: currentSlug,
+    notify(title, body) {
+      void orca.host.call("notifications.show", { title, body }).catch(() => {});
+    },
     onSlugChange(slug) {
       currentSlug = slug;
       void orca.storage.set(`last:${ws}`, slug ?? null).catch(() => {});
@@ -167,7 +176,7 @@ async function boot(): Promise<void> {
   });
   await request("dc.watch", { ws });
 
-  // The agent's state drives the canvas's "Agent is working…" hint.
+  // The agent's state drives the canvas's status chip.
   const updateStatus = async () => {
     try {
       const { rows, preferred } = (await request("dc.agents", { ws, ...(currentSlug ? { slug: currentSlug } : {}) })) as {
@@ -175,9 +184,14 @@ async function boot(): Promise<void> {
         preferred: string | null;
       };
       const session = preferred?.slice(preferred.indexOf(":") + 1);
-      const row = rows.find((candidate) => candidate.sessionId === session) ?? (rows.length === 1 ? rows[0] : undefined);
+      // The terminal the person sent to wins; when it is gone the choice is forgotten.
+      if (lastTarget && !rows.some((candidate) => candidate.terminalId === lastTarget)) lastTarget = null;
+      const row =
+        rows.find((candidate) => lastTarget !== null && candidate.terminalId === lastTarget) ??
+        rows.find((candidate) => candidate.sessionId === session) ??
+        (rows.length === 1 ? rows[0] : undefined);
       const status: AgentStatus = !row ? null : row.state === "working" ? "running" : "idle";
-      handle.setAgentStatus(status);
+      handle.setAgentStatus(status, row?.title || undefined);
     } catch {
       handle.setAgentStatus(null);
     }
