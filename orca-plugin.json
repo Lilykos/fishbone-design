@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "design-canvas",
   "name": "Design canvas",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Where people and agents design together: HTML artboards on a canvas, with comments, edits and tweaks the agent revises.",
   "icon": "assets/icon.png",
   "engines": {
