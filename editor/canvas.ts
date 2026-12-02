@@ -93,6 +93,10 @@ export interface CanvasOptions {
   theme: ThemeColors;
   initialSlug: string | null;
   onSlugChange(slug: string | null): void;
+  /** Whether the person last opened or closed the side panel in this workspace; null when never. */
+  initialSide?: boolean | null;
+  /** The person opened or closed the side panel by hand: remember it. */
+  onSideChange?(open: boolean): void;
   /** Orca: a system notification, used when the canvas tab is hidden as the agent finishes. */
   notify?(title: string, body: string): void;
   /** How often to look for changes on disk. */
@@ -276,7 +280,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   newButton.dataset.tip = t("newDesign");
   newButton.setAttribute("aria-label", t("newDesign"));
   newButton.dataset.keep = "1";
-  const sideButton = button(t("sidePanel"), "panel", () => setSide(sideOpen() ? null : sideTab), "dc-btn dc-icon");
+  const sideButton = button(t("sidePanel"), "panel", () => userSide(sideOpen() ? null : sideTab), "dc-btn dc-icon");
   const sideBadge = el("span", "dc-badge");
   sideButton.append(sideBadge);
   sideButton.setAttribute("aria-expanded", "false");
@@ -326,7 +330,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   const resolvedSwitch = el("span", "dc-switch dc-switch-sm");
   resolvedSwitch.append(resolvedBox, el("span"));
   resolvedToggle.append(resolvedSwitch, doc.createTextNode(t("showResolved")));
-  const closeSide = button(t("closePanel"), "close", () => setSide(null), "dc-btn dc-icon dc-close");
+  const closeSide = button(t("closePanel"), "close", () => userSide(null), "dc-btn dc-icon dc-close");
   sideHead.append(commentsTab, tweaksTab, closeSide);
   const commentsPane = el("div", "dc-pane");
   const commentsBar = el("div", "dc-pane-bar");
@@ -378,6 +382,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   let guides = false;
   let showResolved = false;
   let sideTab: "comments" | "tweaks" = "comments";
+  let sideManual: boolean | null = options.initialSide ?? null;
+  /** Set once a design's panel default has been applied, so later refreshes leave the panel alone. */
+  let sideDecided = false;
   /** The tweak values on screen; ahead of the server's while a save is pending. */
   let tweakValues: TweakValues = {};
   let tweakSave: ReturnType<typeof setTimeout> | null = null;
@@ -1135,8 +1142,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     sendHint.textContent = running && count ? t("agentBusyHint", { agent: name }) : "";
     renderReview();
     const open = comments.filter(isOpen).length;
-    sideBadge.textContent = open ? String(open) : "";
-    sideButton.setAttribute("aria-label", open ? `${t("sidePanel")}, ${countText("openComments", open)}` : t("sidePanel"));
+    const items = open + declaredTweaks().length;
+    sideBadge.textContent = items ? String(items) : "";
+    const tweakTotal = declaredTweaks().length;
+    sideButton.setAttribute(
+      "aria-label",
+      items ? `${t("sidePanel")}, ${t("sidePanelCounts", { comments: countText("openComments", open), tweaks: countText("tweakCount", tweakTotal) })}` : t("sidePanel"),
+    );
     commentsTab.textContent = open ? `${t("comments")} · ${open}` : t("comments");
     renderTweakButtons();
   }
@@ -1496,6 +1508,23 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   function sideOpen(): boolean {
     return !side.classList.contains("dc-closed");
+  }
+
+  /** A manual open or close: remembered for the workspace, and the design's own default no longer applies. */
+  function userSide(tab: "comments" | "tweaks" | null): void {
+    sideManual = tab !== null;
+    options.onSideChange?.(sideManual);
+    setSide(tab);
+  }
+
+  /** The panel for a freshly shown design: the person's last choice, else open only when there is something in it. */
+  function autoSide(): void {
+    const comments_ = comments.filter(isOpen).length;
+    const tweaks_ = declaredTweaks().length;
+    const wide = host.clientWidth >= 900;
+    const open = sideManual ?? (wide && comments_ + tweaks_ > 0);
+    if (!open) return setSide(null);
+    setSide(comments_ === 0 && tweaks_ > 0 ? "tweaks" : tweaks_ === 0 ? "comments" : sideTab);
   }
 
   function setSide(tab: "comments" | "tweaks" | null): void {
@@ -1913,7 +1942,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     renderTweakButtons();
   }
 
-  function countText(kind: "elements" | "artboards" | "openComments", n: number): string {
+  function countText(kind: "elements" | "artboards" | "openComments" | "tweakCount", n: number): string {
     return t(`${kind}_${n === 1 ? "one" : "other"}`, { count: String(n) });
   }
 
@@ -2699,6 +2728,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     tweaksRendered = "";
     tweakShown = null;
     tweakHoverNames = [];
+    sideDecided = false;
     clearBoards();
     userMoved = false;
     renderPicker();
@@ -2725,6 +2755,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       else clearBoards();
       refreshComments();
       renderTweaks();
+      if (!sideDecided) {
+        sideDecided = true;
+        autoSide();
+      }
       sendTweaks();
       sendTweakScan();
     } catch (error) {
@@ -3054,7 +3088,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   if (!doc.activeElement || doc.activeElement === doc.body) root.focus({ preventScroll: true });
   // The panel starts where it belongs, without sliding there.
   side.style.transition = "none";
-  setSide(host.clientWidth >= 900 ? "comments" : null);
+  setSide(sideManual && host.clientWidth >= 900 ? "comments" : null);
   void side.offsetWidth;
   side.style.transition = "";
   renderSide();

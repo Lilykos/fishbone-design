@@ -1,6 +1,7 @@
 // English UI strings (UP client/locales/en.json).
 const en = {
   "designPicker": "Design",
+  "loadingCanvas": "Opening canvas…",
   "commentMode": "Comment: click an element to leave a note",
   "sidePanel": "Side panel",
   "closePanel": "Close panel",
@@ -139,6 +140,9 @@ const en = {
   "elements_other": "{{count}} elements",
   "artboards_one": "1 artboard",
   "artboards_other": "{{count}} artboards",
+  "sidePanelCounts": "{{comments}}, {{tweaks}}",
+  "tweakCount_one": "1 tweak",
+  "tweakCount_other": "{{count}} tweaks",
   "openComments_one": "1 open comment",
   "openComments_other": "{{count}} open comments",
   "renameDesign": "Rename",

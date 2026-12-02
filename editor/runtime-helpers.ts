@@ -26,6 +26,8 @@ export const PIN_POSITION_SRC = String.raw`function pinPosition(rect, pageWidth,
   var half = 10 * scale;
   var x = rect.x + rect.width + half;
   var y = rect.y - half;
+  // An element as wide as the page has no room beside it: the pin goes inside its top-right corner.
+  if (x > pageWidth - half) return { x: Math.min(rect.x + rect.width, pageWidth) - half, y: rect.y + half };
   return { x: Math.min(Math.max(x, half), pageWidth - half), y: Math.max(y, half) };
 }`;
 

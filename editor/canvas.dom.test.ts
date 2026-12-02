@@ -4,7 +4,8 @@ import { Window } from 'happy-dom'
 import { assert, afterEach, test } from 'orca/testing'
 import { cancelled } from './api.ts'
 import { openSendSheet } from './send-sheet.ts'
-import { fromPage, mountFake, press, type FakeState, type Mounted, type as typeInto, unmount } from './test-dom.ts'
+import { paintSkeleton } from './skeleton.ts'
+import { fromPage, installDom, makeComment, mountFake, press, THEME, TWEAKS, type FakeState, type Mounted, type as typeInto, unmount } from './test-dom.ts'
 
 let m: Mounted | undefined
 afterEach(() => {
@@ -301,4 +302,56 @@ test('an artboard whose page cannot be read shows the reason on the board', asyn
   assert.equal(c.$('[data-board="pricing"] .dc-board-error')!.textContent, 'pricing.html is missing')
   assert.equal(c.$('[data-board="pricing"] iframe'), null)
   assert.ok(c.$('[data-board="home"] iframe'), 'the other board is unaffected')
+})
+
+// ---- QA batch D: first paint and polish ----
+
+const sideClosed = (c: Mounted) => c.$('.dc-side')!.classList.contains('dc-closed')
+
+test('the side panel starts closed for a design with no comments and no tweaks', async () => {
+  const c = await mount({ comments: [], tweaks: [] })
+  assert.equal(sideClosed(c), true)
+  assert.equal(c.$('.dc-badge')!.textContent, '')
+})
+
+test('the side panel opens on Tweaks when only tweaks exist, and the toolbar badge counts them', async () => {
+  const c = await mount({ comments: [], tweaks: TWEAKS })
+  assert.equal(sideClosed(c), false)
+  assert.equal(c.$('.dc-tab.dc-on')!.textContent!.startsWith('Tweaks'), true)
+  assert.equal(c.$('.dc-badge')!.textContent, String(TWEAKS.length))
+})
+
+test('a manual close is remembered for the workspace, and wins over the default', async () => {
+  const seen: boolean[] = []
+  const c = await mount({ comments: [makeComment(1, 'pending', 'Make it bigger')], tweaks: [] })
+  assert.equal(sideClosed(c), false)
+  unmount(m)
+  m = await mountFake(Window, { comments: [makeComment(1, 'pending', 'Make it bigger')] }, { initialSide: false, onSideChange: (open) => void seen.push(open) })
+  assert.equal(sideClosed(m), true)
+  click(m.byName('Side panel'))
+  assert.deepEqual(seen, [true])
+})
+
+test('a toast uses the panel surface and the normal foreground, not the inverted pill', async () => {
+  const c = await mount()
+  const css = [...c.root.querySelectorAll('style')].map((node) => node.textContent).join('')
+  const rule = /\.dc-toast \{[^}]*\}/.exec(css)![0]
+  assert.match(rule, /background: var\(--dc-surface\)/)
+  assert.match(rule, /color: var\(--dc-fg\)/)
+  assert.match(rule, /border: 1px solid var\(--dc-border\)/)
+})
+
+test('the first paint names the last design and shows a loading line, before the canvas mounts', async () => {
+  const dom = installDom(Window)
+  try {
+    const skeleton = paintSkeleton(dom.host, THEME, 'Opening canvas…')
+    skeleton.setName('Landing page')
+    const node = dom.host.querySelector('[data-testid="design-canvas-skeleton"]')!
+    assert.match(node.textContent!, /Landing page/)
+    assert.match(node.textContent!, /Opening canvas…/)
+    skeleton.remove()
+    assert.equal(dom.host.querySelector('[data-testid="design-canvas-skeleton"]'), null)
+  } finally {
+    dom.close()
+  }
 })

@@ -32,6 +32,12 @@ test('pinPosition stays inside the page', () => {
   assert.equal(p.y, 10 * scale)
 })
 
+test('pinPosition puts the pin inside the top-right corner of an element as wide as the page', () => {
+  const scale = 4
+  const p = pinPosition({ x: 0, y: 200, width: 1440, height: 60 }, 1440, scale)
+  assert.deepEqual(p, { x: 1440 - 10 * scale, y: 200 + 10 * scale })
+})
+
 test('fanOutPins moves colliding pins right, 3 to a row, and leaves distinct ones alone', () => {
   const fanOut = new Function(`${FAN_OUT_PINS_SRC}; return fanOutPins;`)() as (
     spots: { x: number; y: number }[], scale: number, pageWidth: number
