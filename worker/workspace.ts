@@ -34,6 +34,12 @@ export async function listWorkspaceRows(host: HostCaller, fresh = false): Promis
   return answer.workspaces;
 }
 
+/** The name the home panel shows for a workspace: "project: name", or just the name. */
+export function workspaceDisplayName(row: Pick<WorkspaceRow, "name" | "project"> | undefined): string | null {
+  if (!row) return null;
+  return row.project && row.project !== row.name ? `${row.project}: ${row.name}` : row.name;
+}
+
 /**
  * The folder that holds design/ for a workspace folder. Orca opens a file's own folder as a
  * workspace when no workspace holds it, so a workspace can be design/ itself: then it is the parent.
