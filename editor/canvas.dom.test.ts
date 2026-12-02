@@ -668,3 +668,28 @@ test('a row shows the size on every label or on none (R10)', async () => {
   })
   for (const [top, shown] of rows) assert.ok(shown.every((s) => s === shown[0]), `row ${top}: ${shown}`)
 })
+
+/** The zoom messages a board's page receives, as the runtime would see them. */
+function spyZoom(c: Mounted, id: string) {
+  const frame = c.$(`[data-board="${id}"] iframe`) as HTMLIFrameElement
+  const got: { open: boolean; whole: boolean }[] = []
+  const win = frame.contentWindow as unknown as { postMessage: (m: { type: string; open: boolean; whole: boolean }) => void }
+  win.postMessage = (m) => {
+    if (m.type === 'zoom') got.push({ open: m.open, whole: m.whole })
+  }
+  return got
+}
+
+test('a phone at 100% on a wide editor keeps text editing; at fit zoom on 19 boards a double-click opens it (R1)', async () => {
+  const c = await mount({ artboards: phones(19) })
+  await c.settle(100)
+  const got = spyZoom(c, 'p3')
+  fromPage(c, 'p3', { type: 'ready', height: 600 })
+  assert.equal(got.at(-1)!.open, true, 'a thumbnail opens')
+  press(c, c.root, '1')
+  await c.settle(100)
+  assert.equal(got.at(-1)!.open, false, 'at 100% the board is tall, so a double-click edits text')
+  press(c, c.root, '0')
+  await c.settle(400)
+  assert.equal(got.at(-1)!.open, true, 'back at fit the flag follows')
+})

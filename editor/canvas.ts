@@ -571,12 +571,29 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     zoomQueued = false;
     if (sentZoom === view.zoom) return;
     sentZoom = view.zoom;
-    for (const board of boards.values()) if (board.ready) post(board, zoomMessage(board));
+    syncZoomFlags(true);
+  }
+
+  /** Tells each ready page the zoom and its press flags; `force` sends even when nothing changed, otherwise only changed flags go. */
+  const sentFlags = new WeakMap<Board, string>();
+  function syncZoomFlags(force = false): void {
+    for (const board of boards.values()) {
+      if (!board.ready) continue;
+      const message = zoomMessage(board) as { zoom: number; whole: boolean; open: boolean };
+      const key = `${message.whole}:${message.open}`;
+      if (!force && sentFlags.get(board) === key) continue;
+      sentFlags.set(board, key);
+      post(board, message as RuntimeCommand);
+    }
   }
 
   /** The zoom plus how a press and a double-click on this board behave: whole board below 25 %, open when it is small on screen. */
   function zoomMessage(board: Board): RuntimeCommand {
-    const small = !!board.placed && board.placed.width * view.zoom < viewport.clientWidth * BOARD_OPEN_SHARE;
+    // Small means small both ways: a phone at 100 % on a wide editor is narrow but tall, and keeps text editing.
+    const small =
+      !!board.placed &&
+      board.placed.width * view.zoom < viewport.clientWidth * BOARD_OPEN_SHARE &&
+      board.placed.height * view.zoom < viewport.clientHeight * BOARD_OPEN_SHARE;
     return { type: "zoom", zoom: view.zoom, whole: view.zoom < WHOLE_BOARD_ZOOM, open: small };
   }
 
@@ -796,6 +813,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (!userMoved) fit();
     else applyView();
     labelAll();
+    syncZoomFlags();
     hintBoards();
   }
 
@@ -1910,7 +1928,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   /** In the Move tool an artboard's title drags the artboard; elsewhere a click on it centres it. */
-  const DOUBLE_PRESS_MS = 400;
+  const DOUBLE_PRESS_MS = 250;
   let lastPress: { id: string; at: number; x: number; y: number } | null = null;
   function startBoardDrag(board: Board, event: PointerEvent): void {
     if (event.button !== 0) return;
@@ -1932,6 +1950,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       return;
     }
     event.preventDefault();
+    if (focusTimer) clearTimeout(focusTimer);
+    focusTimer = null;
     const start = { x: board.placed.x, y: board.placed.y };
     const before = board.view.x !== undefined && board.view.y !== undefined ? { x: board.view.x, y: board.view.y } : null;
     const from = { x: event.clientX, y: event.clientY };
@@ -3403,6 +3423,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     } else if (!userMoved) fit();
     else positionPopover();
     lastSize = size;
+    syncZoomFlags();
   });
   resizeObserver.observe(viewport);
 
@@ -3570,6 +3591,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     },
     destroy() {
       destroyed = true;
+      if (focusTimer) clearTimeout(focusTimer);
+      focusTimer = null;
       for (const key of [...pendingMoves.keys()]) void flush(key);
       clearInterval(timer);
       stopGlide();
