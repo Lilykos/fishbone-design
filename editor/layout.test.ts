@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { COLUMN_GAP, fitLabel, fitView, keepCenter, labelSpaceFor, layoutBoards, maxRowWidth, type BoardSize } from './layout.ts'
+import { COLUMN_GAP, fitLabel, fitView, groupHeadings, keepCenter, keepCentered, labelRoom, labelSpaceFor, layoutBoards, maxRowWidth, type BoardSize } from './layout.ts'
 
 const boards = (n: number, width: number, group?: string, prefix = 'b'): BoardSize[] =>
   Array.from({ length: n }, (_, i) => ({ id: `${prefix}${i}`, width, height: 900, ...(group ? { group } : {}) }))
@@ -40,17 +40,45 @@ test('dragged boards keep their spot', () => {
 
 const mono = (s: string) => s.length * 7
 
-test('fitLabel drops the group, then the size, then ellipsizes the title', () => {
-  const parts = { title: '01 · Reading Desk · iPhone', size: '390 × 844', group: 'iPhone companions' }
-  assert.deepEqual(fitLabel(parts, 1000, mono), { title: parts.title, size: true, group: true })
-  const noGroup = fitLabel(parts, mono(parts.title) + 8 + mono(parts.size) + 2, mono)
-  assert.deepEqual(noGroup, { title: parts.title, size: true, group: false })
-  const titleOnly = fitLabel(parts, mono(parts.title) + 2, mono)
-  assert.deepEqual(titleOnly, { title: parts.title, size: false, group: false })
+test('fitLabel drops the size, then ellipsizes the title, but never below 8 characters', () => {
+  const parts = { title: '01 · Reading Desk · iPhone', size: '390 × 844' }
+  assert.deepEqual(fitLabel(parts, 1000, mono), { title: parts.title, size: true })
+  assert.deepEqual(fitLabel(parts, mono(parts.title) + 2, mono), { title: parts.title, size: false })
   const cut = fitLabel(parts, 97, mono)
   assert.equal(cut.size, false)
   assert.ok(mono(cut.title) <= 97, cut.title)
   assert.ok(cut.title.startsWith('01 · Rea') && cut.title.endsWith('…'), cut.title)
+  // Almost no room: the first 8 characters stay (the floor wins over the room).
+  assert.equal(fitLabel(parts, 20, mono).title, '01 · Rea…')
+  assert.equal(fitLabel({ title: 'Board 3', size: '390 × 844' }, 30, mono).title, 'Board 3')
+})
+
+test('labelRoom gives a label at least 120 px, but stops at the next label', () => {
+  assert.equal(labelRoom(55), 120)
+  assert.equal(labelRoom(300), 300)
+  assert.equal(labelRoom(55, 70), 70)
+  assert.equal(labelRoom(55, 400), 120)
+})
+
+test('groupHeadings: one per group in manifest order, with its count, above its first row', () => {
+  const input = [...boards(3, 390, 'Phones', 'p'), ...boards(2, 1440, 'Desktops', 'd')]
+  const space = 40
+  const placed = layoutBoards(input, undefined, space)
+  const heads = groupHeadings(input, placed, space)
+  assert.deepEqual(heads.map((h) => [h.group, h.count]), [['Phones', 3], ['Desktops', 2]])
+  const first = placed.find((p) => p.id === 'p0')!
+  assert.equal(heads[0]!.x, first.x)
+  assert.equal(heads[0]!.y, first.y - 2 * space)
+  // The heading never sits on top of the label row above.
+  assert.ok(heads[0]!.y >= 0)
+})
+
+test('keepCentered centres content that still fits, else keeps the centre point', () => {
+  const content = { x: 0, y: 0, width: 4000, height: 2000 }
+  const next = keepCentered({ x: 10, y: 40, zoom: 0.1 }, content, { width: 900, height: 700 }, { width: 1200, height: 700 })
+  assert.equal(next.x + (content.x + content.width / 2) * 0.1, 600)
+  const big = keepCentered({ x: 100, y: 50, zoom: 1 }, content, { width: 1400, height: 900 }, { width: 1100, height: 900 })
+  assert.deepEqual(big, keepCenter({ x: 100, y: 50, zoom: 1 }, { width: 1400, height: 900 }, { width: 1100, height: 900 }))
 })
 
 test('keepCenter keeps zoom and the point at the centre when the viewport resizes', () => {
@@ -74,7 +102,7 @@ test('rows leave the asked label space above each row', () => {
     const ys = [...new Set(placed.map((p) => p.y))].sort((a, b) => a - b)
     return ys[1]! - ys[0]!
   }
-  assert.equal(gapOf(roomy, layoutBoards(input, 4600, 300)) - gapOf(tight, layoutBoards(input, 4600, 32)), 268)
+  assert.equal(gapOf(roomy, layoutBoards(input, 4600, 300)) - gapOf(tight, layoutBoards(input, 4600, 32)), 2 * 268)  // a grouped design reserves a second label space for the heading
 })
 
 test('labelSpaceFor keeps a label readable on screen at any zoom', () => {
@@ -94,7 +122,7 @@ test('fitLabel cuts a title between characters, never inside an emoji or ZWJ seq
   const family = '\u{1F469}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}'
   const title = `${family}${family}${family} Family`
   const characters = (text: string) => [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text)].length
-  const cut = fitLabel({ title, size: '1 × 1' }, 49, (text) => characters(text) * 7)
+  const cut = fitLabel({ title, size: '1 × 1' }, 49, (text) => characters(text) * 7, 1)
   assert.equal(cut.title, `${family}${family}${family} Fa…`)
   assert.equal(cut.size, false)
 })

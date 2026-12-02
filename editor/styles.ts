@@ -168,6 +168,8 @@ export const CANVAS_CSS = `
 .dc-board { position: absolute; }
 .dc-board-label { position: absolute; left: 0; bottom: 100%; white-space: nowrap; color: var(--dc-muted);
   transform-origin: 0 100%; padding: 0 4px 6px; border-radius: 4px; display: flex; gap: 8px; align-items: baseline; cursor: pointer; }
+.dc-group-head { position: absolute; height: 20px; line-height: 20px; transform-origin: 0 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: 13px; font-weight: 600; color: var(--dc-fg); letter-spacing: .01em; pointer-events: none; padding: 0 4px; }
 .dc-board-label:hover, .dc-board-label:focus-within { color: var(--dc-fg); background: var(--dc-surface2); }
 .dc-board-label [hidden] { display: none !important; }
 .dc-board-name { font: inherit; font-weight: 600; color: var(--dc-fg); background: none; border: 0; padding: 0; margin: 0; cursor: inherit; border-radius: 3px; }

@@ -63,11 +63,13 @@ export function layoutBoards(boards: readonly BoardSize[], maxRow = maxRowWidth(
     else groups.set(key, [board]);
   }
   const placed: Placed[] = [];
-  let y = labelSpace;
+  // A design with groups draws a heading above each group's row, which takes one more label's room.
+  const above = groups.size > 0 && [...groups.keys()].some((key) => key !== "\u0000ungrouped") ? 2 * labelSpace : labelSpace;
+  let y = above;
   let x = 0;
   let tallest = 0;
   const newRow = () => {
-    y += tallest + ROW_GAP + labelSpace;
+    y += tallest + ROW_GAP + above;
     x = 0;
     tallest = 0;
   };
@@ -104,17 +106,19 @@ export function labelSpaceFor(zoom: number): number {
 export interface LabelParts {
   title: string;
   size: string;
-  group?: string;
 }
 
 export interface FittedLabel {
   title: string;
   size: boolean;
-  group: boolean;
 }
 
 /** Space between a label's parts, in screen px (UP's CSS gap). */
 export const LABEL_GAP = 8;
+/** A label gets at least this many screen px, overflowing into the gap between artboards when it must. */
+export const LABEL_MIN_PX = 120;
+/** However little room there is, this many characters of a title stay (then an ellipsis). */
+export const LABEL_MIN_CHARS = 8;
 
 const segmenter = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
 
@@ -124,28 +128,64 @@ export function graphemes(text: string): string[] {
 }
 
 /**
- * Which parts of an artboard's label fit in `maxPx` (its width on screen): the group goes first,
- * then the size, then the title is cut between characters with an ellipsis. (Orca: UP's labels ran
- * into each other when zoomed out, and cut surrogate pairs in half.)
+ * The room (screen px) a label may use: its artboard's width, but never under `LABEL_MIN_PX`, and
+ * never past the next label in the same row (`nextPx` = distance to it; omit when none).
  */
-export function fitLabel(parts: LabelParts, maxPx: number, measure: (text: string) => number): FittedLabel {
+export function labelRoom(artboardPx: number, nextPx?: number): number {
+  const wanted = Math.max(artboardPx, LABEL_MIN_PX);
+  return nextPx === undefined ? wanted : Math.min(wanted, nextPx);
+}
+
+/**
+ * Which parts of an artboard's label fit in `maxPx`: the size goes first, then the title is cut
+ * between characters with an ellipsis, but never below `minChars` characters. (Orca: UP's labels ran
+ * into each other when zoomed out, cut surrogate pairs in half, and a narrow phone showed "Bo…".)
+ */
+export function fitLabel(parts: LabelParts, maxPx: number, measure: (text: string) => number, minChars = LABEL_MIN_CHARS): FittedLabel {
   const title = measure(parts.title);
   const size = LABEL_GAP + measure(parts.size);
-  const group = parts.group ? LABEL_GAP + measure(parts.group) : 0;
-  if (title + size + group <= maxPx) return { title: parts.title, size: true, group: Boolean(parts.group) };
-  if (title + size <= maxPx) return { title: parts.title, size: true, group: false };
-  if (title <= maxPx) return { title: parts.title, size: false, group: false };
+  if (title + size <= maxPx) return { title: parts.title, size: true };
+  if (title <= maxPx) return { title: parts.title, size: false };
   const chars = graphemes(parts.title);
+  // A short title is kept whole: it is no longer than the floor itself.
+  if (chars.length <= minChars) return { title: parts.title, size: false };
   const cutAt = (count: number) => `${chars.slice(0, count).join("").trimEnd()}…`;
   // The most characters that still fit with the ellipsis; the width only grows with the count.
-  let low = 1;
+  const floor = Math.min(Math.max(1, minChars), chars.length - 1);
+  let low = floor;
   let high = chars.length - 1;
   while (low < high) {
     const middle = Math.ceil((low + high) / 2);
     if (measure(cutAt(middle)) <= maxPx) low = middle;
     else high = middle - 1;
   }
-  return { title: cutAt(low), size: false, group: false };
+  return { title: cutAt(low), size: false };
+}
+
+export interface GroupHeading {
+  group: string;
+  count: number;
+  /** The first artboard's left edge. */
+  x: number;
+  /** Top of the heading's slot: two label spaces above its row. */
+  y: number;
+}
+
+/** One heading per group (in manifest order), above the row its first artboard sits in. */
+export function groupHeadings(boards: readonly BoardSize[], placed: readonly Placed[], labelSpace: number): GroupHeading[] {
+  const at = new Map(placed.map((rect) => [rect.id, rect]));
+  const heads = new Map<string, GroupHeading>();
+  for (const board of boards) {
+    if (board.group === undefined) continue;
+    const known = heads.get(board.group);
+    if (known) {
+      known.count += 1;
+      continue;
+    }
+    const rect = at.get(board.id);
+    if (rect && !(board.x !== undefined && board.y !== undefined)) heads.set(board.group, { group: board.group, count: 1, x: rect.x, y: rect.y - 2 * labelSpace });
+  }
+  return [...heads.values()];
 }
 
 export function bounds(rects: readonly Rect[]): Rect | null {
@@ -212,4 +252,19 @@ export function stepZoom(zoom: number, direction: 1 | -1): number {
 /** The view after the viewport resized: same zoom, same world point under the centre. */
 export function keepCenter(view: View, before: { width: number; height: number }, after: { width: number; height: number }): View {
   return { zoom: view.zoom, x: view.x + (after.width - before.width) / 2, y: view.y + (after.height - before.height) / 2 };
+}
+
+/**
+ * After the viewport resized: when everything shown still fits, keep the zoom and centre it in the
+ * new viewport; otherwise keep the point at the centre (`keepCenter`).
+ */
+export function keepCentered(view: View, content: Rect | null, before: { width: number; height: number }, after: { width: number; height: number }): View {
+  if (content && content.width * view.zoom <= after.width && content.height * view.zoom <= after.height) {
+    return {
+      zoom: view.zoom,
+      x: (after.width - content.width * view.zoom) / 2 - content.x * view.zoom,
+      y: (after.height - content.height * view.zoom) / 2 - content.y * view.zoom,
+    };
+  }
+  return keepCenter(view, before, after);
 }
