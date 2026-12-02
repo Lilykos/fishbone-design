@@ -229,6 +229,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   const guidesButton = button(t("guides"), "grid", () => setGuides(!guides), "dc-btn dc-icon");
   const status = el("span", "dc-status");
   const newButton = button(t("newDesign"), "sparkles", () => openNewDesign(), "dc-btn");
+  newButton.dataset.keep = "1";
   const sideButton = button(t("comments"), "panel", () => toggleSide("comments"), "dc-btn");
   const tweaksButton = button(t("tweaks"), "sliders", () => toggleSide("tweaks"), "dc-btn");
   toolbar.append(
@@ -1821,7 +1822,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   function showEmpty(): void {
     // While Claude draws the first design the waiting placeholder takes the card's place.
-    if (expectingNew) {
+    if (expectingNew && !expectSlow) {
       hideEmpty();
       return;
     }
@@ -1937,6 +1938,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         // The agent is still working on it: keep waiting, ask again later.
         if (agentStatus === "running" || agentStatus === "initializing") return arm();
         expectSlow = true;
+        // Never strand the person: the card is back with their brief, and the notice offers a retry or a way out.
+        if (!lastBrief.trim()) lastBrief = expectingBrief;
+        if (!list || list.designs.length === 0) showEmpty();
         syncWaiting();
       }, WAIT_FALLBACK_MS);
     };
@@ -1963,6 +1967,17 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const skeleton = el("div", "dc-skel");
     if (!expectSlow) skeleton.append(el("span", "dc-dot"));
     skeleton.append(el("span", "dc-skel-text", text));
+    if (expectSlow) {
+      node.classList.add("dc-waiting-slow");
+      node.classList.remove("dc-waiting-alone");
+      skeleton.append(
+        button(t("tryAgain"), null, () => openNewDesign(), "dc-btn"),
+        button(t("dismiss"), null, () => {
+          setExpecting(null);
+          if (!list || list.designs.length === 0) showEmpty();
+        }, "dc-btn dc-ghost"),
+      );
+    }
     node.append(skeleton);
     viewport.append(node);
     waitingNode = node;

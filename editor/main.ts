@@ -159,10 +159,11 @@ async function boot(): Promise<void> {
         handle.select(slug);
       }
       const known = await orca.storage.get(expectKey);
+      const brief = await orca.storage.get(`expectBrief:${ws}`);
+      // The brief always goes with the expectation, taken or stale.
+      if (brief !== undefined && brief !== null) await orca.storage.delete(`expectBrief:${ws}`);
       if (Array.isArray(known)) {
         await orca.storage.delete(expectKey);
-        const brief = await orca.storage.get(`expectBrief:${ws}`);
-        await orca.storage.delete(`expectBrief:${ws}`);
         handle.expectNew(known.filter((item): item is string => typeof item === "string"), typeof brief === "string" ? brief : undefined);
       }
     } catch {

@@ -83,6 +83,8 @@ const en = {
   "startDesignBusy": "Asking…",
   "waitingForDesign": "Waiting for Claude to draw “{{brief}}”…",
   "waitingForDesignNoBrief": "Waiting for Claude to draw the design…",
+  "tryAgain": "Try again",
+  "dismiss": "Dismiss",
   "waitingSlow": "Claude hasn't created the design yet. Check its terminal.",
   "startedDesign": "Sent to the agent. The design appears here as it is drawn.",
   "noSuchPage": "This design has no artboard for {{file}}",

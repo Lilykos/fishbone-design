@@ -170,7 +170,9 @@ export const CANVAS_CSS = `
 .dc-waiting-alone .dc-skel { aspect-ratio: 16 / 10; padding: 24px; }
 .dc-skel .dc-dot { flex: none; }
 .dc-none .dc-side { display: none; }
-.dc-none .dc-toolbar > :not(.dc-spacer):not(.dc-status) { display: none; }
+.dc-none .dc-toolbar > :not(.dc-spacer):not(.dc-status):not([data-keep]) { display: none; }
+.dc-waiting.dc-waiting-slow { pointer-events: auto; z-index: 3; }
+.dc-waiting-slow .dc-skel { flex-wrap: wrap; }
 @media (prefers-reduced-motion: reduce) { .dc-spin { animation-duration: 2.4s; } }
 .dc-textarea { width: 100%; min-height: 96px; resize: vertical; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--dc-border);
   background: var(--dc-bg); color: var(--dc-fg); font: inherit; outline: none; }

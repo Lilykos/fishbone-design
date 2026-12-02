@@ -158,8 +158,10 @@ agentSelect.addEventListener("change", () => {
   agentChoice = agentSelect.value;
   agentSelect.title = agentSelect.selectedOptions[0]?.text ?? "";
 });
+let agentsFor = "";
 async function loadAgents(): Promise<void> {
   const ws = wsSelect.value;
+  agentsFor = ws;
   let next: typeof running = null;
   if (ws) {
     try {
@@ -207,19 +209,24 @@ function renderWorkspaces(): void {
   wsSelect.hidden = workspaces.length === 1;
   wsText.hidden = workspaces.length !== 1;
   syncActions();
-  void loadAgents();
+  // The agents are listed again only when the chosen workspace is not the one they were listed for.
+  if (wsSelect.value !== agentsFor) void loadAgents();
 }
 wsSelect.addEventListener("change", () => {
   chosenWs = wsSelect.value || null;
   wsSelect.title = wsSelect.selectedOptions[0]?.text ?? "";
   syncActions();
+  if (drawingFor && drawingFor.ws !== wsSelect.value) hideDrawing();
   void loadAgents();
 });
 
 // The slugs a workspace had when a design was started: the hint goes when a new one appears.
 let drawingFor: { ws: string; known: Set<string> } | null = null;
+let drawingTimer: ReturnType<typeof setTimeout> | null = null;
 function showDrawing(text: string, ws: string, known: string[]): void {
   drawingFor = { ws, known: new Set(known) };
+  if (drawingTimer) clearTimeout(drawingTimer);
+  drawingTimer = setTimeout(hideDrawing, 10 * 60_000);
   drawing.textContent = "";
   const quote = el("q", "", text);
   quote.title = text;
@@ -227,6 +234,8 @@ function showDrawing(text: string, ws: string, known: string[]): void {
   drawing.hidden = false;
 }
 function hideDrawing(): void {
+  if (drawingTimer) clearTimeout(drawingTimer);
+  drawingTimer = null;
   drawingFor = null;
   drawing.hidden = true;
 }
@@ -244,18 +253,21 @@ async function startDesign(): Promise<void> {
   try {
     await orca.storage.set("home:lastWs", ws);
     const known = designs.filter((design) => design.ws === ws).map((design) => design.slug);
-    await orca.storage.set(`expectNew:${ws}`, known);
-    await orca.storage.set(`expectBrief:${ws}`, text);
     if (choice === "running" && running) {
       await request("dc.init", { ws });
       await request("dc.send", { ws, kind: "new", text: newDesignPrompt(text, promptKind(kind)), terminalId: running.terminalId }, { timeoutMs: 120000 });
     } else {
       await request("dc.start", { ws, brief: text, ...(promptKind(kind) ? { kind: promptKind(kind) } : {}), agent: choice }, { timeoutMs: 120000 });
     }
+    // Written only once the agent has the request, so a failed start never leaves a stale "waiting" behind.
+    await orca.storage.set(`expectNew:${ws}`, known);
+    await orca.storage.set(`expectBrief:${ws}`, text);
     await request("dc.openCanvas", { ws });
     showDrawing(text, ws, known);
     brief.value = "";
   } catch (error) {
+    await orca.storage.delete(`expectNew:${ws}`).catch(() => {});
+    await orca.storage.delete(`expectBrief:${ws}`).catch(() => {});
     message.textContent = error instanceof Error ? error.message : String(error);
   } finally {
     starting = false;
@@ -460,7 +472,7 @@ const resizes = new ResizeObserver(() => {
   });
 });
 
-async function loadCover(thumb: HTMLElement): Promise<void> {
+async function loadCover(thumb: HTMLElement, retried = false): Promise<void> {
   const { ws, slug, key } = thumb.dataset;
   if (!ws || !slug || !key || thumb.dataset.loading) return;
   if (thumb.clientWidth === 0) return;
@@ -482,6 +494,8 @@ async function loadCover(thumb: HTMLElement): Promise<void> {
     // A design whose cover can't be read still opens.
   } finally {
     delete thumb.dataset.loading;
+    // The cover changed while this one loaded (a design being drawn): the thumbnail would stay blank, so it loads the new one once.
+    if (thumb.isConnected && thumb.dataset.in === "1" && thumb.dataset.key !== key && !thumb.querySelector("iframe") && !retried) void loadCover(thumb, true);
   }
 }
 
