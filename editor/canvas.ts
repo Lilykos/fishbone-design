@@ -268,7 +268,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   const zoomLabel = button(t("zoom100"), null, () => zoomTo100(), "dc-btn dc-icon dc-zoom");
   zoomLabel.textContent = "100%";
   const zoomIn = button(t("zoomIn"), "plus", () => zoomStep(1), "dc-btn dc-icon");
-  const fitButton = button(t("fit"), "fit", () => fit(), "dc-btn dc-icon");
+  const fitButton = button(t("fit"), "fit", () => fitGlide(), "dc-btn dc-icon");
   const guidesButton = button(t("guides"), "grid", () => setGuides(!guides), "dc-btn dc-icon");
   const status = el("span", "dc-status");
   const newButton = button("", "sparkles", () => openNewDesign(), "dc-btn dc-collapsible");
@@ -276,7 +276,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   newButton.dataset.tip = t("newDesign");
   newButton.setAttribute("aria-label", t("newDesign"));
   newButton.dataset.keep = "1";
-  const sideButton = button(t("sidePanel"), "panel", () => setSide(side.hidden ? sideTab : null), "dc-btn dc-icon");
+  const sideButton = button(t("sidePanel"), "panel", () => setSide(sideOpen() ? null : sideTab), "dc-btn dc-icon");
   const sideBadge = el("span", "dc-badge");
   sideButton.append(sideBadge);
   sideButton.setAttribute("aria-expanded", "false");
@@ -353,7 +353,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   const tweakHint = el("span", "dc-hint");
   tweakFoot.append(tweakActions, suggestButton, tweakHint);
   tweaksPane.append(tweakList, tweakFoot);
-  side.append(sideHead, commentsPane, tweaksPane);
+  const sideInner = el("div", "dc-side-inner");
+  sideInner.append(sideHead, commentsPane, tweaksPane);
+  side.append(sideInner);
   body.append(viewport, side);
   root.append(toolbar, body);
   host.append(root);
@@ -431,6 +433,18 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   let toastError: HTMLElement | null = null;
   const toastQueue: Array<Parameters<typeof toast>> = [];
 
+  /** Plays a toast's exit, then removes it; the 150 ms timer covers an exit that never reports its end. */
+  function leave(node: HTMLElement): void {
+    if (node.classList.contains("dc-leaving")) return;
+    node.classList.add("dc-leaving");
+    node.toggleAttribute("inert", true);
+    const drop = () => node.remove();
+    node.addEventListener("animationend", (event) => {
+      if (event.target === node) drop();
+    });
+    setTimeout(drop, 150);
+  }
+
   /** Errors stay until dismissed; the rest last longer the longer they are, and wait while the pointer is on them. */
   function toast(message: string, opts: { error?: boolean; action?: { label: string; run: () => void } } = {}): void {
     if (toastError?.isConnected && !opts.error) {
@@ -438,10 +452,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       if (toastQueue.length > 3) toastQueue.shift();
       return;
     }
-    root.querySelector(".dc-toast")?.remove();
+    // A toast already on screen is replaced at once; the new one dips in rather than sliding up again.
+    const replacing = !!root.querySelector(".dc-toast:not(.dc-leaving)");
+    root.querySelectorAll(".dc-toast").forEach((old) => old.remove());
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = null;
     const node = el("div", opts.error ? "dc-toast dc-toast-error" : "dc-toast");
+    node.classList.toggle("dc-toast-swap", replacing);
     node.setAttribute("role", opts.error ? "alert" : "status");
     toastError = opts.error ? node : null;
     if (opts.error) node.insertAdjacentHTML("beforeend", icon("alert"));
@@ -449,12 +466,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const text = el("span", "dc-toast-text");
     node.append(text);
     const close = () => {
+      if (node.classList.contains("dc-leaving")) return;
       if (toastTimer) clearTimeout(toastTimer);
       toastTimer = null;
-      node.remove();
+      leave(node);
       if (toastError === node) toastError = null;
       const next = toastQueue.shift();
-      if (next && !root.querySelector(".dc-toast")) toast(...next);
+      if (next && !root.querySelector(".dc-toast:not(.dc-leaving)")) toast(...next);
     };
     if (opts.action) {
       const { run } = opts.action;
@@ -473,6 +491,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     let remaining = Math.min(9000, Math.max(opts.action ? 6000 : 3500, 1800 + 55 * message.length));
     let startedAt = 0;
     const run = () => {
+      if (node.classList.contains("dc-leaving")) return;
       startedAt = Date.now();
       toastTimer = setTimeout(close, remaining);
     };
@@ -550,22 +569,113 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     applyView();
   }
 
+  // ---- Camera glide ------------------------------------------------------------------------
+  // Programmatic jumps (a comment, an artboard label, a page, Fit) glide to their view. The person's own
+  // input takes the view back: a press, wheel, key or resize cancels the glide (see the listeners below).
+
+  let gliding = false;
+  /** Ends the glide in progress without arriving. `user` is true when the person's input ended it. */
+  let cancelGlide: ((user: boolean) => void) | null = null;
+
+  /** The person's input (press, wheel, key, resize) takes the view back from a glide. */
+  function stopGlide(): void {
+    cancelGlide?.(true);
+  }
+
+  /**
+   * Moves to `next` over `ms`, easing out. Zoom is interpolated in log space, so the steps look even.
+   * A jump of more than four viewports crossfades instead, since a long glide loses the place.
+   * Reduced motion jumps. `onDone` runs when the view arrives. `onCancel` runs when the person's input
+   * stops the glide, so the caller can still finish what the glide was for; a glide replaced by another
+   * glide runs neither.
+   */
+  function glide(next: View, ms = 240, onDone?: () => void, onCancel?: () => void): void {
+    cancelGlide?.(false);
+    if (win?.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setView(next, true);
+      onDone?.();
+      return;
+    }
+    const from = view;
+    const { width } = viewportSize();
+    const far = Math.hypot(next.x - from.x, next.y - from.y) > 4 * width;
+    gliding = true;
+    let frame = 0;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const arrive = () => {
+      cancelGlide = null;
+      gliding = false;
+      world.style.transition = "";
+      world.style.opacity = "";
+      setView(next, true);
+      onDone?.();
+    };
+    cancelGlide = (user) => {
+      win!.cancelAnimationFrame(frame);
+      for (const timer of timers) clearTimeout(timer);
+      cancelGlide = null;
+      gliding = false;
+      world.style.transition = "";
+      world.style.opacity = "";
+      queueLabels();
+      if (user) onCancel?.();
+    };
+    if (far) {
+      // Dips to 60 % and back, with the jump at the bottom of the dip.
+      world.style.transition = "opacity 80ms ease-out";
+      world.style.opacity = "0.6";
+      timers.push(setTimeout(() => {
+        setView(next, true);
+        world.style.opacity = "1";
+      }, 80));
+      timers.push(setTimeout(arrive, 160));
+      return;
+    }
+    const start = performance.now();
+    const step = (now: number) => {
+      const t = Math.min(1, Math.max(0, (now - start) / ms));
+      if (t >= 1) {
+        arrive();
+        return;
+      }
+      const e = 1 - (1 - t) ** 4;
+      setView({
+        x: from.x + (next.x - from.x) * e,
+        y: from.y + (next.y - from.y) * e,
+        zoom: from.zoom * (next.zoom / from.zoom) ** e,
+      }, true);
+      frame = win!.requestAnimationFrame(step);
+    };
+    frame = win!.requestAnimationFrame(step);
+  }
+
+  /** The Fit button glides; afterwards the view follows the window again, as Fit always did. */
+  function fitGlide(): void {
+    const { width, height } = viewportSize();
+    glide(fitView(contentBounds(), width, height), 240, () => {
+      userMoved = false;
+    });
+  }
+
   function contentBounds() {
     return bounds([...boards.values()].flatMap((board) => (board.placed ? [board.placed] : [])));
   }
 
   function fit(): void {
+    stopGlide();
     const { width, height } = viewportSize();
     setView(fitView(contentBounds(), width, height), false);
     userMoved = false;
   }
 
   function zoomStep(direction: 1 | -1): void {
+    stopGlide();
     const { width, height } = viewportSize();
     setView(zoomAt(view, stepZoom(view.zoom, direction), width / 2, height / 2), true);
   }
 
   function zoomTo100(): void {
+    stopGlide();
     const { width, height } = viewportSize();
     setView(zoomAt(view, 1, width / 2, height / 2), true);
   }
@@ -779,6 +889,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     labelsQueued = true;
     win!.requestAnimationFrame(() => {
       labelsQueued = false;
+      // A glide re-fits the labels once, when it arrives: doing it on every frame is the cost it avoids.
+      if (gliding) return;
       // One measurer for the whole pass: the font is read once, and titles measured once are cached.
       const measure = labelMeasurer();
       for (const board of boards.values()) if (board.labelZoom !== view.zoom) boardLabel(board, measure);
@@ -893,8 +1005,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     for (const other of boards.values()) other.wrap.classList.toggle("dc-focus", other === board);
     const { width, height } = viewportSize();
     const top = { ...board.placed, height: Math.min(board.placed.height, height / view.zoom) };
-    setView(centerOn(view, top, width, height), true);
-    setTimeout(() => board.wrap.classList.remove("dc-focus"), 1600);
+    glide(centerOn(view, top, width, height));
+    // The ring starts to fade at 1300 ms and is gone by 1600 ms (styles.ts sets the 300 ms fade).
+    setTimeout(() => board.wrap.classList.remove("dc-focus"), 1300);
   }
 
   // ---- Pins and comments -------------------------------------------------------------------
@@ -1050,8 +1163,14 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (!board.placed) return;
     const { width, height } = viewportSize();
     const rect = comment.anchor.rect;
-    setView(centerOn(view, { x: board.placed.x + rect.x, y: board.placed.y + rect.y, width: rect.width, height: rect.height }, width, height), true);
-    openPopover({ kind: "existing", id, boardId: board.view.id, viewport: rect, editing: false });
+    const target = { x: board.placed.x + rect.x, y: board.placed.y + rect.y, width: rect.width, height: rect.height };
+    // A popover already open would sweep across the canvas with the glide, so it closes first, unless
+    // it holds a draft that closing would lose.
+    if (popover && !draftAtRisk()) closePopover();
+    // The popover opens when the glide lands, so it does not float over empty canvas on the way; if the
+    // person's own input stops the glide, it opens where the view stopped.
+    const open = () => openPopover({ kind: "existing", id, boardId: board.view.id, viewport: rect, editing: false });
+    glide(centerOn(view, target, width, height), 240, open, open);
   }
 
   // ---- Popover -----------------------------------------------------------------------------
@@ -1086,7 +1205,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const boxHeight = popover.node.offsetHeight || 160;
     const left = Math.min(Math.max(8, screen.x), Math.max(8, width - boxWidth - 8));
     let top = screen.y + screen.height + 8;
-    if (top + boxHeight > height - 8) top = Math.max(8, screen.y - boxHeight - 8);
+    const above = top + boxHeight > height - 8;
+    if (above) top = Math.max(8, screen.y - boxHeight - 8);
+    popover.node.dataset.side = above ? "above" : "below";
     popover.node.style.left = `${left}px`;
     popover.node.style.top = `${top}px`;
     popover.node.style.maxWidth = `${Math.max(0, width - 16)}px`;
@@ -1373,13 +1494,19 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     broadcast({ type: "guides", on });
   }
 
+  function sideOpen(): boolean {
+    return !side.classList.contains("dc-closed");
+  }
+
   function setSide(tab: "comments" | "tweaks" | null): void {
     // Leaving the Comments list counts as having looked at the new resolutions.
-    if (!side.hidden && sideTab === "comments" && tab !== "comments" && unseen.size > 0) {
+    if (sideOpen() && sideTab === "comments" && tab !== "comments" && unseen.size > 0) {
       unseen.clear();
       renderSide();
     }
-    side.hidden = tab === null;
+    // Closed, the panel slides shut and is inert: its controls can take no focus or clicks while hidden.
+    side.classList.toggle("dc-closed", tab === null);
+    side.toggleAttribute("inert", tab === null);
     if (tab) sideTab = tab;
     commentsPane.hidden = sideTab !== "comments";
     tweaksPane.hidden = sideTab !== "tweaks";
@@ -1815,7 +1942,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   function tweaksVisible(): boolean {
-    return !side.hidden && sideTab === "tweaks" && declaredTweaks().length > 0;
+    return sideOpen() && sideTab === "tweaks" && declaredTweaks().length > 0;
   }
 
   /** Tells the pages which variables the open panel lists, or [] when it is closed. */
@@ -2167,7 +2294,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const at = anchor.getBoundingClientRect();
     const beside = (menu?.getBoundingClientRect().right ?? at.right) - box.left + 4;
     const width = node.offsetWidth;
-    node.style.left = `${beside + width <= box.width ? beside : Math.max(4, at.right - box.left - width)}px`;
+    const alongside = beside + width <= box.width;
+    node.style.left = `${alongside ? beside : Math.max(4, at.right - box.left - width)}px`;
+    node.style.transformOrigin = alongside ? "top left" : "top right";
     node.style.top = `${Math.min(at.top - box.top - 4, Math.max(4, box.height - node.offsetHeight - 4))}px`;
     const row = anchor.closest(".dc-menu-item");
     row?.classList.add("dc-open");
@@ -2544,8 +2673,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   function closeModal(): void {
-    modal?.remove();
+    const gone = modal;
     modal = null;
+    if (!gone) return;
+    // The veil fades out over 100 ms; it is inert meanwhile, so it takes no clicks or focus.
+    gone.classList.add("dc-leaving");
+    gone.toggleAttribute("inert", true);
+    setTimeout(() => gone.remove(), 100);
   }
 
   async function selectDesign(next: string | null): Promise<void> {
@@ -2825,6 +2959,14 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   };
   viewport.addEventListener("pointerup", endDrag);
   viewport.addEventListener("pointercancel", endDrag);
+  // The person's own input takes the view back from a glide. Capture runs before any handler on the
+  // target, so a press that starts a new glide (a board label) still gets its glide.
+  viewport.addEventListener("pointerdown", stopGlide, true);
+  viewport.addEventListener("wheel", stopGlide, { capture: true, passive: true });
+  // A bare modifier (Shift on its own, say) is not a request, so it leaves the glide alone.
+  root.addEventListener("keydown", (event) => {
+    if (!["Shift", "Meta", "Control", "Alt"].includes(event.key)) stopGlide();
+  }, true);
 
   function typing(target: EventTarget | null): boolean {
     return target instanceof win!.HTMLElement && !!target.closest("textarea, input, select, [contenteditable]");
@@ -2891,6 +3033,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   // on screen, a resize keeps the zoom and the point at the centre.
   let lastSize = viewportSize();
   const resizeObserver = new win.ResizeObserver(() => {
+    stopGlide();
     const size = viewportSize();
     const shown = [...boards.values()].some((board) => board.placed);
     if (shown && (lastSize.width > 0 || lastSize.height > 0)) {
@@ -2901,10 +3044,19 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   });
   resizeObserver.observe(viewport);
 
+  // The agent's status dot stops pulsing while the editor is in the background.
+  const syncHidden = () => root.classList.toggle("dc-hidden", doc.hidden);
+  doc.addEventListener("visibilitychange", syncHidden);
+  syncHidden();
+
   setMode("move");
   // Focus the canvas so its shortcuts work right away; the chat keeps its own focus when shown beside it.
   if (!doc.activeElement || doc.activeElement === doc.body) root.focus({ preventScroll: true });
+  // The panel starts where it belongs, without sliding there.
+  side.style.transition = "none";
   setSide(host.clientWidth >= 900 ? "comments" : null);
+  void side.offsetWidth;
+  side.style.transition = "";
   renderSide();
   applyView();
   void tick();
@@ -3057,6 +3209,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       destroyed = true;
       for (const key of [...pendingMoves.keys()]) void flush(key);
       clearInterval(timer);
+      stopGlide();
+      doc.removeEventListener("visibilitychange", syncHidden);
       if (toastTimer) clearTimeout(toastTimer);
       if (finishedTimer) clearTimeout(finishedTimer);
       if (finishTimer) clearTimeout(finishTimer);

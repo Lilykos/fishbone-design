@@ -38,7 +38,8 @@ export function applyTheme(root: HTMLElement, colors: ThemeColors): void {
 export const CANVAS_CSS = `
 .dc-root { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--dc-bg); color: var(--dc-fg);
   font: 13px/1.4 var(--orca-font-sans, system-ui, -apple-system, "Segoe UI", sans-serif); overflow: hidden; outline: none;
-  --dc-radius: var(--orca-radius, 6px); --dc-mono: var(--orca-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); container-type: inline-size; }
+  --dc-radius: var(--orca-radius, 6px); --dc-mono: var(--orca-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); container-type: inline-size;
+  --dc-ease-out: cubic-bezier(0.23, 1, 0.32, 1); --dc-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1); }
 .dc-root * { box-sizing: border-box; }
 .dc-root button { font: inherit; color: inherit; }
 .dc-toolbar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--dc-border);
@@ -80,7 +81,8 @@ export const CANVAS_CSS = `
 .dc-picker-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .dc-picker svg { width: 14px; height: 14px; flex: none; color: var(--dc-muted); }
 .dc-menu { position: absolute; z-index: 25; min-width: 260px; max-width: 380px; max-height: 60%; overflow: auto; padding: 4px; border-radius: calc(var(--dc-radius) + 4px);
-  background: var(--dc-surface); border: 1px solid var(--dc-border); box-shadow: 0 12px 32px rgba(0,0,0,.18); }
+  background: var(--dc-surface); border: 1px solid var(--dc-border); box-shadow: 0 12px 32px rgba(0,0,0,.18);
+  transform-origin: top left; animation: dc-pop 120ms var(--dc-ease-out) both; }
 /* One grid for every row: 4px menu padding, 8px row inset, a 16px icon column, 8px gap, then the name. */
 .dc-menu-item { position: relative; display: flex; align-items: center; height: 32px; border-radius: var(--dc-radius); }
 .dc-menu-item:hover, .dc-menu-item:focus-within { background: var(--dc-surface2); }
@@ -102,7 +104,7 @@ export const CANVAS_CSS = `
 .dc-menu-item.dc-open { background: var(--dc-surface2); }
 .dc-menu-item.dc-open .dc-more { background: var(--dc-border); color: var(--dc-fg); }
 .dc-menu-item.dc-open .dc-more::after { opacity: 0; }
-.dc-menu.dc-row-menu { min-width: 168px; z-index: 26; }
+.dc-menu.dc-row-menu { min-width: 168px; z-index: 26; animation-duration: 100ms; }
 .dc-menu-danger .dc-menu-pick, .dc-menu-danger .dc-menu-icon { color: var(--dc-danger); }
 .dc-btn.dc-act { width: 24px; height: 24px; color: var(--dc-muted); }
 .dc-btn.dc-act svg { width: 14px; height: 14px; }
@@ -137,8 +139,10 @@ export const CANVAS_CSS = `
 .dc-badge:empty { display: none; }
 .dc-side-head .dc-close { margin-left: auto; }
 .dc-status { min-width: 150px; justify-content: flex-end; max-width: 320px; overflow: hidden; text-overflow: ellipsis; display: inline-flex; align-items: center; gap: 6px; color: var(--dc-muted); white-space: nowrap; }
-.dc-dot { width: 8px; height: 8px; border-radius: 4px; background: var(--dc-accent); animation: dc-pulse 1.2s ease-in-out infinite; }
+.dc-dot { width: 8px; height: 8px; border-radius: 4px; background: var(--dc-accent); animation: dc-pulse 1.6s ease-in-out infinite; }
 @keyframes dc-pulse { 50% { opacity: .3; } }
+/* The status dot stops pulsing while the editor is in the background (canvas.ts sets dc-hidden). */
+.dc-root.dc-hidden .dc-dot { animation-play-state: paused; }
 .dc-dot.dc-still { animation: none; background: var(--dc-muted); }
 .dc-dot.dc-still.dc-success { background: var(--dc-success); }
 .dc-dot.dc-still.dc-warning { background: var(--dc-warning); }
@@ -188,7 +192,9 @@ export const CANVAS_CSS = `
   border-radius: 2px; }
 .dc-root[data-mode="move"] .dc-board-label { cursor: move; }
 .dc-root[data-mode="hand"] .dc-board-label { cursor: grab; }
-.dc-board.dc-focus .dc-board-frame { outline: 2px solid var(--dc-accent); outline-offset: 2px; }
+/* The focus ring fades in and out: canvas.ts drops .dc-focus 300 ms before the outline is gone. */
+.dc-board-frame { outline: 2px solid transparent; outline-offset: 2px; transition: outline-color 300ms ease; }
+.dc-board.dc-focus .dc-board-frame { outline-color: var(--dc-accent); }
 .dc-board-error { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center;
   background: var(--dc-surface); color: var(--dc-danger); border: 1px dashed var(--dc-border); font-size: 14px;
   overflow: auto; overflow-wrap: anywhere; }
@@ -226,10 +232,16 @@ export const CANVAS_CSS = `
 .dc-textarea:focus { border-color: var(--dc-accent); }
 .dc-row { display: flex; gap: 8px; justify-content: flex-end; align-items: center; margin-top: 10px; }
 .dc-hint { color: var(--dc-muted); font-size: 12px; margin-right: auto; }
-.dc-modal { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; background: rgba(0,0,0,.35); padding: 24px; }
+.dc-modal { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; background: rgba(0,0,0,.35); padding: 24px;
+  animation: dc-fade 120ms linear both; }
+.dc-modal > .dc-card { animation: dc-rise 180ms var(--dc-ease-out) both; }
+.dc-modal.dc-leaving { animation: dc-fade-out 100ms linear both; }
 .dc-popover { position: absolute; z-index: 10; width: 300px; max-height: calc(100% - 16px); display: flex; flex-direction: column; box-sizing: border-box;
   padding: 10px; border-radius: calc(var(--dc-radius) + 2px); background: var(--dc-surface);
-  border: 1px solid var(--dc-border); box-shadow: 0 10px 28px rgba(0,0,0,.22); transition: box-shadow 120ms ease-out; }
+  border: 1px solid var(--dc-border); box-shadow: 0 10px 28px rgba(0,0,0,.22); transition: box-shadow 120ms ease-out;
+  transform-origin: left top; animation: dc-pop 140ms var(--dc-ease-out) both; }
+/* Flipped above its anchor, it grows from the bottom edge. */
+.dc-popover[data-side="above"] { transform-origin: left bottom; }
 .dc-popover.dc-pulse { box-shadow: 0 0 0 2px var(--dc-accent), 0 10px 28px rgba(0,0,0,.22); }
 .dc-popover > * { flex: none; }
 .dc-popover > .dc-popover-body, .dc-popover > .dc-resolution { flex: 0 1 auto; min-height: 0; max-height: 40%; overflow: auto; overflow-wrap: anywhere; }
@@ -242,11 +254,16 @@ export const CANVAS_CSS = `
 .dc-popover-body { white-space: pre-wrap; margin: 4px 0 8px; }
 .dc-resolution { margin: 0 0 8px; padding: 6px 8px; border-radius: var(--dc-radius); background: color-mix(in srgb, var(--dc-success) 12%, var(--dc-bg));
   font-size: 12px; }
-.dc-side { width: clamp(240px, 32%, 320px); flex: none; border-left: 1px solid var(--dc-border); background: var(--dc-surface); display: flex; flex-direction: column; min-height: 0; }
-.dc-side[hidden] { display: none; }
+/* Closing slides the width to 0 (the canvas re-centres as it goes); the inner wrapper keeps its own width, so nothing reflows. */
+.dc-side { width: clamp(240px, 32%, 320px); flex: none; border-left: 1px solid var(--dc-border); background: var(--dc-surface); display: flex; flex-direction: column; min-height: 0;
+  overflow: hidden; transition: width 200ms var(--dc-ease-drawer), border-color 200ms; }
+.dc-side.dc-closed { width: 0; border-left-color: transparent; }
+.dc-side-inner { flex: 1; min-height: 0; width: clamp(240px, 32cqi, 320px); display: flex; flex-direction: column; }
 /* Narrow editors: the panel floats over the canvas instead of squeezing it, and the labelled buttons shrink to icons. */
 @container (max-width: 640px) {
   .dc-side { position: absolute; right: 0; top: 0; bottom: 0; width: min(300px, 100%); z-index: 15; box-shadow: -8px 0 24px rgba(0,0,0,.18); }
+  .dc-side.dc-closed { box-shadow: none; }
+  .dc-side-inner { width: min(300px, 100cqi); }
 }
 @container (max-width: 1000px) {
   .dc-btn.dc-collapsible { width: 28px; padding: 0; justify-content: center; }
@@ -334,7 +351,11 @@ export const CANVAS_CSS = `
 .dc-switch-sm input:checked + span::after { transform: translateX(10px); }
 .dc-toast { position: absolute; left: 0; right: 0; bottom: 16px; margin: 0 auto; width: max-content; max-width: min(80%, 480px); z-index: 30;
   display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px 8px 14px; border-radius: calc(var(--dc-radius) + 2px);
-  background: var(--dc-fg); color: var(--dc-bg); box-shadow: 0 6px 18px rgba(0,0,0,.25); overflow-wrap: anywhere; }
+  background: var(--dc-fg); color: var(--dc-bg); box-shadow: 0 6px 18px rgba(0,0,0,.25); overflow-wrap: anywhere;
+  animation: dc-toast-in 180ms var(--dc-ease-out) both; }
+/* A toast that replaces one on screen dips in place instead of sliding up again. */
+.dc-toast.dc-toast-swap { animation: dc-swap 120ms ease-out both; }
+.dc-toast.dc-leaving { animation: dc-toast-out 150ms var(--dc-ease-out) both; pointer-events: none; }
 .dc-toast.dc-toast-error { border-left: 3px solid var(--dc-danger); padding-left: 11px; }
 .dc-toast-text { flex: 1; min-width: 0; }
 .dc-toast svg { width: 14px; height: 14px; flex: none; margin-top: 2px; }
@@ -350,9 +371,11 @@ export const CANVAS_CSS = `
 /* Cut from the left: the picked element (last) matters most. */
 .dc-crumb-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; font-family: var(--dc-mono); }
 .dc-btn.dc-mini { width: 22px; height: 22px; padding: 0; }
-.dc-sheet-veil { position: absolute; inset: 0; z-index: 50; display: grid; place-items: center; background: color-mix(in srgb, var(--dc-bg) 55%, transparent); }
+.dc-sheet-veil { position: absolute; inset: 0; z-index: 50; display: grid; place-items: center; background: color-mix(in srgb, var(--dc-bg) 55%, transparent);
+  animation: dc-fade 120ms linear both; }
 .dc-sheet { width: min(640px, calc(100% - 48px)); max-height: calc(100% - 48px); display: flex; flex-direction: column; gap: 10px; padding: 16px;
-  border: 1px solid var(--dc-border); border-radius: calc(var(--dc-radius) + 4px); background: var(--dc-surface); box-shadow: 0 12px 40px rgba(0,0,0,.35); }
+  border: 1px solid var(--dc-border); border-radius: calc(var(--dc-radius) + 4px); background: var(--dc-surface); box-shadow: 0 12px 40px rgba(0,0,0,.35);
+  animation: dc-rise 180ms var(--dc-ease-out) both; }
 .dc-sheet h3 { margin: 0; font-size: 14px; }
 .dc-sheet pre { margin: 0; flex: 1; min-height: 120px; max-height: 40vh; overflow: auto; padding: 10px; border-radius: var(--dc-radius); border: 1px solid var(--dc-border);
   background: var(--dc-bg); font: 12px/1.5 var(--dc-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -370,4 +393,25 @@ export const CANVAS_CSS = `
 .dc-asking .dc-menu-title { white-space: normal; overflow-wrap: anywhere; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
 .dc-tweak:focus-within { background: var(--dc-bg); box-shadow: 0 0 0 1px var(--dc-border); }
 .dc-asking-actions { flex: 0 0 100%; display: flex; justify-content: flex-end; gap: 6px; }
+
+/* Motion. Overlays enter from their anchor (menus, popover) or rise into the centre (modal, send sheet);
+   toasts slide up. Exits are short: the modal and toast fade, the popover and menus close at once. */
+@keyframes dc-fade { from { opacity: 0; } }
+@keyframes dc-fade-out { to { opacity: 0; } }
+@keyframes dc-pop { from { opacity: 0; transform: scale(.96); } }
+@keyframes dc-rise { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+@keyframes dc-toast-in { from { opacity: 0; translate: 0 8px; } }
+@keyframes dc-toast-out { to { opacity: 0; translate: 0 4px; } }
+@keyframes dc-swap { from { opacity: .4; } }
+/* Reduced motion keeps every change and drops the movement: transitions end at once, overlays only fade,
+   the agent dot stays lit, and the count badge stops scaling. */
+@media (prefers-reduced-motion: reduce) {
+  .dc-root *, .dc-root *::before, .dc-root *::after { transition-duration: .01ms !important; }
+  .dc-root .dc-dot { animation: none; }
+  /* Success, warning and danger dots keep their full colour; only the neutral working dot is dimmed. */
+  .dc-root .dc-dot:not(.dc-still.dc-success):not(.dc-still.dc-warning):not(.dc-still.dc-danger) { opacity: .7; }
+  .dc-root .dc-count { transform: none; }
+  .dc-root .dc-popover, .dc-root .dc-menu, .dc-root .dc-sheet, .dc-root .dc-modal > .dc-card, .dc-root .dc-toast:not(.dc-toast-swap) { animation-name: dc-fade; }
+  .dc-root .dc-toast.dc-leaving, .dc-root .dc-modal.dc-leaving { animation-name: dc-fade-out; }
+}
 `;
