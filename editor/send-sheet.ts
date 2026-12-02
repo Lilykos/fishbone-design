@@ -1,6 +1,7 @@
 // Orca: before anything reaches an agent, the person sees the exact request and who gets it.
 // UP sent straight to the panel's own agent; Orca editors have none, and a workspace may run
 // several agents, or none.
+import type { Anchor, Comment, Manifest } from "../shared/design";
 import type { AgentRow, RequestKind } from "../shared/protocol";
 import { button, el } from "./dom";
 import { describeFailure } from "./errors";
@@ -67,6 +68,24 @@ export function sendLead(model: SheetModel, rows: readonly AgentRow[], terminalI
   return name ? t("sendSheetLead", { agent: name }) : t("sendSheetLeadChoose");
 }
 
+/**
+ * The batch of comments in a designer's words: how many, on which design (and artboard, when they all
+ * share one), then each pin's number, place and note. Nothing here names a file, a tag or a command.
+ */
+export function commentsSummary(manifest: Manifest | null, comments: readonly Comment[], nameOf: (anchor: Anchor) => string): string {
+  const design = manifest?.title ?? t("sendSummaryFallback");
+  const artboards = new Set(comments.map((comment) => comment.anchor.artboardId));
+  const titleOf = (id: string) => manifest?.artboards.find((board) => board.id === id)?.title ?? id;
+  const only = artboards.size === 1 ? titleOf(comments[0]!.anchor.artboardId) : null;
+  const where = only ? t("sendSummaryWhere", { design, artboard: only }) : design;
+  const head = t(comments.length === 1 ? "sendSummary_one" : "sendSummary_other", { count: String(comments.length), where });
+  const items = comments.map((comment) => {
+    const place = only ? nameOf(comment.anchor) : `${titleOf(comment.anchor.artboardId)} · ${nameOf(comment.anchor)}`;
+    return `#${comment.number} · ${place}\n    ${comment.body.replace(/\n/g, "\n    ")}`;
+  });
+  return [head, "", ...items].join("\n");
+}
+
 /** Where a new design goes, for the New design card: the same agent choice as the send sheet. */
 export function newDesignTarget(rows: readonly AgentRow[], workspaceName: string | null): string {
   const model = sheetModel(rows, null);
@@ -92,7 +111,7 @@ export interface SheetOptions {
   text: string;
   /** What is sent: names the sheet ("Send these comments to Claude"). Comments when not given. */
   kind?: RequestKind;
-  /** The person's own words, shown in place of `text` (the full request sits behind a disclosure). */
+  /** The person's own words, shown in place of `text`. The full request always sits behind a disclosure. */
   summary?: string;
   /** Called once the person confirms in the sheet, as the send or launch starts. */
   onConfirm?(): void;
@@ -157,12 +176,11 @@ export function openSendSheet(options: SheetOptions): Promise<boolean> {
     error.setAttribute("role", "alert");
     queued.hidden = true;
     sheet.append(title, subline);
-    if (options.summary) {
-      sheet.append(el("pre", "", options.summary));
-      const full = el("details");
-      full.append(el("summary", "", t("sendSheetFull")), el("pre", "", options.text));
-      sheet.append(full);
-    } else sheet.append(el("pre", "", options.text));
+    // What the agent reads, in plain words when there is a summary; the request itself (file names, commands) is one click away.
+    if (options.summary) sheet.append(el("pre", "", options.summary));
+    const full = el("details");
+    full.append(el("summary", "", t("sendSheetFull")), el("pre", "", options.text));
+    sheet.append(full);
     // The file-path explanation is for the curious: plain words, behind a disclosure.
     const how = el("details", "dc-how");
     how.append(el("summary", "", t("sendSheetHow")), el("p", "", t("sendSheetHint")));

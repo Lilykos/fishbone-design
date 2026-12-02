@@ -1,6 +1,7 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
 import { type Anchor, type Comment, type CommentStatus, type DesignKind, isOpen, type MoveStyle, type Rect, type TextTarget } from "../shared/design";
 import { applyTweaksPrompt, commentsPrompt, fixDesignPrompt, tweaksPrompt } from "../shared/prompts";
+import { commentsSummary } from "./send-sheet";
 import type { RequestKind } from "../shared/protocol";
 import { createKindControl, DEFAULT_KIND, KIND_PLACEHOLDER_KEY, promptKind, type StartKind } from "../shared/kinds";
 import type { ArtboardView, DesignList, DesignSummary, DesignView } from "../shared/views";
@@ -82,7 +83,7 @@ export interface CanvasApi {
   /** Pins an artboard on the canvas, or with null returns it to the automatic layout. */
   moveArtboard(slug: string, artboardId: string, position: { x: number; y: number } | null): Promise<void>;
   /** Sends a message to the design's agent (Orca: a request file and one line in its terminal). */
-  sendToAgent(text: string, kind?: RequestKind, onConfirm?: () => void): Promise<void>;
+  sendToAgent(text: string, kind?: RequestKind, onConfirm?: () => void, summary?: string): Promise<void>;
   /** Where a new design would go, for the New design card; null when it is not known. */
   sendTarget?(): Promise<string | null>;
   /** Opens the design's design.json in an editor tab; absent where the host cannot. */
@@ -219,6 +220,53 @@ const BADGE_SPACE = 25;
 const GRIP_SPACE = 14;
 /** The label's horizontal padding on each side, in screen px (its hover pill). */
 const LABEL_PAD = 8;
+
+/** The string each element tag is called by, for a designer; a tag not listed is "Element". */
+const ELEMENT_NAMES: Record<string, string> = {
+  a: "elementLink",
+  button: "elementButton",
+  h1: "elementHeading",
+  h2: "elementHeading",
+  h3: "elementHeading",
+  h4: "elementHeading",
+  h5: "elementHeading",
+  h6: "elementHeading",
+  p: "elementParagraph",
+  img: "elementImage",
+  picture: "elementImage",
+  svg: "elementIcon",
+  section: "elementSection",
+  main: "elementMain",
+  header: "elementHeader",
+  footer: "elementFooter",
+  nav: "elementNavigation",
+  ul: "elementList",
+  ol: "elementList",
+  li: "elementListItem",
+  form: "elementForm",
+  input: "elementField",
+  textarea: "elementField",
+  select: "elementField",
+  span: "elementText",
+  div: "elementGroup",
+};
+
+/** What a designer calls an element by its tag alone, e.g. "Heading" for an h2. */
+function friendlyTag(t: Translate, tag: string): string {
+  return t(ELEMENT_NAMES[tag] ?? "elementGeneric");
+}
+
+/** The breadcrumb names: the ancestors by kind, the picked element by its text. */
+function crumbNames(t: Translate, tags: readonly string[], picked: { tag: string; text?: string }): string[] {
+  return tags.map((tag, i) => (i === tags.length - 1 ? elementName(t, { tag, text: picked.text }) : friendlyTag(t, tag)));
+}
+
+/** What a designer calls an element: its text when it has some, else its kind ("Paragraph", "Button"). */
+function elementName(t: Translate, element: { tag: string; text?: string }): string {
+  const text = (element.text ?? "").replace(/\s+/g, " ").trim();
+  if (text) return text.length > 40 ? `${text.slice(0, 39)}…` : text;
+  return friendlyTag(t, element.tag);
+}
 
 export function mountCanvas(options: CanvasOptions): CanvasHandle {
   const { host, t, api } = options;
@@ -1246,7 +1294,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
           head.append(el("span", "dc-item-where dc-muted", comment.anchor.artboardId), el("span", "dc-muted", t("artboardRemoved")));
         }
         if (unseen.has(comment.id)) head.append(el("span", "dc-new", t("newBadge")));
-        const metaText = comment.anchor.text || comment.anchor.dcId || `<${comment.anchor.tag}>`;
+        const metaText = elementName(t, comment.anchor);
         const meta = el("div", "dc-item-meta", metaText);
         meta.title = metaText;
         const bodyNode = el("div", "dc-item-body", comment.body);
@@ -1489,7 +1537,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     node.innerHTML = "";
     if (state.kind === "new") {
       const head = el("div", "dc-popover-head");
-      const target = state.picked.dcId ? state.picked.dcId : `<${state.picked.tag}>`;
+      const target = elementName(t, state.picked);
       const boardTitle = design?.artboards.find((candidate) => candidate.id === state.boardId)?.title ?? state.boardId;
       const where = el("span", "dc-popover-where", boardTitle);
       where.title = boardTitle;
@@ -1502,7 +1550,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       const crumbs = el("div", "dc-crumbs");
       crumbs.append(
         // LTR marks keep the reading order under the right-to-left ellipsis trick in the CSS.
-        el("span", "dc-crumb-path", `\u200e${state.crumbs.length ? state.crumbs.join(" › ") : target}\u200e`),
+        el("span", "dc-crumb-path", `\u200e${state.crumbs.length ? crumbNames(t, state.crumbs, state.picked).join(" › ") : target}\u200e`),
         button(t("pickParent"), "arrowUp", () => step("parent"), "dc-btn dc-icon dc-mini"),
         button(t("pickChild"), "arrowDown", () => step("child"), "dc-btn dc-icon dc-mini"),
       );
@@ -1542,7 +1590,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       head.append(el("span", `dc-num ${comment.status}`, String(comment.number)), el("b", "", t(`status_${comment.status}`)));
       head.append(el("span", "dc-spacer"), button(t("close"), "close", closePopover, "dc-btn dc-icon"));
       const boardTitle = design?.artboards.find((candidate) => candidate.id === comment.anchor.artboardId)?.title ?? comment.anchor.artboardId;
-      const targetText = comment.anchor.dcId || `<${comment.anchor.tag}>`;
+      const targetText = elementName(t, comment.anchor);
       const sub = el("div", "dc-popover-sub", t("commentOn", { artboard: boardTitle, target: targetText }));
       sub.title = sub.textContent ?? "";
       node.append(head, sub);
@@ -1631,10 +1679,15 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     sendConfirmed = false;
     renderSide();
     try {
-      await api.sendToAgent(commentsPrompt(slug, design?.manifest ?? null, batch), "comments", () => {
-        sendConfirmed = true;
-        renderSide();
-      });
+      await api.sendToAgent(
+        commentsPrompt(slug, design?.manifest ?? null, batch),
+        "comments",
+        () => {
+          sendConfirmed = true;
+          renderSide();
+        },
+        commentsSummary(design?.manifest ?? null, batch, (anchor) => elementName(t, anchor)),
+      );
       await api.markSent(slug, batch.map((comment) => comment.id));
       const sentIds = new Set(batch.map((comment) => comment.id));
       const now = Date.now();
@@ -1665,10 +1718,16 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   /** Where the pointer last was over the canvas, for the board Preview starts on. */
   let pointer: { x: number; y: number } | null = null;
 
+  /** The tool Preview was entered from, which P (or a second Preview) goes back to. */
+  let previewReturn: CanvasMode = "move";
+
   function setMode(next: CanvasMode): void {
     const wasMove = mode === "move";
     const enteringPreview = next === "preview" && mode !== "preview";
-    if (enteringPreview) previewZoom();
+    if (enteringPreview) {
+      previewReturn = mode;
+      previewZoom();
+    }
     mode = next;
     root.dataset.mode = mode;
     // The move grip takes room in each label, so the labels are fitted again.
@@ -1776,7 +1835,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     else if (!meta && !shift && key === "v") setMode("move");
     else if (!meta && !shift && key === "h") setMode("hand");
     else if (!meta && !shift && key === "c") setMode("comment");
-    else if (!meta && !shift && key === "p") setMode("preview");
+    else if (!meta && !shift && key === "p") setMode(mode === "preview" ? previewReturn : "preview");
     else if (key === "Escape") {
       if (menu) closeMenu();
       else if (modal) closeModal();
@@ -2239,8 +2298,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       tweakHoverNames = [];
       showTweak(null);
     }
-    if (board) post(board, { type: "tweak-scan", names });
-    else broadcast({ type: "tweak-scan", names });
+    // The labels name each tweak on its chip on the page, in the words the panel uses.
+    const labels = Object.fromEntries(declaredTweaks().map((tweak) => [tweak.var, tweak.label]));
+    if (board) post(board, { type: "tweak-scan", names, labels });
+    else broadcast({ type: "tweak-scan", names, labels });
   }
 
   function refreshBadges(): void {

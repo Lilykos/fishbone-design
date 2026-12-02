@@ -215,7 +215,7 @@ export function makeFake(overrides: Partial<FakeState> = {}): Fake {
       return { values, versions: {} }
     },
     moveArtboard: async (...args) => record('moveArtboard', ...args),
-    sendToAgent: async (text, kind, onConfirm) => (onConfirm?.(), record('sendToAgent', text, kind)),
+    sendToAgent: async (text, kind, onConfirm, summary) => (onConfirm?.(), record('sendToAgent', text, kind, summary)),
     startDesign: async (brief, kind) => record('startDesign', brief, kind),
     sendTarget: async () => 'New Claude in Playground',
     openManifest: async (slug) => record('openManifest', slug),
