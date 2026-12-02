@@ -6,6 +6,8 @@
 `orcanvas.openCanvas` and `orcanvas.newDesign`, titled "Orcanvas: Open canvas" and "Orcanvas: New design…".
 If you have the old dev plugin loaded, unload it and load this one. Saved panel preferences reset.
 
+**New logo:** the Orca Progress orca with its white belly marking drawn as a single brush stroke (#47).
+
 UX pass since 0.1.1:
 
 - **Panel:** recent designs can be shown as a list or a grid (#36).
