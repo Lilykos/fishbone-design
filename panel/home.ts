@@ -59,7 +59,12 @@ select { min-width: 0; width: 100%; height: 28px; border: 1px solid var(--orca-i
 .grid .design:active { transform: scale(.985); transition: transform 120ms cubic-bezier(.23,1,.32,1); }
 .design.fresh { animation: card-in 180ms cubic-bezier(.23,1,.32,1) both; }
 @keyframes card-in { from { opacity: 0; transform: translateY(6px); } }
-@media (prefers-reduced-motion: reduce) { .design, .design.fresh, .grid .design:active { animation: none; transition: none; transform: none; } }
+/* Reduced motion: a new card fades in place rather than rising, and presses do not scale. */
+@media (prefers-reduced-motion: reduce) {
+  .design, .grid .design:active { transition: none; transform: none; }
+  .design.fresh { animation: card-fade 120ms linear both; }
+}
+@keyframes card-fade { from { opacity: 0; } }
 .grid .design:hover { border-color: var(--orca-ring); }
 .rows .design { display: flex; align-items: center; gap: 10px; border: 0; border-top: 1px solid var(--orca-border); border-radius: 0; padding: 8px 6px; background: transparent; }
 .rows .design:first-child { border-top-color: transparent; }
