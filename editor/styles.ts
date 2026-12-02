@@ -163,15 +163,32 @@ export const CANVAS_CSS = `
 .dc-world.dc-panning iframe { pointer-events: none; }
 .dc-board { position: absolute; }
 .dc-board-label { position: absolute; left: 0; bottom: 100%; white-space: nowrap; color: var(--dc-muted);
-  transform-origin: 0 100%; padding-bottom: 6px; display: flex; gap: 8px; align-items: baseline; cursor: pointer; }
+  transform-origin: 0 100%; padding: 0 4px 6px; margin-left: -4px; border-radius: 4px; display: flex; gap: 8px; align-items: baseline; cursor: pointer; }
+.dc-board-label:hover, .dc-board-label:focus-visible { color: var(--dc-fg); background: var(--dc-surface2); }
+.dc-board-label:focus-visible { outline: 2px solid var(--dc-accent); outline-offset: 1px; }
 .dc-board-label b { color: var(--dc-fg); font-weight: 600; }
+.dc-root[data-mode="move"] .dc-board-label::before { content: ""; flex: none; align-self: center; width: 6px; height: 9px; opacity: .6;
+  background: radial-gradient(circle, currentColor 0.9px, transparent 1.2px) 0 0 / 3px 3px; }
+.dc-board-status { display: inline-flex; align-items: center; gap: 6px; color: var(--dc-warning); }
+.dc-board-status.dc-broken { color: var(--dc-danger); }
+.dc-board-status svg { width: 14px; height: 14px; flex: none; }
+.dc-board-reload { height: 20px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--dc-border); background: var(--dc-surface);
+  color: var(--dc-fg); font: inherit; font-size: 12px; cursor: pointer; }
+.dc-board-reload:hover { background: var(--dc-surface2); }
+.dc-board-loading { display: none; position: absolute; inset: 0; border-radius: 2px; pointer-events: none;
+  background: linear-gradient(90deg, var(--dc-surface) 25%, var(--dc-surface2) 50%, var(--dc-surface) 75%) 0 0 / 200% 100%;
+  animation: dc-shimmer 1.2s linear infinite; }
+.dc-board.dc-loading .dc-board-loading { display: block; }
+@keyframes dc-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .dc-board-loading { animation: none; } }
 .dc-board-frame { display: block; border: 0; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.12), 0 8px 24px rgba(0,0,0,.10);
   border-radius: 2px; }
 .dc-root[data-mode="move"] .dc-board-label { cursor: move; }
 .dc-root[data-mode="hand"] .dc-board-label { cursor: grab; }
 .dc-board.dc-focus .dc-board-frame { outline: 2px solid var(--dc-accent); outline-offset: 2px; }
 .dc-board-error { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center;
-  background: var(--dc-surface); color: var(--dc-danger); border: 1px dashed var(--dc-border); font-size: 14px; }
+  background: var(--dc-surface); color: var(--dc-danger); border: 1px dashed var(--dc-border); font-size: 14px;
+  overflow: auto; overflow-wrap: anywhere; }
 .dc-banner { display: flex; align-items: center; gap: 8px; margin: 8px; padding: 8px 8px 8px 12px; border-radius: var(--dc-radius); background: color-mix(in srgb, var(--dc-danger) 14%, var(--dc-surface));
   color: var(--dc-fg); border: 1px solid color-mix(in srgb, var(--dc-danger) 40%, transparent); position: absolute; left: 0; right: 0; top: 0; z-index: 3; }
 .dc-banner-icon { display: grid; flex: none; color: var(--dc-danger); }

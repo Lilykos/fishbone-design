@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { COLUMN_GAP, fitLabel, keepCenter, labelSpaceFor, layoutBoards, maxRowWidth, type BoardSize } from './layout.ts'
+import { COLUMN_GAP, fitLabel, fitView, keepCenter, labelSpaceFor, layoutBoards, maxRowWidth, type BoardSize } from './layout.ts'
 
 const boards = (n: number, width: number, group?: string, prefix = 'b'): BoardSize[] =>
   Array.from({ length: n }, (_, i) => ({ id: `${prefix}${i}`, width, height: 900, ...(group ? { group } : {}) }))
@@ -88,4 +88,19 @@ test('with a viewport aspect, rows widen to match the viewport shape', () => {
   assert.equal(wide[0]!.length, 6)
   // Never narrower than the default.
   assert.ok(maxRowWidth(input, 0.2) >= maxRowWidth(input))
+})
+
+test('fitLabel cuts a title between characters, never inside an emoji or ZWJ sequence', () => {
+  const family = '\u{1F469}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}'
+  const title = `${family}${family}${family} Family`
+  const characters = (text: string) => [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text)].length
+  const cut = fitLabel({ title, size: '1 × 1' }, 49, (text) => characters(text) * 7)
+  assert.equal(cut.title, `${family}${family}${family} Fa…`)
+  assert.equal(cut.size, false)
+})
+
+test('a tall single artboard fits its width and is top-aligned instead of cropped at the zoom floor', () => {
+  const view = fitView({ x: 0, y: 0, width: 1440, height: 20_000 }, 1000, 800)
+  assert.ok(Math.abs(view.zoom - 904 / 1440) < 1e-9, `zoom ${view.zoom}`)
+  assert.equal(view.y, 48)
 })
