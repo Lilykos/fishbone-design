@@ -31,6 +31,7 @@ import {
   bounds,
   centerOn,
   DEFAULT_PAGE_HEIGHT,
+  LABEL_GAP,
   type FittedLabel,
   fitLabel,
   fitView,
@@ -113,6 +114,20 @@ export interface CanvasHandle {
   destroy(): void;
 }
 
+/** The parts of an artboard's label. */
+interface LabelNodes {
+  name: HTMLButtonElement;
+  status: HTMLSpanElement;
+  statusText: HTMLSpanElement;
+  reload: HTMLButtonElement;
+  reloadIcon: HTMLSpanElement;
+  reloadText: HTMLSpanElement;
+  /** On the label: how many elements of this page the hovered tweak drives. */
+  badge: HTMLSpanElement;
+  size: HTMLSpanElement;
+  group: HTMLSpanElement;
+}
+
 interface Board {
   view: ArtboardView;
   wrap: HTMLDivElement;
@@ -131,8 +146,10 @@ interface Board {
   editing: boolean;
   /** How many of this page's elements each listed tweak drives, once the page has said. */
   tweakCounts: Record<string, number> | null;
-  /** On the label: how many elements of this page the hovered tweak drives. */
-  badge: HTMLSpanElement | null;
+  /** The label's parts, drawn once and patched in place. */
+  nodes: LabelNodes;
+  /** A Reload on an unreadable artboard is refetching the design. */
+  reloading: boolean;
   /** The zoom the label was last fitted at. */
   labelZoom: number;
   /** A measured page was taller than MAX_PAGE_HEIGHT, so the bottom of it is cut off. */
@@ -177,6 +194,8 @@ const NUMBER_ONLY_PX = 40;
 const BADGE_SPACE = 25;
 /** The move grip (6 px) and the gap after it, in a label. */
 const GRIP_SPACE = 14;
+/** The label's horizontal padding on each side, in screen px (its hover pill). */
+const LABEL_PAD = 8;
 
 export function mountCanvas(options: CanvasOptions): CanvasHandle {
   const { host, t, api } = options;
@@ -598,60 +617,112 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   // ---- Boards ------------------------------------------------------------------------------
 
-  function boardLabel(board: Board): void {
-    const { view: artboard } = board;
-    board.label.innerHTML = "";
+  /** The status text and its action take this much room beyond their text: gaps, the icon and the button's padding and border. */
+  const STATUS_ICON_PX = 14;
+  const STATUS_CHROME_PX = 14;
+
+  /** A board's label, drawn once and patched in place, so focus on its name or Reload survives a zoom. */
+  function buildLabelNodes(): LabelNodes {
+    const name = el("button", "dc-board-name");
+    name.type = "button";
+    const status = el("span", "dc-board-status");
+    status.insertAdjacentHTML("beforeend", icon("alert"));
+    const statusText = el("span", "");
+    status.append(statusText);
+    const reload = el("button", "dc-board-reload");
+    reload.type = "button";
+    const reloadIcon = el("span", "dc-board-reload-icon");
+    reloadIcon.innerHTML = icon("alert");
+    const reloadText = el("span", "");
+    reload.append(reloadIcon, reloadText);
+    const badge = el("span", "dc-count");
+    return { name, status, statusText, reload, reloadIcon, reloadText, badge, size: el("span", ""), group: el("span", "") };
+  }
+
+  function boardLabel(board: Board, measure = labelMeasurer()): void {
+    const { view: artboard, nodes } = board;
     const group = artboard.group || undefined;
     const size = artboard.height
       ? `${artboard.width} × ${artboard.height}`
       : board.cropped
         ? `${artboard.width} × ${t("heightCapped")} · ${t("cropped")}`
         : `${artboard.width}`;
-    const index = (design?.artboards.findIndex((candidate) => candidate.id === artboard.id) ?? -1) + 1;
+    const index = design?.artboards.findIndex((candidate) => candidate.id === artboard.id) ?? -1;
     const onScreen = artboard.width * view.zoom;
-    // Orca: the label never paints wider than its artboard on screen (see fitLabel), and the tooltip always names every part.
+    const numberOnly = onScreen < NUMBER_ONLY_PX;
+    // Orca: the label never paints wider than its artboard on screen, and the tooltip always names every part.
     board.label.title = [artboard.title, size, group].filter(Boolean).join(" · ");
-    board.label.setAttribute("aria-label", artboard.title);
+    const stuck = board.view.html === null ? "broken" : board.stalled ? "stalled" : null;
+    const statusText = t(stuck === "broken" ? "boardUnreadable" : "boardNotResponding");
+    const reloadLabel = t(stuck === "broken" ? "boardReload" : "boardReloadPage");
+    // The status takes its width before the title is fitted; when it does not fit, or the artboard is too small for words, only the alert icon shows.
+    const fullStatus = stuck ? LABEL_GAP + STATUS_ICON_PX + 6 + measure(statusText) + LABEL_GAP + measure(reloadLabel) + STATUS_CHROME_PX : 0;
     const reserved = (board.tweakCounts ? BADGE_SPACE : 0) + (mode === "move" ? GRIP_SPACE : 0);
-    const fitted: FittedLabel =
-      onScreen < NUMBER_ONLY_PX
-        ? { title: String(index), size: false, group: false }
-        : fitLabel({ title: artboard.title, size, ...(group ? { group } : {}) }, Math.max(24, onScreen - reserved), labelMeasurer());
-    board.label.append(el("b", "", fitted.title));
-    if (board.view.html === null || board.stalled) board.label.append(statusPart(board));
-    // The count of what the hovered tweak drives sits by the name; only a page that reported its tweaks has one.
-    if (board.tweakCounts) {
-      board.badge = el("span", "dc-count");
-      const n = tweakShown ? board.tweakCounts[tweakShown] ?? 0 : 0;
-      board.badge.textContent = String(n);
-      board.badge.classList.toggle("dc-on", n > 0);
-      board.label.append(board.badge);
+    const room = Math.max(24, onScreen - reserved - LABEL_PAD);
+    const statusShape = stuck ? (numberOnly || fullStatus > room ? "icon" : "full") : null;
+    let nameText: string;
+    let showSize = false;
+    let showGroup = false;
+    if (statusShape === "icon") {
+      nameText = artboard.title;
+    } else if (numberOnly && index >= 0) {
+      nameText = String(index + 1);
     } else {
-      board.badge = null;
+      const fitted = fitLabel(
+        { title: artboard.title, size, ...(group ? { group } : {}) },
+        statusShape === "full" ? room - fullStatus : room,
+        measure,
+      );
+      nameText = fitted.title;
+      showSize = fitted.size;
+      showGroup = fitted.group;
     }
-    if (fitted.size) board.label.append(el("span", "", size));
-    if (fitted.group && group) board.label.append(el("span", "", group));
+    nodes.name.textContent = nameText;
+    nodes.name.setAttribute("aria-label", artboard.title);
+    nodes.name.classList.toggle("dc-sr", statusShape === "icon");
+    nodes.status.hidden = statusShape !== "full";
+    nodes.status.classList.toggle("dc-broken", stuck === "broken");
+    nodes.statusText.textContent = statusText;
+    nodes.reload.hidden = !stuck;
+    nodes.reload.classList.toggle("dc-icon-only", statusShape === "icon");
+    nodes.reload.title = `${statusText} · ${reloadLabel}`;
+    if (statusShape === "icon") nodes.reload.setAttribute("aria-label", nodes.reload.title);
+    else nodes.reload.removeAttribute("aria-label");
+    nodes.reload.setAttribute("aria-busy", String(board.reloading));
+    nodes.reloadText.textContent = board.reloading ? t("reloading") : reloadLabel;
+    nodes.reloadText.hidden = statusShape === "icon";
+    nodes.reloadIcon.hidden = statusShape !== "icon";
+    // The count of what the hovered tweak drives sits by the name; only a page that reported its tweaks shows one.
+    nodes.badge.hidden = !board.tweakCounts;
+    if (board.tweakCounts) {
+      const n = tweakShown ? board.tweakCounts[tweakShown] ?? 0 : 0;
+      nodes.badge.textContent = String(n);
+      nodes.badge.classList.toggle("dc-on", n > 0);
+    }
+    nodes.size.hidden = !showSize;
+    nodes.size.textContent = size;
+    nodes.group.hidden = !showGroup || !group;
+    nodes.group.textContent = group ?? "";
     board.labelZoom = view.zoom;
   }
 
-  /** What a broken or unresponsive board's label says, with the action that fixes it. */
-  function statusPart(board: Board): HTMLSpanElement {
-    const broken = board.view.html === null;
-    const status = el("span", broken ? "dc-board-status dc-broken" : "dc-board-status");
-    if (broken) status.insertAdjacentHTML("beforeend", icon("alert"));
-    status.append(doc.createTextNode(t(broken ? "boardUnreadable" : "boardNotResponding")));
-    const reload = el("button", "dc-board-reload", t(broken ? "boardReload" : "boardReloadPage"));
-    reload.type = "button";
-    // The label is a drag handle and a focus target; the button is neither.
-    reload.addEventListener("pointerdown", (event) => event.stopPropagation());
-    reload.addEventListener("click", () => reloadBoard(board));
-    status.append(reload);
-    return status;
-  }
-
-  function reloadBoard(board: Board): void {
+  async function reloadBoard(board: Board): Promise<void> {
     if (board.view.html === null) {
-      void loadDesign();
+      if (board.reloading) return;
+      const id = board.view.id;
+      const slugNow = slug;
+      board.reloading = true;
+      boardLabel(board);
+      await loadDesign();
+      if (slug !== slugNow) return;
+      board.reloading = false;
+      const after = boards.get(id);
+      if (!after) {
+        toast(t("artboardGone"));
+        return;
+      }
+      boardLabel(after);
+      if (after.view.html === null) toast(t("boardStillUnreadable"), { error: true });
       return;
     }
     board.stalled = false;
@@ -708,7 +779,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     labelsQueued = true;
     win!.requestAnimationFrame(() => {
       labelsQueued = false;
-      for (const board of boards.values()) if (board.labelZoom !== view.zoom) boardLabel(board);
+      // One measurer for the whole pass: the font is read once, and titles measured once are cached.
+      const measure = labelMeasurer();
+      for (const board of boards.values()) if (board.labelZoom !== view.zoom) boardLabel(board, measure);
       const wanted = labelSpaceFor(view.zoom);
       if (laidOutSpace && Math.abs(wanted - laidOutSpace) / laidOutSpace > 0.15) queueLayout();
     });
@@ -747,9 +820,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const wrap = el("div", "dc-board");
     wrap.dataset.board = artboard.id;
     const label = el("div", "dc-board-label");
-    // Focusable: Enter on the label focuses the artboard.
-    label.tabIndex = 0;
-    label.setAttribute("role", "button");
+    const nodes = buildLabelNodes();
+    label.append(nodes.name, nodes.status, nodes.reload, nodes.badge, nodes.size, nodes.group);
     const loading = el("div", "dc-board-loading");
     loading.setAttribute("aria-hidden", "true");
     wrap.append(label, loading);
@@ -767,18 +839,21 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       writing: Promise.resolve(),
       editing: false,
       tweakCounts: null,
-      badge: null,
+      nodes,
+      reloading: false,
       labelZoom: 0,
       cropped: false,
       stalled: false,
       stallTimer: null,
     };
     label.addEventListener("pointerdown", (event) => startBoardDrag(board, event));
-    label.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter" || event.target !== label) return;
-      event.preventDefault();
-      focusBoard(artboard.id);
+    // The name is the focus target: Enter and Space both click it (detail 0), a mouse press already focuses the board.
+    nodes.name.addEventListener("click", (event) => {
+      if (event.detail === 0) focusBoard(artboard.id);
     });
+    // The Reload button is not the drag handle, so its press does not start a drag.
+    nodes.reload.addEventListener("pointerdown", (event) => event.stopPropagation());
+    nodes.reload.addEventListener("click", () => void reloadBoard(board));
     loadFrame(board);
     boardLabel(board);
     return board;
@@ -1756,10 +1831,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   function refreshBadges(): void {
     for (const board of boards.values()) {
-      if (!board.badge) continue;
       const n = tweakShown && board.tweakCounts ? board.tweakCounts[tweakShown] ?? 0 : 0;
-      board.badge.textContent = String(n);
-      board.badge.classList.toggle("dc-on", n > 0);
+      board.nodes.badge.textContent = String(n);
+      board.nodes.badge.classList.toggle("dc-on", n > 0);
     }
   }
 

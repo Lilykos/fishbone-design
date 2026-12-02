@@ -21,6 +21,8 @@ const en = {
   "boardReload": "Reload",
   "boardNotResponding": "Not responding",
   "boardReloadPage": "Reload page",
+  "reloading": "Reloading…",
+  "boardStillUnreadable": "This artboard still can't be read after reloading the design.",
   "heightCapped": "20 000+ px",
   "cropped": "⚠ cropped",
   "artboardGone": "That artboard is no longer in this design.",
