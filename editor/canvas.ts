@@ -574,19 +574,23 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   // input takes the view back: a press, wheel, key or resize cancels the glide (see the listeners below).
 
   let gliding = false;
-  let cancelGlide: (() => void) | null = null;
+  /** Ends the glide in progress without arriving. `user` is true when the person's input ended it. */
+  let cancelGlide: ((user: boolean) => void) | null = null;
 
+  /** The person's input (press, wheel, key, resize) takes the view back from a glide. */
   function stopGlide(): void {
-    cancelGlide?.();
+    cancelGlide?.(true);
   }
 
   /**
    * Moves to `next` over `ms`, easing out. Zoom is interpolated in log space, so the steps look even.
    * A jump of more than four viewports crossfades instead, since a long glide loses the place.
-   * Reduced motion jumps. `onDone` runs when the view arrives, and never when the glide is cancelled.
+   * Reduced motion jumps. `onDone` runs when the view arrives. `onCancel` runs when the person's input
+   * stops the glide, so the caller can still finish what the glide was for; a glide replaced by another
+   * glide runs neither.
    */
-  function glide(next: View, ms = 240, onDone?: () => void): void {
-    stopGlide();
+  function glide(next: View, ms = 240, onDone?: () => void, onCancel?: () => void): void {
+    cancelGlide?.(false);
     if (win?.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       setView(next, true);
       onDone?.();
@@ -606,7 +610,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       setView(next, true);
       onDone?.();
     };
-    cancelGlide = () => {
+    cancelGlide = (user) => {
       win!.cancelAnimationFrame(frame);
       for (const timer of timers) clearTimeout(timer);
       cancelGlide = null;
@@ -614,6 +618,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       world.style.transition = "";
       world.style.opacity = "";
       queueLabels();
+      if (user) onCancel?.();
     };
     if (far) {
       // Dips to 60 % and back, with the jump at the bottom of the dip.
@@ -1159,8 +1164,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const { width, height } = viewportSize();
     const rect = comment.anchor.rect;
     const target = { x: board.placed.x + rect.x, y: board.placed.y + rect.y, width: rect.width, height: rect.height };
-    // The popover opens when the glide lands, so it does not float over empty canvas on the way.
-    glide(centerOn(view, target, width, height), 240, () => openPopover({ kind: "existing", id, boardId: board.view.id, viewport: rect, editing: false }));
+    // A popover already open would sweep across the canvas with the glide, so it closes first, unless
+    // it holds a draft that closing would lose.
+    if (popover && !draftAtRisk()) closePopover();
+    // The popover opens when the glide lands, so it does not float over empty canvas on the way; if the
+    // person's own input stops the glide, it opens where the view stopped.
+    const open = () => openPopover({ kind: "existing", id, boardId: board.view.id, viewport: rect, editing: false });
+    glide(centerOn(view, target, width, height), 240, open, open);
   }
 
   // ---- Popover -----------------------------------------------------------------------------
@@ -2953,7 +2963,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   // target, so a press that starts a new glide (a board label) still gets its glide.
   viewport.addEventListener("pointerdown", stopGlide, true);
   viewport.addEventListener("wheel", stopGlide, { capture: true, passive: true });
-  root.addEventListener("keydown", stopGlide, true);
+  // A bare modifier (Shift on its own, say) is not a request, so it leaves the glide alone.
+  root.addEventListener("keydown", (event) => {
+    if (!["Shift", "Meta", "Control", "Alt"].includes(event.key)) stopGlide();
+  }, true);
 
   function typing(target: EventTarget | null): boolean {
     return target instanceof win!.HTMLElement && !!target.closest("textarea, input, select, [contenteditable]");

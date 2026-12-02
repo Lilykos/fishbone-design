@@ -407,7 +407,9 @@ export const CANVAS_CSS = `
    the agent dot stays lit, and the count badge stops scaling. */
 @media (prefers-reduced-motion: reduce) {
   .dc-root *, .dc-root *::before, .dc-root *::after { transition-duration: .01ms !important; }
-  .dc-root .dc-dot { animation: none; opacity: .7; }
+  .dc-root .dc-dot { animation: none; }
+  /* Success, warning and danger dots keep their full colour; only the neutral working dot is dimmed. */
+  .dc-root .dc-dot:not(.dc-still.dc-success):not(.dc-still.dc-warning):not(.dc-still.dc-danger) { opacity: .7; }
   .dc-root .dc-count { transform: none; }
   .dc-root .dc-popover, .dc-root .dc-menu, .dc-root .dc-sheet, .dc-root .dc-modal > .dc-card, .dc-root .dc-toast:not(.dc-toast-swap) { animation-name: dc-fade; }
   .dc-root .dc-toast.dc-leaving, .dc-root .dc-modal.dc-leaving { animation-name: dc-fade-out; }
