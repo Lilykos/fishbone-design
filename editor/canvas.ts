@@ -231,15 +231,22 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   ];
   for (const [name, node] of tools) node.dataset.tool = name;
   const zoomOut = button(t("zoomOut"), "minus", () => zoomStep(-1), "dc-btn dc-icon");
-  const zoomLabel = el("span", "dc-zoom", "100%");
+  const zoomLabel = button(t("zoom100"), null, () => zoomTo100(), "dc-btn dc-icon dc-zoom");
+  zoomLabel.textContent = "100%";
   const zoomIn = button(t("zoomIn"), "plus", () => zoomStep(1), "dc-btn dc-icon");
   const fitButton = button(t("fit"), "fit", () => fit(), "dc-btn dc-icon");
   const guidesButton = button(t("guides"), "grid", () => setGuides(!guides), "dc-btn dc-icon");
   const status = el("span", "dc-status");
-  const newButton = button(t("newDesign"), "sparkles", () => openNewDesign(), "dc-btn");
+  const newButton = button("", "sparkles", () => openNewDesign(), "dc-btn dc-collapsible");
+  newButton.append(el("span", "dc-label", t("newDesign")));
+  newButton.dataset.tip = t("newDesign");
+  newButton.setAttribute("aria-label", t("newDesign"));
   newButton.dataset.keep = "1";
-  const sideButton = button(t("comments"), "panel", () => toggleSide("comments"), "dc-btn");
-  const tweaksButton = button(t("tweaks"), "sliders", () => toggleSide("tweaks"), "dc-btn");
+  const sideButton = button(t("sidePanel"), "panel", () => setSide(side.hidden ? sideTab : null), "dc-btn dc-icon");
+  const sideBadge = el("span", "dc-badge");
+  sideButton.append(sideBadge);
+  sideButton.setAttribute("aria-expanded", "false");
+  guidesButton.setAttribute("aria-pressed", "false");
   toolbar.append(
     picker,
     el("span", "dc-sep"),
@@ -253,9 +260,23 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     el("span", "dc-spacer"),
     status,
     newButton,
-    tweaksButton,
     sideButton,
   );
+  // Warm tooltips: once one has shown, the next toolbar button's appears at once for a moment.
+  let warmShow: ReturnType<typeof setTimeout> | null = null;
+  let warmClear: ReturnType<typeof setTimeout> | null = null;
+  toolbar.addEventListener("mouseover", (event) => {
+    if (!(event.target as HTMLElement).closest?.("[data-tip]")) return;
+    if (warmClear) clearTimeout(warmClear);
+    if (warmShow) clearTimeout(warmShow);
+    if (!toolbar.hasAttribute("data-warm")) warmShow = setTimeout(() => toolbar.setAttribute("data-warm", ""), 400);
+  });
+  toolbar.addEventListener("mouseout", (event) => {
+    if (!(event.target as HTMLElement).closest?.("[data-tip]")) return;
+    if (warmShow) clearTimeout(warmShow);
+    if (warmClear) clearTimeout(warmClear);
+    warmClear = setTimeout(() => toolbar.removeAttribute("data-warm"), 300);
+  });
 
   const body = el("div", "dc-body");
   const viewport = el("div", "dc-viewport");
@@ -271,7 +292,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   const resolvedSwitch = el("span", "dc-switch dc-switch-sm");
   resolvedSwitch.append(resolvedBox, el("span"));
   resolvedToggle.append(resolvedSwitch, doc.createTextNode(t("showResolved")));
-  sideHead.append(commentsTab, tweaksTab);
+  const closeSide = button(t("closePanel"), "close", () => setSide(null), "dc-btn dc-icon dc-close");
+  sideHead.append(commentsTab, tweaksTab, closeSide);
   const commentsPane = el("div", "dc-pane");
   const commentsBar = el("div", "dc-pane-bar");
   const reviewLine = el("div", "dc-review");
@@ -290,8 +312,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   const tweakList = el("div", "dc-side-list dc-tweaks");
   const tweakFoot = el("div", "dc-side-foot");
   const tweakActions = el("div", "dc-row dc-tweak-actions");
-  const resetButton = button(t("resetTweaks"), "reopen", () => void resetTweaks());
-  const applyButton = button(t("applyTweaks"), "check", () => void applyTweaks());
+  const resetButton = button(t("resetTweaks"), "reopen", () => void resetTweaks(), "dc-btn dc-ghost");
+  const applyButton = button(t("applyTweaks"), "sparkles", () => void applyTweaks(), "dc-btn dc-primary");
   tweakActions.append(resetButton, applyButton);
   const suggestButton = button(t("suggestTweaks"), "sparkles", () => void suggestTweaks(), "dc-btn dc-primary");
   const tweakHint = el("span", "dc-hint");
@@ -371,28 +393,68 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   // ---- Small helpers -----------------------------------------------------------------------
 
-  function toast(message: string, action?: { label: string; run: () => void }, ms = action ? 6000 : 3500): void {
-    root.querySelector(".dc-toast")?.remove();
-    const node = el("div", "dc-toast");
-    node.append(el("span", "", message));
-    if (action) {
-      const undo = el("button", "dc-toast-action", action.label);
-      undo.type = "button";
-      undo.addEventListener("click", () => {
-        node.remove();
-        action.run();
-      });
-      node.append(undo);
+  /** The error toast on screen, which a plain one must not replace; plain ones wait their turn behind it. */
+  let toastError: HTMLElement | null = null;
+  const toastQueue: Array<Parameters<typeof toast>> = [];
+
+  /** Errors stay until dismissed; the rest last longer the longer they are, and wait while the pointer is on them. */
+  function toast(message: string, opts: { error?: boolean; action?: { label: string; run: () => void } } = {}): void {
+    if (toastError?.isConnected && !opts.error) {
+      toastQueue.push([message, opts]);
+      if (toastQueue.length > 3) toastQueue.shift();
+      return;
     }
-    root.append(node);
+    root.querySelector(".dc-toast")?.remove();
     if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => node.remove(), ms);
+    toastTimer = null;
+    const node = el("div", opts.error ? "dc-toast dc-toast-error" : "dc-toast");
+    node.setAttribute("role", opts.error ? "alert" : "status");
+    toastError = opts.error ? node : null;
+    if (opts.error) node.insertAdjacentHTML("beforeend", icon("alert"));
+    // The live region goes in empty and gets its text a moment later, so screen readers announce it.
+    const text = el("span", "dc-toast-text");
+    node.append(text);
+    const close = () => {
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = null;
+      node.remove();
+      if (toastError === node) toastError = null;
+      const next = toastQueue.shift();
+      if (next && !root.querySelector(".dc-toast")) toast(...next);
+    };
+    if (opts.action) {
+      const { run } = opts.action;
+      node.append(button(opts.action.label, null, () => {
+        close();
+        run();
+      }));
+    }
+    if (opts.error || message.length > 90) node.append(button(t("dismiss"), "close", close, "dc-btn dc-icon"));
+    node.addEventListener("pointerdown", (event) => event.stopPropagation());
+    viewport.append(node);
+    win!.setTimeout(() => {
+      text.textContent = message;
+    }, 50);
+    if (opts.error) return;
+    let remaining = Math.min(9000, Math.max(opts.action ? 6000 : 3500, 1800 + 55 * message.length));
+    let startedAt = 0;
+    const run = () => {
+      startedAt = Date.now();
+      toastTimer = setTimeout(close, remaining);
+    };
+    node.addEventListener("mouseenter", () => {
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = null;
+      remaining = Math.max(1500, remaining - (Date.now() - startedAt));
+    });
+    node.addEventListener("mouseleave", run);
+    run();
   }
 
   function fail(error: unknown): void {
     // Orca: closing the send sheet is not an error.
     if ((error as { cancelled?: boolean } | null)?.cancelled) return;
-    toast(describeFailure(error));
+    toast(describeFailure(error), { error: true });
   }
 
   function post(board: Board, message: RuntimeCommand): void {
@@ -437,6 +499,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
     world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`;
     zoomLabel.textContent = `${Math.round(view.zoom * 100)}%`;
+    zoomLabel.setAttribute("aria-label", t("zoomReset", { percent: String(Math.round(view.zoom * 100)) }));
+    // The dots travel with the canvas, and vanish once they would be a haze.
+    const dots = 20 * view.zoom;
+    viewport.style.backgroundImage = dots < 8 ? "none" : "";
+    viewport.style.backgroundSize = `${dots}px ${dots}px`;
+    viewport.style.backgroundPosition = `${view.x}px ${view.y}px`;
     for (const board of boards.values()) board.label.style.transform = `scale(${1 / view.zoom})`;
     queueLabels();
     positionPopover();
@@ -461,6 +529,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   function zoomStep(direction: 1 | -1): void {
     const { width, height } = viewportSize();
     setView(zoomAt(view, stepZoom(view.zoom, direction), width / 2, height / 2), true);
+  }
+
+  function zoomTo100(): void {
+    const { width, height } = viewportSize();
+    setView(zoomAt(view, 1, width / 2, height / 2), true);
   }
 
   function wheel(deltaX: number, deltaY: number, zoom: boolean, px: number, py: number): void {
@@ -763,9 +836,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     sendButton.disabled = count === 0 && !sentFlash ? true : sending || !slug;
     sendHint.textContent = running && count ? t("agentBusyHint", { agent: name }) : "";
     renderReview();
-    sideButton.lastChild?.remove();
     const open = comments.filter(isOpen).length;
-    sideButton.append(doc.createTextNode(open ? `${t("comments")} · ${open}` : t("comments")));
+    sideBadge.textContent = open ? String(open) : "";
+    sideButton.setAttribute("aria-label", open ? `${t("sidePanel")}, ${countText("openComments", open)}` : t("sidePanel"));
     commentsTab.textContent = open ? `${t("comments")} · ${open}` : t("comments");
     renderTweakButtons();
   }
@@ -1013,7 +1086,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
               comments = comments.filter((candidate) => candidate.id !== comment.id);
               closePopover();
               refreshComments();
-              toast(t("commentDeleted"), {
+              toast(t("commentDeleted"), { action: {
                 label: t("undo"),
                 run: () => {
                   if (slug !== deleted) return;
@@ -1024,7 +1097,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
                     refreshComments();
                   }).catch(fail);
                 },
-              });
+              } });
             }, fail);
           }, "dc-btn dc-icon dc-danger-hover"),
           el("span", "dc-spacer"),
@@ -1085,7 +1158,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   function setMode(next: CanvasMode): void {
     mode = next;
     root.dataset.mode = mode;
-    for (const [name, node] of tools) node.classList.toggle("dc-on", name === mode);
+    for (const [name, node] of tools) {
+      node.classList.toggle("dc-on", name === mode);
+      node.setAttribute("aria-pressed", String(name === mode));
+    }
     // Hand: the artboards stop taking the pointer, so a drag anywhere pans
     const panning = mode === "hand" || spaceHeld;
     viewport.classList.toggle("dc-grab", panning);
@@ -1098,6 +1174,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   function setGuides(on: boolean): void {
     guides = on;
     guidesButton.classList.toggle("dc-on", on);
+    guidesButton.setAttribute("aria-pressed", String(on));
     broadcast({ type: "guides", on });
   }
 
@@ -1113,19 +1190,16 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     tweaksPane.hidden = sideTab !== "tweaks";
     commentsTab.classList.toggle("dc-on", sideTab === "comments");
     tweaksTab.classList.toggle("dc-on", sideTab === "tweaks");
-    sideButton.classList.toggle("dc-on", tab === "comments");
-    tweaksButton.classList.toggle("dc-on", tab === "tweaks");
+    sideButton.classList.toggle("dc-on", tab !== null);
+    sideButton.setAttribute("aria-expanded", String(tab !== null));
     sendTweakScan();
-  }
-
-  function toggleSide(tab: "comments" | "tweaks"): void {
-    setSide(!side.hidden && sideTab === tab ? null : tab);
   }
 
   function handleKey(key: string, meta: boolean, shift: boolean): boolean {
     if (meta && (key === "=" || key === "+")) zoomStep(1);
     else if (meta && key === "-") zoomStep(-1);
     else if (meta && key === "0") fit();
+    else if (meta && key === "1") zoomTo100();
     else if (shift && (key === "G" || key === "g")) setGuides(!guides);
     else if (meta && (key === "z" || key === "Z")) void (shift ? redo() : undo());
     else if (!meta && !shift && key === "v") setMode("move");
@@ -1164,7 +1238,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       } catch (error) {
         revert();
         const message = describeFailure(error);
-        toast(/changed on disk/.test(message) ? t(errors.conflict, { file: board.view.file }) : t(errors.failed, { error: message }));
+        toast(/changed on disk/.test(message) ? t(errors.conflict, { file: board.view.file }) : t(errors.failed, { error: message }), { error: true });
         void loadDesign();
         return false;
       }
@@ -1245,7 +1319,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       setBoardPosition(board, position);
       return true;
     } catch (error) {
-      toast(t("moveFailed", { error: describeFailure(error) }));
+      toast(t("moveFailed", { error: describeFailure(error) }), { error: true });
       return false;
     }
   }
@@ -1314,7 +1388,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         },
         (error) => {
           setBoardPosition(board, before);
-          toast(t("moveFailed", { error: describeFailure(error) }));
+          toast(t("moveFailed", { error: describeFailure(error) }), { error: true });
         },
       );
     };
@@ -1351,7 +1425,20 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     row.dataset.tweak = tweak.id;
     const head = el("div", "dc-tweak-head");
     const valueLabel = el("span", "dc-tweak-value");
-    head.append(el("span", "dc-tweak-name", tweak.label), valueLabel);
+    const name = el("span", "dc-tweak-name", tweak.label);
+    name.title = tweak.label;
+    // Shown while the value differs from its default; the row is rebuilt so the control follows.
+    const resetRow = button("", "reopen", () => {
+      setTweak(tweak, tweak.default);
+      renderTweaks(true);
+      const again = tweakRows.get(tweak.var)?.row;
+      (again?.querySelector<HTMLElement>("input, select, button.dc-segment[tabindex=\"0\"]") ?? again)?.focus();
+      void persistTweaks();
+    }, "dc-btn dc-icon dc-reset");
+    const resetTip = t("tweakResetTo", { default: formatValue(tweak, tweak.default) });
+    resetRow.dataset.tip = resetTip;
+    resetRow.setAttribute("aria-label", `${tweak.label}: ${resetTip}`);
+    head.append(name, valueLabel, resetRow);
     row.append(head);
     const show = (value: TweakValue) => {
       valueLabel.textContent = tweak.type === "toggle" ? "" : formatValue(tweak, value);
@@ -1368,10 +1455,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       const wrap = el("div", "dc-tweak-color");
       const swatch = el("input");
       swatch.type = "color";
+      swatch.setAttribute("aria-label", tweak.label);
       swatch.value = colorHex(String(value)) ?? "#000000";
       const field = el("input", "dc-input");
       field.value = String(value);
       field.spellcheck = false;
+      field.setAttribute("aria-label", tweak.label);
       swatch.addEventListener("input", () => {
         field.value = swatch.value;
         change(swatch.value);
@@ -1386,6 +1475,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     } else if (tweak.type === "range") {
       const range = el("input", "dc-range");
       range.type = "range";
+      range.setAttribute("aria-label", tweak.label);
       range.min = String(tweak.min);
       range.max = String(tweak.max);
       range.step = String(tweak.step ?? "any");
@@ -1396,19 +1486,42 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       const label = el("label", "dc-switch");
       const box = el("input");
       box.type = "checkbox";
+      box.setAttribute("aria-label", tweak.label);
       box.checked = value === true;
       box.addEventListener("change", () => change(box.checked));
       label.append(box, el("span"));
       head.append(label);
     } else if (tweak.options.length <= 4) {
       const group = el("div", "dc-segments");
+      group.setAttribute("role", "radiogroup");
+      group.setAttribute("aria-label", tweak.label);
       const buttons = tweak.options.map((option) => {
         const node = button(option.label, null, () => {
           if (change(option.value) === null) return;
-          for (const other of buttons) other.classList.toggle("dc-on", other === node);
+          for (const other of buttons) {
+            other.classList.toggle("dc-on", other === node);
+            other.setAttribute("aria-checked", String(other === node));
+            other.tabIndex = other === node ? 0 : -1;
+          }
         }, "dc-segment");
+        node.setAttribute("role", "radio");
+        node.title = option.label;
+        node.textContent = option.label;
         node.classList.toggle("dc-on", option.value === value);
+        node.setAttribute("aria-checked", String(option.value === value));
+        node.tabIndex = option.value === value ? 0 : -1;
         return node;
+      });
+      if (!buttons.some((b) => b.tabIndex === 0)) buttons[0]!.tabIndex = 0;
+      group.addEventListener("keydown", (event) => {
+        const keys: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+        const step = keys[event.key];
+        if (step === undefined) return;
+        event.preventDefault();
+        const at = buttons.indexOf(doc.activeElement as HTMLButtonElement);
+        const next = buttons[(Math.max(at, 0) + step + buttons.length) % buttons.length]!;
+        next.focus();
+        next.click();
       });
       group.append(...buttons);
       row.append(group);
@@ -1419,6 +1532,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         node.value = option.value;
         select.append(node);
       }
+      select.setAttribute("aria-label", tweak.label);
       select.value = String(value);
       select.addEventListener("change", () => change(select.value));
       row.append(select);
@@ -1427,9 +1541,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const uses = el("div", "dc-tweak-uses");
     row.append(uses);
     tweakRows.set(tweak.var, { row, uses, tweak });
-    row.addEventListener("mouseenter", () => showTweak(tweak.var));
+    row.addEventListener("mouseenter", () => hoverTweak(tweak.var));
     row.addEventListener("mouseleave", () => {
-      if (!tweakDragging) showTweak(null);
+      if (!tweakDragging) hoverTweak(null);
     });
     row.addEventListener("focusin", () => showTweak(tweak.var));
     row.addEventListener("focusout", (event) => {
@@ -1445,9 +1559,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const tweaks = declaredTweaks();
     const changed = Object.keys(prune(tweaks, tweakValues)).length > 0;
     const running = agentStatus === "running" || agentStatus === "initializing";
-    resetButton.disabled = !changed;
+    // Changed values: writing them in is the main action; untouched: asking for tweaks is.
+    tweakActions.hidden = tweaks.length === 0 || !changed;
     applyButton.disabled = !changed;
-    tweakActions.hidden = tweaks.length === 0;
+    suggestButton.classList.toggle("dc-primary", !changed);
+    suggestButton.classList.toggle("dc-ghost", changed);
     suggestButton.disabled = !slug || !design?.manifest;
     tweakHint.textContent = running ? t("agentBusyHint", { agent: agentName() }) : tweaks.length ? t("tweaksHint") : "";
     tweaksTab.textContent = tweaks.length ? `${t("tweaks")} · ${tweaks.length}` : t("tweaks");
@@ -1456,14 +1572,21 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   /** Rebuilds the panel when the tweaks or their values changed; a control being dragged is left alone. */
   function renderTweaks(force = false): void {
     const tweaks = declaredTweaks();
-    const signature = JSON.stringify([tweaks, tweakValues, design?.artboards.map((artboard) => artboard.version)]);
+    const signature = JSON.stringify([tweaks, tweakValues]);
+    // A control being dragged is left alone until it is let go.
+    if (tweakDragging && !force) {
+      renderTweakButtons();
+      return;
+    }
     if (force || signature !== tweaksRendered) {
       tweaksRendered = signature;
+      const scrollTop = tweakList.scrollTop;
       tweakList.innerHTML = "";
       tweakRows.clear();
       if (tweaks.length === 0) tweakList.append(el("div", "dc-side-empty", t("tweaksEmpty")));
       for (const tweak of tweaks) tweakList.append(tweakRow(tweak));
       renderUses();
+      tweakList.scrollTop = scrollTop;
     }
     renderTweakButtons();
   }
@@ -1520,8 +1643,17 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
   }
 
+  /** The hover outline waits 60 ms, so sweeping down a long list sends one message, not one per row. */
+  let tweakHoverTimer: ReturnType<typeof setTimeout> | null = null;
+  function hoverTweak(name: string | null): void {
+    if (tweakHoverTimer) clearTimeout(tweakHoverTimer);
+    tweakHoverTimer = setTimeout(() => showTweak(name), 60);
+  }
+
   /** Outlines on every artboard what a tweak drives; null clears. */
   function showTweak(name: string | null): void {
+    if (tweakHoverTimer) clearTimeout(tweakHoverTimer);
+    tweakHoverTimer = null;
     if (tweakShown === name) return;
     tweakShown = name;
     broadcast({ type: "tweak-show", name });
@@ -1533,7 +1665,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (checked === null) return null;
     tweakValues = { ...tweakValues, [tweak.id]: checked };
     // The panel shows this value already; don't rebuild it under the pointer.
-    tweaksRendered = JSON.stringify([declaredTweaks(), tweakValues, design?.artboards.map((artboard) => artboard.version)]);
+    tweaksRendered = JSON.stringify([declaredTweaks(), tweakValues]);
     sendTweaks();
     renderTweakButtons();
     if (tweakSave) clearTimeout(tweakSave);
@@ -1565,7 +1697,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         }
         return true;
       } catch (error) {
-        toast(t("tweaksSaveFailed", { error: describeFailure(error) }));
+        toast(t("tweaksSaveFailed", { error: describeFailure(error) }), { error: true });
         return false;
       } finally {
         tweaksInFlight--;
@@ -1577,9 +1709,27 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   async function resetTweaks(): Promise<void> {
+    const before = tweakValues;
+    const count = Object.keys(prune(declaredTweaks(), before)).length;
     tweakValues = {};
     sendTweaks();
     renderTweaks(true);
+    // The Reset button hides once nothing differs: keep focus in the panel on the next control.
+    (tweakList.querySelector<HTMLElement>("input, select, button.dc-segment[tabindex=\"0\"]") ?? suggestButton).focus();
+    if (count > 0) {
+      toast(t(count === 1 ? "tweaksReset_one" : "tweaksReset_other", { count: String(count) }), {
+        action: {
+          label: t("undo"),
+          run: () => {
+            tweakValues = before;
+            sendTweaks();
+            renderTweaks(true);
+            resetButton.focus();
+            void persistTweaks();
+          },
+        },
+      });
+    }
     await persistTweaks();
   }
 
@@ -1965,7 +2115,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     try {
       const where = await api.deleteDesign(summary.slug);
       menuAsking = null;
-      toast(t("designDeleted", { title: titleOf(summary), path: where }), undefined, 6000);
+      toast(t("designDeleted", { title: titleOf(summary), path: where }));
       if (slug === summary.slug) await selectDesign(null);
       await loadList();
       renderMenu();
@@ -2506,6 +2656,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   doc.addEventListener("pointerdown", closeMenuOutside, true);
   win.addEventListener("blur", closeMenu);
   // A slider dragged past its row keeps the outlines until it is let go.
+  tweakList.addEventListener("mouseleave", () => {
+    if (!tweakDragging) showTweak(null);
+  });
   const endTweakDrag = (event: PointerEvent) => {
     if (!tweakDragging) return;
     tweakDragging = false;
