@@ -1144,9 +1144,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       stallTimer: null,
     };
     label.addEventListener("pointerdown", (event) => startBoardDrag(board, event));
-    // The name is the focus target: Enter and Space both click it (detail 0), a mouse press already focuses the board.
+    // The name is the focus target: Space clicks it (detail 0) and rings the board, as a press does; Enter zooms to it.
     nodes.name.addEventListener("click", (event) => {
-      if (event.detail === 0) focusBoard(artboard.id);
+      if (event.detail === 0) highlightBoard(artboard.id);
     });
     // Orca: double-click the label, or Enter on it, goes to that board at 100% (or fitted to it when it is bigger).
     label.addEventListener("dblclick", (event) => {
@@ -1195,15 +1195,23 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     queueLayout();
   }
 
-  function focusBoard(boardId: string): void {
+  /** Rings a board without moving the camera: what a single press on its label does. */
+  function highlightBoard(boardId: string): void {
     const board = boards.get(boardId);
     if (!board?.placed) return;
     for (const other of boards.values()) other.wrap.classList.toggle("dc-focus", other === board);
+    // The ring starts to fade at 1300 ms and is gone by 1600 ms (styles.ts sets the 300 ms fade).
+    setTimeout(() => board.wrap.classList.remove("dc-focus"), 1300);
+  }
+
+  /** Rings a board and glides to it, centred: a page's link to another page. */
+  function focusBoard(boardId: string): void {
+    const board = boards.get(boardId);
+    if (!board?.placed) return;
+    highlightBoard(boardId);
     const { width, height } = viewportSize();
     const top = { ...board.placed, height: Math.min(board.placed.height, height / view.zoom) };
     glide(centerOn(view, top, width, height));
-    // The ring starts to fade at 1300 ms and is gone by 1600 ms (styles.ts sets the 300 ms fade).
-    setTimeout(() => board.wrap.classList.remove("dc-focus"), 1300);
   }
 
   /** Glides to one artboard at 100%, or fitted to the viewport when it does not fit at 100%. */
@@ -1973,13 +1981,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     queueLayout();
   }
 
-  /** A single press centres the board, but only once the double-click window has passed: moving the canvas under the pointer would send the second press elsewhere. */
+  /** A single press rings the board once the double-click window has passed; only a double-click zooms to it, and the camera never moves on a single press. */
   let focusTimer: ReturnType<typeof setTimeout> | null = null;
   function focusSoon(boardId: string): void {
     if (focusTimer) clearTimeout(focusTimer);
     focusTimer = setTimeout(() => {
       focusTimer = null;
-      focusBoard(boardId);
+      highlightBoard(boardId);
     }, DOUBLE_PRESS_MS);
   }
   function openBoard(boardId: string): void {
@@ -1988,14 +1996,14 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     zoomToBoard(boardId);
   }
 
-  /** In the Move tool an artboard's title drags the artboard; elsewhere a click on it centres it. */
+  /** In the Move tool an artboard's title drags the artboard; elsewhere a click on it rings it. */
   const DOUBLE_PRESS_MS = 250;
   let lastPress: { id: string; at: number; x: number; y: number } | null = null;
   function startBoardDrag(board: Board, event: PointerEvent): void {
     if (event.button !== 0) return;
     event.stopPropagation();
-    // The first press of a double-click already glided the board, so the second may land off the label and never
-    // make a dblclick: the second press itself is the request to go to the board.
+    // A double-click may not reach the label (the second press can land off it), so the second press itself
+    // is the request to go to the board.
     // Chromium reports detail 0 on pointerdown, so the presses are counted here: same board, within 400 ms and 4 px.
     const last = lastPress;
     lastPress = { id: board.view.id, at: event.timeStamp, x: event.clientX, y: event.clientY };

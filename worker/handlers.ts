@@ -258,7 +258,7 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
   handle("dc.agents", ws.extend({ slug: slugSchema.optional() }), async ({ ws: workspaceId, slug }, root) => ({
     rows: (await agents.listAgents(host, workspaceId)).filter((row) => row.agent !== null && row.terminalId !== null),
     preferred: slug ? ((await store.readDesignAgents(root))[slug] ?? null) : null,
-    // The name the panel shows for the workspace ("project: name"), not the worktree's folder.
+    // The name the panel shows for the workspace ("project · name"), not the worktree's folder.
     workspaceName: workspaceDisplayName((await listWorkspaceRows(host)).find((row) => row.id === workspaceId)),
   }));
 
