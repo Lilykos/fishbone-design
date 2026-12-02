@@ -36,7 +36,7 @@ export type ToRuntime =
   | { mark: typeof PROTOCOL_MARK; type: "pins"; pins: Pin[]; selectedId: string | null }
   | { mark: typeof PROTOCOL_MARK; type: "guides"; on: boolean }
   /** The canvas zoom, so pins and outlines keep their size on screen. */
-  | { mark: typeof PROTOCOL_MARK; type: "zoom"; zoom: number }
+  | { mark: typeof PROTOCOL_MARK; type: "zoom"; zoom: number; whole?: boolean; open?: boolean }
   | { mark: typeof PROTOCOL_MARK; type: "clear-selection" }
   /** Comment mode: pick the parent of the picked element, or go back down to the child. */
   | { mark: typeof PROTOCOL_MARK; type: "pick-step"; dir: "parent" | "child" }
@@ -85,6 +85,9 @@ export const fromRuntimeSchema = z.discriminatedUnion("type", [
     x: z.number(),
     y: z.number(),
   }),
+  /** Move tool at a small zoom: a press on the page selects the whole board, a double-click opens it. */
+  z.object({ ...base, type: z.literal("board-press") }),
+  z.object({ ...base, type: z.literal("board-open") }),
   z.object({
     ...base,
     type: z.literal("key"),
