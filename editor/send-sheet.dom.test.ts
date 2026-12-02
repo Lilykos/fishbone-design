@@ -143,3 +143,13 @@ test('a failed send shows its error above the buttons, and Send is usable again'
   byLabel('Cancel').click()
   assert.equal(await pending, false)
 })
+
+test('Cancel stays disabled while a launch is pending, however long it takes', async () => {
+  let finishLaunch: () => void = () => {}
+  const pending = open({ rows: [], onLaunch: () => new Promise<void>((resolve) => (finishLaunch = resolve)) })
+  byLabel('Start Claude and send').click()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(byLabel('Cancel').disabled, true)
+  finishLaunch()
+  assert.equal(await pending, true)
+})

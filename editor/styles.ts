@@ -241,7 +241,10 @@ export const CANVAS_CSS = `
 .dc-sheet .dc-row { flex-wrap: wrap; }
 .dc-sheet .dc-btn.dc-primary .dc-dot { background: var(--dc-accent-fg); }
 @media (prefers-reduced-motion: reduce) { .dc-sheet .dc-dot { animation: none; } }
+.dc-sheet:focus { outline: none; }
 .dc-error { margin: 0; color: var(--dc-danger); font-size: 12px; overflow-wrap: anywhere; max-height: 72px; overflow: auto; }
+/* Empty, it stays in the DOM for screen readers but takes no space: its flex gap is cancelled here. */
+.dc-error:empty { margin-top: -10px; }
 .dc-error svg { width: 14px; height: 14px; vertical-align: -2px; margin-right: 6px; }
 /* Orca: the delete confirmation wraps in the 260px menu: the question, then the buttons right-aligned below it. */
 .dc-menu-item.dc-asking { flex-wrap: wrap; height: auto; gap: 6px 8px; padding: 6px 4px 6px 8px; }
