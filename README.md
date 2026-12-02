@@ -12,20 +12,29 @@ the Paseo plugin open unchanged.
 
 ## Use it
 
-- **Design: Open canvas** (`Cmd/Ctrl+Alt+D`, the command palette, or **Design** in the status bar) opens
-  the focused workspace's canvas in an editor tab. It creates `design/canvas.design.json` the first time.
-- **Design: New design…** opens the canvas on its new-design card. The **Design** panel in the right
-  sidebar also starts designs (prototype — wireframe or high fidelity — or other, a workspace and an agent),
-  imports exported zips, and lists recent designs from every workspace with live thumbnails.
-- On the canvas: **Move** (V), **Hand** (H, or hold Space), **Comment** (C), **Preview** (P); scroll to pan,
-  `Cmd/Ctrl`+scroll to zoom, `Cmd/Ctrl+0` to fit, `Shift+G` for the layout grid. **Move** drags a named
-  element, and dragging the bottom-right handle of the selected one resizes it (Shift keeps the ratio).
+1. **Start a design.** Open the **Design** panel in the right sidebar (or press `Cmd/Ctrl+Alt+D` for
+   **Design: Open canvas**, which creates `design/canvas.design.json` the first time). Describe what you want,
+   pick the agent, and press **Create** (`Cmd/Ctrl+Enter`). The agent draws it as HTML artboards in `design/`,
+   and the canvas opens on them. An agent has to be installed; with none running, the panel starts one.
+2. **Point at what should change.** Press **Comment** (`C`) and click an element. It picks the nearest named
+   element (Alt+click picks the exact one). Write what should change. The popover's ↑ steps to the parent
+   element and ↓ back to the child.
+3. **Send it.** Comments wait as numbered pins until **Send to the agent**, which shows the exact request first
+   and lets you pick the agent, or start Claude when none is running. The agent reads the request and revises
+   the design.
+4. **Check the result.** A pin turns green when the agent has resolved its comment; open the pin to read the
+   agent's note. Tweak the design with **Tweaks**, which shows the values the agent declared (colors, sliders,
+   switches, choices); changes show on every artboard as you drag, and are saved to the design's `tweaks.css`.
+
+More on the canvas:
+
+- **Tools:** **Move** (`V`) drags a named element, and dragging the bottom-right handle of the selected one
+  resizes it (Shift keeps the ratio). **Hand** (`H`, or hold Space) pans, and **Preview** (`P`) turns off
+  selecting and commenting, so the design works as it would in a browser.
+- **Navigate:** scroll to pan, `Cmd/Ctrl`+scroll to zoom, `Cmd/Ctrl+0` to fit, `Shift+G` for the layout grid.
   `Cmd/Ctrl+Z` undoes moves, resizes and text edits.
-- **Comment** picks the nearest named element (Alt+click: the exact one). The popover's breadcrumb steps
-  to the parent (↑, or Alt+↑) and back (↓). Comments wait as numbered pins until **Send to the agent**,
-  which shows the exact request and lets you pick the agent — or start Claude when none is running.
-- **Tweaks** shows the controls the agent declared (colors, sliders, switches, choices); every artboard
-  follows as you drag, and the values are saved to the design's `tweaks.css`.
+- **Designs:** **Design: New design…** opens the canvas on its new-design card. The **Design** panel lists
+  recent designs from every workspace with live thumbnails (as a grid or a list), and imports exported zips.
 
 ## How the agent hears you
 

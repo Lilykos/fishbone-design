@@ -3,6 +3,7 @@
 // several agents, or none.
 import type { AgentRow, RequestKind } from "../shared/protocol";
 import { button, el } from "./dom";
+import { describeFailure } from "./errors";
 import { icon } from "./icons";
 import { t } from "./i18n";
 
@@ -160,7 +161,7 @@ export function openSendSheet(options: SheetOptions): Promise<boolean> {
         cancel.disabled = false;
         if (select) select.disabled = false;
         error.innerHTML = icon("alert");
-        error.append(document.createTextNode(t("sendSheetFailed", { error: failure instanceof Error ? failure.message : String(failure) })));
+        error.append(document.createTextNode(t("sendSheetFailed", { error: describeFailure(failure) })));
         control.focus();
       }
     };
