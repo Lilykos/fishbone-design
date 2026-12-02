@@ -9,6 +9,7 @@ import { describeDesignError, describeFailure } from "../editor/errors";
 import { t } from "../editor/i18n";
 import { newDesignPrompt } from "../shared/prompts";
 import { createKindControl, DEFAULT_KIND, KIND_PLACEHOLDER_KEY, promptKind, type StartKind } from "../shared/kinds";
+import { workspaceLabel } from "../shared/workspace-label";
 
 const request = (name: string, input: unknown, options?: { timeoutMs: number }) => orca.plugin.request(name as never, input as never, options) as Promise<any>;
 
@@ -649,9 +650,6 @@ function buildCard(design: HomeDesign): CardParts {
   observer.observe(thumb);
   return { card, thumb, meta, note };
 }
-
-/** A workspace's name as the picker shows it: its project first, when the project has a name of its own. */
-const workspaceLabel = (project: string | null, name: string): string => (project && project !== name ? `${project} · ${name}` : name);
 
 const WARN_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 2.5 14 13H2z"/><path d="M8 6.5v3M8 11.2v.1"/></svg>';
 function warnMark(reason: string): HTMLElement {

@@ -3,7 +3,8 @@
 import { Window } from 'happy-dom'
 import { assert, afterEach, test } from 'orca/testing'
 import { cancelled } from './api.ts'
-import { openSendSheet } from './send-sheet.ts'
+import { newDesignTarget, openSendSheet } from './send-sheet.ts'
+import { workspaceLabel } from '../shared/workspace-label.ts'
 import { paintSkeleton } from './skeleton.ts'
 import { fromPage, installDom, makeFake, makeComment, mountFake, press, THEME, TWEAKS, type FakeState, type Mounted, type as typeInto, unmount } from './test-dom.ts'
 
@@ -382,6 +383,22 @@ test('the New design modal says where it will send', async () => {
   assert.equal(c.$('[data-testid="design-canvas-target"]')!.textContent, 'New Claude in Playground')
 })
 
+test('the New design modal shows the workspace name as the panel does, once (R13)', async () => {
+  const c = await mount()
+  c.fake.api.sendTarget = async () => newDesignTarget([], workspaceLabel('orca', 'Design Playground'))
+  c.handle.startNew()
+  await c.settle(20)
+  assert.equal(c.$('[data-testid="design-canvas-target"]')!.textContent, 'New Claude in design · orca · Design Playground')
+})
+
+test('a workspace whose project has the same name shows that name once (R13)', async () => {
+  const c = await mount()
+  c.fake.api.sendTarget = async () => newDesignTarget([], workspaceLabel('orca', 'orca'))
+  c.handle.startNew()
+  await c.settle(20)
+  assert.equal(c.$('[data-testid="design-canvas-target"]')!.textContent, 'New Claude in design · orca')
+})
+
 test('an artboard whose page cannot be read shows the reason on the board', async () => {
   const c = await mount()
   const broken = { ...c.fake.state.artboards[1]!, html: null, error: 'pricing.html is missing', version: 'v-broken' }
@@ -683,6 +700,25 @@ test('a label press that only clicks does not glide before a second press can la
   label.dispatchEvent(new c.dom.win.MouseEvent('pointerup', { bubbles: true, button: 0, clientX: 50, clientY: 50 }) as unknown as Event)
   await c.settle(100)
   assert.deepEqual(worldView(c), start)
+})
+
+test('a single click on a board at overview zoom leaves the view unchanged and only rings the board (S1)', async () => {
+  const c = await mount({ artboards: phones(30) })
+  await c.settle(100)
+  press(c, c.root, '0')
+  await c.settle(400)
+  assert.ok(parseInt(zoom(c)!, 10) < 25, `overview zoom ${zoom(c)}`)
+  press(c, c.root, 'v')
+  const start = worldView(c)
+  const label = c.$$('.dc-board-label')[3]!
+  label.dispatchEvent(new c.dom.win.MouseEvent('pointerdown', { bubbles: true, button: 0, detail: 0, clientX: 50, clientY: 50 }) as unknown as Event)
+  label.dispatchEvent(new c.dom.win.MouseEvent('pointerup', { bubbles: true, button: 0, clientX: 50, clientY: 50 }) as unknown as Event)
+  await c.settle(500)
+  assert.deepEqual(worldView(c), start, 'a single click leaves the camera alone')
+  assert.ok(label.closest('.dc-board')!.classList.contains('dc-focus'), 'the board is rung')
+  fromPage(c, 'p3', { type: 'board-press' })
+  await c.settle(500)
+  assert.deepEqual(worldView(c), start, 'a press from the page leaves the camera alone too')
 })
 
 test('a design with more than four boards says how to open one, once (R1)', async () => {

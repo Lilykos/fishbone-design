@@ -13,8 +13,8 @@ test('resolveRoot rejects an unknown id with invalid_params', async () => {
   await assert.rejects(resolveRoot(fake(workspaces({ w1: '/tmp/ws1' })), 'nope'), (e: any) => e.code === 'invalid_params')
 })
 
-test('the workspace display name matches the panel: project: name, or the name alone', () => {
-  assert.equal(workspaceDisplayName({ name: 'Design Playground', project: 'orca' }), 'orca: Design Playground')
+test('the workspace display name matches the panel: project · name, or the name alone', () => {
+  assert.equal(workspaceDisplayName({ name: 'Design Playground', project: 'orca' }), 'orca · Design Playground')
   assert.equal(workspaceDisplayName({ name: 'orca', project: 'orca' }), 'orca')
   assert.equal(workspaceDisplayName({ name: 'design', project: null }), 'design')
   assert.equal(workspaceDisplayName(undefined), null)
