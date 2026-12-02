@@ -5,6 +5,7 @@ import type { HomeDesign, HomeWorkspace } from "../shared/protocol";
 import { CHUNK } from "../shared/protocol";
 import { buildSrcdoc } from "../editor/runtime";
 import { readChunks } from "../editor/api";
+import { describeFailure } from "../editor/errors";
 import { t } from "../editor/i18n";
 import { newDesignPrompt } from "../shared/prompts";
 import { createKindControl, DEFAULT_KIND, KIND_PLACEHOLDER_KEY, promptKind, type StartKind } from "../shared/kinds";
@@ -82,12 +83,13 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, t
   return node;
 }
 
+const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto", style: "short" });
 function ago(ms: number): string {
   const s = Math.max(0, (Date.now() - ms) / 1000);
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  if (s < 86_400) return `${Math.floor(s / 3600)} h ago`;
-  return `${Math.floor(s / 86_400)} d ago`;
+  if (s < 60) return t("justNow");
+  if (s < 3600) return relative.format(-Math.round(s / 60), "minute");
+  if (s < 86_400) return relative.format(-Math.round(s / 3600), "hour");
+  return relative.format(-Math.round(s / 86_400), "day");
 }
 
 function fileToBase64(file: Blob): Promise<string> {
@@ -138,6 +140,14 @@ const agentLabel = (agent: string): string => (agent === "opencode" ? "OpenCode"
 const create = el("button", "btn primary", t("create"));
 const importButton = el("button", "btn", t("importDesign"));
 const message = el("div", "error");
+// A success note (an import's title) that clears itself after a few seconds.
+const importNote = el("div", "hint");
+let importNoteTimer: ReturnType<typeof setTimeout> | null = null;
+function say(text: string): void {
+  importNote.textContent = text;
+  if (importNoteTimer) clearTimeout(importNoteTimer);
+  importNoteTimer = setTimeout(() => (importNote.textContent = ""), 3000);
+}
 const wsHint = el("div", "hint");
 wsHint.style.marginTop = "6px";
 const drawing = el("div", "hint drawing");
@@ -268,7 +278,7 @@ async function startDesign(): Promise<void> {
   } catch (error) {
     await orca.storage.delete(`expectNew:${ws}`).catch(() => {});
     await orca.storage.delete(`expectBrief:${ws}`).catch(() => {});
-    message.textContent = error instanceof Error ? error.message : String(error);
+    message.textContent = describeFailure(error);
   } finally {
     starting = false;
     create.textContent = t("create");
@@ -287,7 +297,7 @@ async function importZip(file: File | null): Promise<void> {
   const ws = wsSelect.value;
   if (!file) return;
   if (!ws) {
-    message.textContent = "Choose a workspace first.";
+    message.textContent = t("chooseWorkspaceFirst");
     return;
   }
   message.textContent = "";
@@ -298,9 +308,10 @@ async function importZip(file: File | null): Promise<void> {
     for (let at = 0; at < base64.length; at += CHUNK) await request("dc.import.part", { ws, id, part: base64.slice(at, at + CHUNK) });
     const result = await request("dc.import.commit", { ws, id }, { timeoutMs: 120000 });
     await request("dc.open", { ws, slug: result.slug });
+    say(result.kept?.length ? t("designImportedKept", { title: result.title, files: result.kept.join(", ") }) : t("designImported", { title: result.title }));
     await refresh();
   } catch (error) {
-    message.textContent = error instanceof Error ? error.message : String(error);
+    message.textContent = describeFailure(error);
   }
 }
 const picker = el("input");
@@ -318,8 +329,11 @@ document.body.addEventListener("dragleave", () => document.body.classList.remove
 document.body.addEventListener("drop", (event) => {
   event.preventDefault();
   document.body.classList.remove("drop");
-  const file = Array.from(event.dataTransfer?.files ?? []).find((f) => /\.zip$/i.test(f.name)) ?? null;
-  void importZip(file);
+  const dropped = Array.from(event.dataTransfer?.files ?? []);
+  if (dropped.length === 0) return;
+  const file = dropped.find((f) => /\.zip$/i.test(f.name)) ?? null;
+  if (file) void importZip(file);
+  else message.textContent = t("dropZipOnly");
 });
 
 const optionsRow = el("div", "fields");
@@ -329,7 +343,7 @@ optionsRow.firstElementChild!.append(wsText);
 const actionsRow = el("div", "row");
 actionsRow.append(el("span", "hint", t("panelCreateHint")), el("span", ""), importButton, create);
 actionsRow.children[1]!.setAttribute("style", "flex:1");
-startCard.append(kinds.node, brief, optionsRow, wsHint, actionsRow, drawing, message, picker);
+startCard.append(kinds.node, brief, optionsRow, wsHint, actionsRow, drawing, message, importNote, picker);
 
 // ---- Recent designs ----
 const list = el("div", "list");
@@ -341,7 +355,7 @@ const empty = el("div", "hint");
   const openCanvas = el("button", "link", t("panelOpenCanvas"));
   openCanvas.type = "button";
   openCanvas.addEventListener("click", () => {
-    if (wsSelect.value) void request("dc.openCanvas", { ws: wsSelect.value }).catch((error) => (message.textContent = error instanceof Error ? error.message : String(error)));
+    if (wsSelect.value) void request("dc.openCanvas", { ws: wsSelect.value }).catch((error) => (message.textContent = describeFailure(error)));
   });
   empty.append(el("div", "empty-title", t("panelEmptyTitle")), el("div", "", t("panelEmptyBody")), openCanvas);
 }
@@ -517,7 +531,7 @@ function buildCard(design: HomeDesign): CardParts {
     note.hidden = true;
     const current = (card as unknown as { design: HomeDesign }).design;
     void request("dc.open", { ws: current.ws, slug: current.slug }).catch((error) => {
-      note.textContent = t("panelOpenFailed", { title: current.title, reason: error instanceof Error ? error.message : String(error) });
+      note.textContent = t("panelOpenFailed", { title: current.title, reason: describeFailure(error) });
       note.hidden = false;
     });
   });
@@ -639,7 +653,7 @@ async function loadHome(): Promise<void> {
   try {
     home = await request("dc.home", {});
   } catch (error) {
-    loadNote.firstElementChild!.textContent = t("panelLoadFailed", { error: error instanceof Error ? error.message : String(error) });
+    loadNote.firstElementChild!.textContent = t("panelLoadFailed", { error: describeFailure(error) });
     loadNote.hidden = false;
     return;
   }

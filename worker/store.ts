@@ -242,7 +242,7 @@ export function updateComments<T>(
     try {
       await stat(path.join(dir, MANIFEST_FILE));
     } catch (error) {
-      throw isMissing(error) ? new Error(`No design ${slug}`) : error;
+      throw isMissing(error) ? new Error("That design no longer exists.") : error;
     }
     const { file, result } = change(await readComments(root, slug));
     await writeFileAtomic(path.join(dir, COMMENTS_FILE), `${JSON.stringify(commentsFileSchema.parse(file), null, 2)}\n`);
@@ -271,7 +271,7 @@ function replaceComment(
 ): { file: CommentsFile; result: Comment } {
   const index = file.comments.findIndex((comment) => comment.id === id);
   const current = file.comments[index];
-  if (!current) throw new Error(`No comment ${id}`);
+  if (!current) throw new Error("That comment no longer exists.");
   const updated = change(current);
   const comments = [...file.comments];
   comments[index] = updated;
@@ -305,7 +305,7 @@ export function editComment(
 
 export function deleteComment(root: string, slug: string, id: string): Promise<void> {
   return updateComments(root, slug, (file) => {
-    if (!file.comments.some((comment) => comment.id === id)) throw new Error(`No comment ${id}`);
+    if (!file.comments.some((comment) => comment.id === id)) throw new Error("That comment no longer exists.");
     return { file: { ...file, comments: file.comments.filter((comment) => comment.id !== id) }, result: undefined };
   });
 }
@@ -492,7 +492,7 @@ export async function exportDesign(root: string, slug: string): Promise<{ fileNa
     if (!info.isFile()) continue;
     names.add(name);
     total += info.size;
-    if (total > MAX_EXPORT_BYTES) throw new Error(`${slug} is over ${MAX_EXPORT_BYTES / 1024 / 1024} MB, too big to export here. Zip ${dir} instead.`);
+    if (total > MAX_EXPORT_BYTES) throw new Error(`${slug} is too big to export (the limit is ${MAX_EXPORT_BYTES / 1024 / 1024} MB). Zip design/${slug} yourself instead.`);
     entries.push({ name, data: await readFile(file), mtime: info.mtimeMs });
   }
   entries.sort((a, b) => (a.name === `${slug}/${MANIFEST_FILE}` ? -1 : b.name === `${slug}/${MANIFEST_FILE}` ? 1 : a.name.localeCompare(b.name)));
@@ -526,22 +526,29 @@ const RESERVED = new Set([TRASH_DIR, CANVAS_FILE, README_FILE]);
  * has with other contents are kept and reported.
  */
 export async function importDesign(root: string, zip: Buffer): Promise<ImportResult> {
-  const entries = readZip(zip, { maxEntries: MAX_VERSIONED_FILES, maxBytes: MAX_IMPORT_BYTES })
+  let archive;
+  try {
+    archive = readZip(zip, { maxEntries: MAX_VERSIONED_FILES, maxBytes: MAX_IMPORT_BYTES });
+  } catch (error) {
+    if (error instanceof Error && error.message === "Not a zip archive") throw new Error("That file isn't a zip archive.");
+    throw error;
+  }
+  const entries = archive
     .filter((entry) => !entry.name.startsWith("__MACOSX/") && !entry.name.endsWith("/.DS_Store") && entry.name !== ".DS_Store");
   const parsed = entries.map((entry) => ({ entry, segments: safeSegments(entry.name) }));
   const unsafe = parsed.find((item) => item.segments === null);
-  if (unsafe) throw new Error(`The zip has a file outside its own folder: ${unsafe.entry.name}`);
+  if (unsafe) throw new Error(`That zip has a file outside its own folder: ${unsafe.entry.name}`);
   // The design is the folder with the shallowest design.json; anything above it is a wrapper.
   const manifests = parsed.filter((item) => item.segments!.at(-1) === MANIFEST_FILE && item.segments!.length >= 2);
-  if (manifests.length === 0) throw new Error("The zip has no design: no folder with a design.json");
+  if (manifests.length === 0) throw new Error("That zip has no design in it. It needs a folder with a design.json.");
   const depth = Math.min(...manifests.map((item) => item.segments!.length));
   const top = manifests.filter((item) => item.segments!.length === depth);
-  if (top.length > 1) throw new Error("The zip has more than one design; import them one at a time");
+  if (top.length > 1) throw new Error("That zip has more than one design. Import them one at a time.");
   const prefix = top[0]!.segments!.slice(0, -2);
   const from = top[0]!.segments!.at(-2)!;
   const json = JSON.parse(top[0]!.entry.data.toString("utf8"));
   const manifest = manifestSchema.safeParse(json);
-  if (!manifest.success) throw new Error(`${from}/${MANIFEST_FILE}: ${formatZodError(manifest.error)}`);
+  if (!manifest.success) throw new Error(`That design's ${MANIFEST_FILE} isn't valid: ${formatZodError(manifest.error)}`);
 
   const own: { rel: string[]; data: Buffer }[] = [];
   const shared: { rel: string[]; data: Buffer }[] = [];
@@ -870,9 +877,9 @@ export function trashDesign(root: string, slug: string, now: number): Promise<{ 
     try {
       info = await lstat(dir);
     } catch (error) {
-      throw isMissing(error) ? new Error(`No design ${slug}`) : error;
+      throw isMissing(error) ? new Error("That design no longer exists.") : error;
     }
-    if (!info.isDirectory() && !info.isSymbolicLink()) throw new Error(`No design ${slug}`);
+    if (!info.isDirectory() && !info.isSymbolicLink()) throw new Error("That design no longer exists.");
     const trash = path.join(designRoot(root), TRASH_DIR);
     await mkdir(trash, { recursive: true });
     const stamp = new Date(now).toISOString().replace(/\.\d+Z$/, "Z").replace(/[:]/g, "-");

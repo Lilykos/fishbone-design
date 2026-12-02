@@ -92,9 +92,17 @@ function localize(place: Place, text: string): string {
 }
 
 /** Writes the request (made runnable from the agent's folder) and returns the line that points at it. */
-async function prepare(place: Place, slug: string | null, kind: RequestKind, text: string, now: number): Promise<{ request: string; line: string }> {
+/** A request on disk, and the one line that points an agent at it. `path` is as the agent sees it. */
+export interface Pointer {
+  request: string;
+  path: string;
+  line: string;
+}
+
+async function prepare(place: Place, slug: string | null, kind: RequestKind, text: string, now: number): Promise<Pointer> {
   const request = await writeRequest(place.root, slug, kind, localize(place, text), now);
-  return { request, line: pointerLine(forAgent(place, request)) };
+  const path = forAgent(place, request);
+  return { request, path, line: pointerLine(path) };
 }
 
 const RECORD_WAIT_MS = 30_000;
@@ -150,7 +158,7 @@ async function resume(host: HostCaller, workspaceId: string, recorded: { agent: 
   const { terminalId } = (await host.call("agent.resume", { workspaceId, ...recorded })) as { terminalId: string };
   // Never type into the terminal unless Orca lists an agent there (plan focus item 5).
   if (!(await waitForAgent(host, workspaceId, terminalId))) {
-    throw Object.assign(new Error(`The ${recorded.agent} session did not resume in time; it is open in its terminal, so send again once it is ready.`), { code: "action_failed" });
+    throw coded("action_failed", `[agent_not_ready] The ${recorded.agent} agent didn't resume in time. It's still open in its terminal, so send again once it shows a prompt.`);
   }
   return terminalId;
 }
@@ -158,33 +166,40 @@ async function resume(host: HostCaller, workspaceId: string, recorded: { agent: 
 const TYPE_RETRY_MS = 1_000;
 const TYPE_WAIT_MS = 20_000;
 
+/** The request is saved even when its pointer can't be typed, so the message names the file to paste. */
+function notAccepted(pointer: Pointer): Error {
+  return coded(
+    "action_failed",
+    `[input_not_accepted] The agent isn't taking input yet, but your request is saved in ${pointer.path}. Paste "${pointer.line}" into its terminal, or send again once it shows a prompt.`,
+  );
+}
+
 /**
  * Types into a just-started agent. Orca lists a new agent before its terminal takes plugin input,
  * and refuses the text meanwhile (seen live as consent_required), so it is retried for a while.
  */
-async function typeWhenAccepted(host: HostCaller, terminalId: string, text: string): Promise<void> {
+async function typeWhenAccepted(host: HostCaller, terminalId: string, pointer: Pointer): Promise<void> {
   const end = Date.now() + TYPE_WAIT_MS;
   for (;;) {
     try {
-      await host.call("terminal.sendText", { terminalId, text, enter: true });
+      await host.call("terminal.sendText", { terminalId, text: pointer.line, enter: true });
       return;
-    } catch (error) {
-      if (Date.now() > end) {
-        throw Object.assign(new Error(`terminal.sendText: ${(error as Error).message}`), { code: (error as { code?: string }).code ?? "action_failed" });
-      }
+    } catch {
+      if (Date.now() > end) throw notAccepted(pointer);
       await new Promise((resolve) => setTimeout(resolve, TYPE_RETRY_MS));
     }
   }
 }
 
 /** Starts an agent, waits for it, and types the pointer to the request; returns its terminal and row. */
-async function launchWith(host: HostCaller, workspaceId: string, agent: string, line: string): Promise<{ terminalId: string; row: AgentRow | null }> {
+async function launchWith(host: HostCaller, workspaceId: string, agent: string, pointer: Pointer): Promise<{ terminalId: string; row: AgentRow | null }> {
   const { terminalId } = (await host.call("agent.launch", { workspaceId, agent }).catch((error: unknown) => {
-    throw Object.assign(new Error(`agent.launch: ${(error as Error).message}`), { code: (error as { code?: string }).code ?? "action_failed" });
+    const reason = ((error as Error).message ?? "").trim().replace(/\.$/, "");
+    throw coded("action_failed", `[agent_launch] Couldn't start the agent: ${reason || "Orca did not say why"}.`);
   })) as { terminalId: string };
   const row = await waitForAgent(host, workspaceId, terminalId);
-  if (!row) throw Object.assign(new Error(`The ${agent} agent did not start in time; it is open in its terminal, so send again once it is ready.`), { code: "action_failed" });
-  await typeWhenAccepted(host, terminalId, line);
+  if (!row) throw coded("action_failed", `[agent_not_ready] The ${agent} agent didn't start in time. It's still open in its terminal, so send again once it shows a prompt.`);
+  await typeWhenAccepted(host, terminalId, pointer);
   return { terminalId, row };
 }
 
@@ -211,7 +226,7 @@ export async function send(host: HostCaller, input: SendInput, now = Date.now())
   let terminalId = input.terminalId ?? null;
   let resumed = false;
   if (terminalId && !rows.some((row) => row.terminalId === terminalId && row.agent)) {
-    throw coded("invalid_params", "choose-agent: that terminal is not running an agent");
+    throw coded("invalid_params", "[terminal_not_agent] That terminal isn't running an agent. Pick another agent or terminal.");
   }
   if (!terminalId) {
     const target = pickTarget(rows, recorded);
@@ -222,15 +237,20 @@ export async function send(host: HostCaller, input: SendInput, now = Date.now())
       resumed = true;
     }
     else if (target.kind === "one") terminalId = target.row.terminalId;
-    else throw coded("invalid_params", target.kind === "none" ? "no-agent: no agent is running in this workspace" : "choose-agent: several agents are running");
+    else
+      throw target.kind === "none"
+        ? coded("invalid_params", "[no_agent] No agent is running in this workspace. Start an agent in a terminal here, then send again.")
+        : coded("invalid_params", "[choose_agent] Several agents are running in this workspace. Choose which one should get this.");
   }
   const chosen = rows.find((row) => row.terminalId === terminalId);
   if (input.slug && !recorded && chosen && recordOf(chosen)) await store.rememberDesignAgent(input.root, input.slug, recordOf(chosen)!);
-  const { request, line } = await prepare({ root: input.root, cwd: input.cwd ?? input.root }, input.slug, input.kind, input.text, now);
+  const pointer = await prepare({ root: input.root, cwd: input.cwd ?? input.root }, input.slug, input.kind, input.text, now);
   // A just-resumed agent refuses input for a moment, like a launched one.
-  if (resumed) await typeWhenAccepted(host, terminalId!, line);
-  else await host.call("terminal.sendText", { terminalId: terminalId!, text: line, enter: true });
-  return { terminalId: terminalId!, request };
+  if (resumed) await typeWhenAccepted(host, terminalId!, pointer);
+  else await host.call("terminal.sendText", { terminalId: terminalId!, text: pointer.line, enter: true }).catch(() => {
+    throw notAccepted(pointer);
+  });
+  return { terminalId: terminalId!, request: pointer.request };
 }
 
 const TRACK_MS = 30 * 60_000;
@@ -244,10 +264,10 @@ export async function launch(
   input: { workspaceId: string; root: string; cwd?: string; agent: string; slug: string; kind: RequestKind; text: string },
   now = Date.now(),
 ): Promise<{ terminalId: string; request: string }> {
-  const { request, line } = await prepare({ root: input.root, cwd: input.cwd ?? input.root }, input.slug, input.kind, input.text, now);
-  const { terminalId } = await launchWith(host, input.workspaceId, input.agent, line);
+  const pointer = await prepare({ root: input.root, cwd: input.cwd ?? input.root }, input.slug, input.kind, input.text, now);
+  const { terminalId } = await launchWith(host, input.workspaceId, input.agent, pointer);
   recordWhenKnown(host, input.workspaceId, input.root, input.slug, terminalId);
-  return { terminalId, request };
+  return { terminalId, request: pointer.request };
 }
 
 /**
@@ -260,9 +280,9 @@ export async function start(
   now = Date.now(),
 ): Promise<{ terminalId: string; request: string }> {
   await store.initCanvas(input.root);
-  const { request, line } = await prepare({ root: input.root, cwd: input.cwd ?? input.root }, null, "new", input.text, now);
+  const pointer = await prepare({ root: input.root, cwd: input.cwd ?? input.root }, null, "new", input.text, now);
   const known = new Set(await store.listSlugs(input.root));
-  const { terminalId } = await launchWith(host, input.workspaceId, input.agent, line);
+  const { terminalId } = await launchWith(host, input.workspaceId, input.agent, pointer);
   const stop = watchRoot(input.root, () => {
     void (async () => {
       const fresh = (await store.listSlugs(input.root)).filter((slug) => !known.has(slug));
@@ -277,5 +297,5 @@ export async function start(
   });
   const timer = setTimeout(stop, TRACK_MS);
   timer.unref?.();
-  return { terminalId, request };
+  return { terminalId, request: pointer.request };
 }

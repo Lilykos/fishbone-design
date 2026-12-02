@@ -24,6 +24,7 @@ import {
   type TweakValues,
   usesVariable,
 } from "../shared/tweaks";
+import { describeFailure } from "./errors";
 import { fileToBase64 } from "./files";
 import { icon, type IconName } from "./icons";
 import {
@@ -153,9 +154,11 @@ type Popover =
     }
   | { kind: "existing"; id: string; boardId: string; viewport: { x: number; y: number; width: number; height: number }; editing: boolean };
 
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
+/** Comments are capped at 4000 characters by the schema; the counter appears from 3500. */
+const COMMENT_LIMIT = 4000;
+
+/** 3812 → "3 812", for counts a person reads. */
+const digits = (n: number): string => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
 
 export function mountCanvas(options: CanvasOptions): CanvasHandle {
   const { host, t, api } = options;
@@ -372,7 +375,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   function fail(error: unknown): void {
     // Orca: closing the send sheet is not an error.
     if ((error as { cancelled?: boolean } | null)?.cancelled) return;
-    toast(t("error", { error: describe(error) }));
+    toast(describeFailure(error));
   }
 
   function post(board: Board, message: RuntimeCommand): void {
@@ -698,7 +701,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       : sentFlash
         ? t("sentDone")
         : count
-          ? t(running ? "sendAnyway" : "sendComments", { count: String(count) })
+          ? t(`${running ? "sendAnyway" : "sendComments"}_${count === 1 ? "one" : "other"}`, { count: String(count) })
           : t("sendNone");
     sendButton.classList.toggle("dc-success", sentFlash && !sending);
     sendButton.disabled = count === 0 && !sentFlash ? true : sending || !slug;
@@ -774,8 +777,17 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const area = el("textarea", "dc-textarea");
     area.value = initial;
     area.placeholder = t("commentPlaceholder");
+    area.maxLength = COMMENT_LIMIT;
     const row = el("div", "dc-row");
     const hint = el("span", "dc-hint", t("submitHint"));
+    // Near the limit the hint shows the count, in the warning colour above 3900.
+    const count = (): void => {
+      const used = area.value.length;
+      hint.style.color = used > 3900 ? "var(--dc-warning)" : "";
+      hint.textContent = used < 3500 ? t("submitHint") : `${digits(used)} / ${digits(COMMENT_LIMIT)}`;
+    };
+    area.addEventListener("input", count);
+    count();
     const cancel = button(t("cancel"), null, onCancel);
     const submit = button(submitLabel, null, () => void go(), "dc-btn dc-primary");
     async function go(): Promise<void> {
@@ -931,7 +943,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         sentFlash = false;
         renderSide();
       }, 600);
-      toast(t("sent", { count: String(batch.length) }));
+      toast(t(batch.length === 1 ? "sent_one" : "sent_other", { count: String(batch.length) }));
     } catch (error) {
       fail(error);
     } finally {
@@ -1005,10 +1017,6 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   // ---- Moving ------------------------------------------------------------------------------
 
-  function describeError(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
-  }
-
   /**
    * Runs one write to a page after earlier writes to it, keeping the page's source hash current.
    * On failure it puts the page back with `revert` and reloads the design.
@@ -1028,7 +1036,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         return true;
       } catch (error) {
         revert();
-        const message = describeError(error);
+        const message = describeFailure(error);
         toast(/changed on disk/.test(message) ? t(errors.conflict, { file: board.view.file }) : t(errors.failed, { error: message }));
         void loadDesign();
         return false;
@@ -1110,7 +1118,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       setBoardPosition(board, position);
       return true;
     } catch (error) {
-      toast(t("moveFailed", { error: describeError(error) }));
+      toast(t("moveFailed", { error: describeFailure(error) }));
       return false;
     }
   }
@@ -1179,7 +1187,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         },
         (error) => {
           setBoardPosition(board, before);
-          toast(t("moveFailed", { error: describeError(error) }));
+          toast(t("moveFailed", { error: describeFailure(error) }));
         },
       );
     };
@@ -1426,7 +1434,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         }
         return true;
       } catch (error) {
-        toast(t("tweaksSaveFailed", { error: describe(error) }));
+        toast(t("tweaksSaveFailed", { error: describeFailure(error) }));
         return false;
       } finally {
         tweaksInFlight--;
@@ -1565,6 +1573,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       item.classList.add("dc-renaming");
       const field = el("input", "dc-menu-field");
       field.value = titleOf(summary);
+      field.maxLength = 200;
       field.setAttribute("aria-label", t("renameDesign"));
       let done = false;
       const finish = (keep: boolean) => {
@@ -1856,6 +1865,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     card.append(el("p", "", t("emptyLead")));
     const area = el("textarea", "dc-textarea");
     area.value = lastBrief;
+    area.maxLength = 20_000;
     area.placeholder = t(KIND_PLACEHOLDER_KEY[lastKind]);
     area.setAttribute("aria-label", t("briefLabel"));
     area.addEventListener("input", () => (lastBrief = area.value));
@@ -2034,7 +2044,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       sendTweaks();
       sendTweakScan();
     } catch (error) {
-      if (slug === wanted) showBanner(describe(error));
+      if (slug === wanted) showBanner(describeFailure(error));
     }
   }
 

@@ -56,14 +56,14 @@ test('dc.send with several agents and no choice asks to choose', async () => {
   const { worker } = await boot(makeRoot(['minimal']), { 'agents.list': listed([row({ terminalId: 'a' }), row({ terminalId: 'b' })]) })
   await assert.rejects(
     worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'x' }),
-    (e: any) => e.code === 'invalid_params' && /choose-agent/.test(e.message)
+    (e: any) => e.code === 'invalid_params' && /\[choose_agent\]/.test(e.message)
   )
   await worker.deactivate()
 })
 
 test('dc.send with no agent says so and types nothing', async () => {
   const { host, worker } = await boot(makeRoot(['minimal']), { 'agents.list': listed([]) })
-  await assert.rejects(worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'x' }), (e: any) => /no-agent/.test(e.message))
+  await assert.rejects(worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'x' }), (e: any) => e.code === 'invalid_params' && /\[no_agent\]/.test(e.message))
   assert.equal(host.callsOf('terminal.sendText').length, 0)
   await worker.deactivate()
 })
