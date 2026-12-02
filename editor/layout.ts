@@ -110,6 +110,25 @@ export function labelSpaceFor(zoom: number): number {
   return Math.max(LABEL_HEIGHT, Math.ceil(LABEL_SCREEN_PX / Math.max(zoom, MIN_ZOOM)));
 }
 
+/** The wrap width and label space of a layout that stays put while the zoom, mode or Fit change. */
+export interface SettledLayout {
+  maxRow: number;
+  labelSpace: number;
+}
+
+/**
+ * Settles the layout once per design (and viewport): the row width from the viewport's shape, and the label
+ * space needed at half the design's Fit zoom (so labels stay clear of the row above a little past Fit). Zooming further in only leaves the rows a little roomier, so boards
+ * never change place when the zoom does.
+ */
+export function settleLayout(boards: readonly BoardSize[], viewportW: number, viewportH: number): SettledLayout {
+  const maxRow = maxRowWidth(boards, viewportW > 0 && viewportH > 0 ? viewportW / viewportH : undefined);
+  const first = layoutBoards(boards, maxRow, LABEL_HEIGHT);
+  const area = bounds(first);
+  const zoom = area && viewportW > 0 && viewportH > 0 ? Math.max(fitView(area, viewportW, viewportH).zoom / 2, MIN_ZOOM) : 1;
+  return { maxRow, labelSpace: labelSpaceFor(zoom) };
+}
+
 export interface LabelParts {
   title: string;
   size: string;
@@ -226,6 +245,22 @@ export function fitBoardLabel(parts: LabelParts, room: number, measure: (text: s
   if (measure(floor) <= room) return { mode: "text", ...fitLabel(parts, room, measure, minChars) };
   if (measure(number) <= room) return { mode: "number" };
   return { mode: "hidden" };
+}
+
+export const FORM_RANK = { text: 2, number: 1, hidden: 0 } as const;
+
+/**
+ * One label form per row: the poorest form any board of the row can show (words, else numbers, else none), and
+ * the size only when every board that shows words has room for it.
+ */
+export function rowLabelCap(fits: readonly BoardLabelFit[]): { mode: BoardLabelFit["mode"]; size: boolean } {
+  let mode: BoardLabelFit["mode"] = "text";
+  let size = true;
+  for (const fit of fits) {
+    if (FORM_RANK[fit.mode] < FORM_RANK[mode]) mode = fit.mode;
+    if (fit.mode === "text" && !fit.size) size = false;
+  }
+  return { mode, size };
 }
 
 export function bounds(rects: readonly Rect[]): Rect | null {
