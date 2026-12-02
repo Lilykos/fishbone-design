@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- **Icon:** the plugin icon is now the Orca Progress orca (black, white keyline, no tile) with a paint brush lying along its belly where Progress has its check.
+
 ## 0.1.0
 
 First Orca release, ported from paseo-design-canvas 0.4.1 (canvas, comments, moves, text editing,
