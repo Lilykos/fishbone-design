@@ -98,8 +98,8 @@ test('with no agent, only Start Claude is offered', async () => {
     },
   })
   assert.equal(host.querySelector('select'), null)
-  assert.deepEqual(buttons().map((b) => b.textContent?.trim()), ['Cancel', 'Start Claude with this'])
-  byLabel('Start Claude with this').click()
+  assert.deepEqual(buttons().map((b) => b.textContent?.trim()), ['Cancel', 'Start Claude and send'])
+  byLabel('Start Claude and send').click()
   assert.equal(await pending, true)
   assert.equal(launched, 'claude')
 })
@@ -118,10 +118,38 @@ test('while onSend is pending, Cancel is disabled and Escape does not close the 
   })
   byLabel('Send').click()
   assert.equal(sent, 'a')
+  assert.equal(host.querySelector('.dc-primary')?.textContent?.trim(), 'Sending…')
   assert.equal(byLabel('Cancel').disabled, true)
   host.querySelector('.dc-sheet')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   assert.notEqual(host.querySelector('.dc-sheet-veil'), null)
   finishSend()
   assert.equal(await pending, true)
   assert.equal(host.querySelector('.dc-sheet-veil'), null)
+})
+
+test('a failed send shows its error above the buttons, and Send is usable again', async () => {
+  const pending = open({
+    rows: [row('a', 's1', 'Claude')],
+    onSend: async () => {
+      throw new Error('terminal closed')
+    },
+  })
+  byLabel('Send').click()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const error = host.querySelector('.dc-error')!
+  assert.equal(error.textContent?.trim(), "Couldn't send. terminal closed")
+  assert.equal(error.nextElementSibling?.className, 'dc-row')
+  assert.equal(byLabel('Send').disabled, false)
+  byLabel('Cancel').click()
+  assert.equal(await pending, false)
+})
+
+test('Cancel stays disabled while a launch is pending, however long it takes', async () => {
+  let finishLaunch: () => void = () => {}
+  const pending = open({ rows: [], onLaunch: () => new Promise<void>((resolve) => (finishLaunch = resolve)) })
+  byLabel('Start Claude and send').click()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(byLabel('Cancel').disabled, true)
+  finishLaunch()
+  assert.equal(await pending, true)
 })

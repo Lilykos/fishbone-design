@@ -95,6 +95,7 @@ async function boot(): Promise<void> {
       return openSendSheet({
         host: document.querySelector(".dc-root") ?? document.body,
         text: req.text,
+        kind: req.kind,
         rows,
         preferred,
         async onSend(terminalId) {

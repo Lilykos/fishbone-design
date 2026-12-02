@@ -250,9 +250,17 @@ export const CANVAS_CSS = `
 .dc-sheet { width: min(640px, calc(100% - 48px)); max-height: calc(100% - 48px); display: flex; flex-direction: column; gap: 10px; padding: 16px;
   border: 1px solid var(--dc-border); border-radius: 10px; background: var(--dc-surface); box-shadow: 0 12px 40px rgba(0,0,0,.35); }
 .dc-sheet h3 { margin: 0; font-size: 14px; }
-.dc-sheet pre { margin: 0; flex: 1; min-height: 120px; overflow: auto; padding: 10px; border-radius: 6px; border: 1px solid var(--dc-border);
-  background: var(--dc-bg); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
+.dc-sheet pre { margin: 0; flex: 1; min-height: 120px; max-height: 40vh; overflow: auto; padding: 10px; border-radius: 6px; border: 1px solid var(--dc-border);
+  background: var(--dc-bg); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .dc-sheet select { flex: 1; min-width: 0; height: 28px; border-radius: 6px; border: 1px solid var(--dc-border); background: var(--dc-bg); color: var(--dc-fg); font: inherit; }
+.dc-sheet .dc-row { flex-wrap: wrap; }
+.dc-sheet .dc-btn.dc-primary .dc-dot { background: var(--dc-accent-fg); }
+@media (prefers-reduced-motion: reduce) { .dc-sheet .dc-dot { animation: none; } }
+.dc-sheet:focus { outline: none; }
+.dc-error { margin: 0; color: var(--dc-danger); font-size: 12px; overflow-wrap: anywhere; max-height: 72px; overflow: auto; }
+/* Empty, it stays in the DOM for screen readers but takes no space: its flex gap is cancelled here. */
+.dc-error:empty { margin-top: -10px; }
+.dc-error svg { width: 14px; height: 14px; vertical-align: -2px; margin-right: 6px; }
 /* Orca: the delete confirmation wraps in the 260px menu: the question, then the buttons right-aligned below it. */
 .dc-menu-item.dc-asking { flex-wrap: wrap; height: auto; gap: 6px 8px; padding: 6px 4px 6px 8px; }
 .dc-asking-actions { flex: 0 0 100%; display: flex; justify-content: flex-end; gap: 6px; }

@@ -1,8 +1,9 @@
 // Orca: before anything reaches an agent, the person sees the exact request and who gets it.
 // UP sent straight to the panel's own agent; Orca editors have none, and a workspace may run
 // several agents, or none.
-import type { AgentRow } from "../shared/protocol";
+import type { AgentRow, RequestKind } from "../shared/protocol";
 import { button, el } from "./dom";
+import { icon } from "./icons";
 import { t } from "./i18n";
 
 /** The option value that resumes the design's recorded agent session (the worker does the resume). */
@@ -17,6 +18,21 @@ export interface SheetModel {
   resume: string | null;
 }
 
+/** An agent's name in the picker: its title, its kind, a short id that tells twin terminals apart. */
+function agentLabel(row: AgentRow, drewThis: boolean): string {
+  const name = row.title ?? row.agent ?? t("sendSheetTo");
+  const parts = [name];
+  if (row.agent && row.agent !== name) parts.push(row.agent);
+  if (row.terminalId) parts.push(`#${row.terminalId.slice(-4)}`);
+  if (drewThis) parts.push(t("sendSheetDrew"));
+  if (row.state === "working") parts.push(t("sendSheetWorking"));
+  return parts.join(" · ");
+}
+
+function capitalised(kind: string): string {
+  return kind.charAt(0).toUpperCase() + kind.slice(1);
+}
+
 /**
  * Which agents to offer and which one is chosen at first: the recorded session (resumed when it is
  * not running, spec fix 9), else a lone agent.
@@ -26,13 +42,10 @@ export function sheetModel(rows: readonly AgentRow[], preferred: string | null):
   const at = preferred ? preferred.indexOf(":") : -1;
   const recordedAgent = at > 0 ? preferred!.slice(0, at) : null;
   const session = at > 0 ? preferred!.slice(at + 1) : null;
-  const options = agents.map((row) => ({
-    terminalId: row.terminalId!,
-    label: `${row.title ?? row.agent}${row.state === "working" ? " (working)" : ""}`,
-  }));
   const running = agents.find((row) => session && row.sessionId === session);
+  const options = agents.map((row) => ({ terminalId: row.terminalId!, label: agentLabel(row, row === running) }));
   const resume = !running && recordedAgent && session ? recordedAgent : null;
-  if (resume) options.unshift({ terminalId: RESUME, label: `Resume this design's ${resume} session` });
+  if (resume) options.unshift({ terminalId: RESUME, label: t("sendSheetResume", { agent: capitalised(resume) }) });
   const selected = running?.terminalId ?? (resume ? RESUME : agents.length === 1 ? agents[0]!.terminalId : null);
   return { options, selected, canSend: selected !== null, offerLaunch: options.length === 0, resume };
 }
@@ -50,66 +63,152 @@ export function sheetState(): { busy: boolean; requestClose(): boolean } {
 export interface SheetOptions {
   host: HTMLElement;
   text: string;
+  /** What is sent: names the sheet ("Send these comments to Claude"). Comments when not given. */
+  kind?: RequestKind;
   rows: readonly AgentRow[];
   preferred: string | null;
   onSend(terminalId: string): Promise<void>;
   onLaunch(agent: string): Promise<void>;
 }
 
+const TITLES: Record<RequestKind, string> = {
+  comments: "sendSheetTitleComments",
+  tweaks: "sendSheetTitleTweaks",
+  "apply-tweaks": "sendSheetTitleApplyTweaks",
+  new: "sendSheetTitleBrief",
+};
+
+/** Swaps a button's content for a pulsing dot and a busy label; `restore` puts its own content back. */
+function showBusy(control: HTMLButtonElement, label: string): Node[] {
+  const idle = [...control.childNodes].map((node) => node.cloneNode(true));
+  const dot = el("span", "dc-dot");
+  dot.setAttribute("aria-hidden", "true");
+  control.textContent = "";
+  control.append(dot, document.createTextNode(label));
+  return idle;
+}
+
+function showIdle(control: HTMLButtonElement, idle: Node[]): void {
+  control.textContent = "";
+  control.append(...idle);
+}
+
 /** Shows the sheet; resolves true once sent or launched, false when cancelled. */
 export function openSendSheet(options: SheetOptions): Promise<boolean> {
   const model = sheetModel(options.rows, options.preferred);
   const state = sheetState();
+  // Focus goes back to whatever opened the sheet (the Send button) when it closes.
+  const returnFocus = document.activeElement as HTMLElement | null;
   return new Promise((resolve) => {
     const veil = el("div", "dc-sheet-veil");
     const sheet = el("div", "dc-sheet");
+    sheet.tabIndex = -1;
+    sheet.setAttribute("role", "dialog");
+    sheet.setAttribute("aria-modal", "true");
+    sheet.setAttribute("aria-labelledby", "dc-sheet-title");
     veil.append(sheet);
     const finish = (done: boolean) => {
       veil.remove();
+      returnFocus?.focus?.();
       resolve(done);
     };
     const close = (done: boolean) => {
       if (done || state.requestClose()) finish(done);
     };
-    sheet.append(el("h3", "", t("sendSheetTitle")), el("pre", "", options.text), el("div", "dc-hint", t("sendSheetHint")));
+
+    const title = el("h3", "", t(TITLES[options.kind ?? "comments"]));
+    title.id = "dc-sheet-title";
+    const subline = el("div", "dc-hint");
+    const queued = el("div", "dc-hint", t("sendSheetBusy"));
+    // Always in the DOM, so a screen reader announces the error when it is filled in.
+    const error = el("div", "dc-error");
+    error.setAttribute("role", "alert");
+    queued.hidden = true;
+    sheet.append(title, subline, el("pre", "", options.text), el("div", "dc-hint", t("sendSheetHint")), queued, error);
     const row = el("div", "dc-row");
-    const run = async (action: () => Promise<void>, control: HTMLButtonElement) => {
+    const cancel = button(t("cancel"), null, () => close(false));
+
+    // Runs one action. Cancel and Escape stay blocked until it settles: a send that is cancelled but
+    // still delivered would be sent again. The sheet takes focus while it waits, so Tab stays inside.
+    // On failure the message sits above the buttons and focus goes back to the button.
+    const run = async (control: HTMLButtonElement, busyLabel: string, select: HTMLSelectElement | null, action: () => Promise<void>) => {
+      const idle = showBusy(control, busyLabel);
       control.disabled = true;
       cancel.disabled = true;
+      if (select) select.disabled = true;
+      sheet.setAttribute("aria-busy", "true");
       state.busy = true;
+      error.textContent = "";
+      sheet.focus();
       try {
         await action();
+        finish(true);
+      } catch (failure) {
         state.busy = false;
-        close(true);
-      } catch (error) {
-        state.busy = false;
+        sheet.removeAttribute("aria-busy");
+        showIdle(control, idle);
         control.disabled = false;
         cancel.disabled = false;
-        sheet.append(el("div", "dc-error", error instanceof Error ? error.message : String(error)));
+        if (select) select.disabled = false;
+        error.innerHTML = icon("alert");
+        error.append(document.createTextNode(t("sendSheetFailed", { error: failure instanceof Error ? failure.message : String(failure) })));
+        control.focus();
       }
     };
-    const cancel = button(t("cancel"), null, () => close(false));
+
     if (model.offerLaunch) {
       row.append(el("span", "dc-hint", t("sendSheetNoAgent")), el("span", "dc-spacer"), cancel);
-      const launch = button(t("sendSheetLaunch"), "sparkles", () => void run(() => options.onLaunch("claude"), launch), "dc-btn dc-primary");
+      const launch = button(t("sendSheetLaunch"), "sparkles", () => void run(launch, t("sendSheetStarting"), null, () => options.onLaunch("claude")), "dc-btn dc-primary");
       row.append(launch);
     } else {
       const select = el("select");
+      select.id = "dc-sheet-agent";
+      const agentName = el("label", "dc-hint", t("sendSheetTo"));
+      agentName.setAttribute("for", select.id);
       if (!model.selected) select.append(new Option(t("sendSheetChoose"), "", true, true));
       for (const option of model.options) select.append(new Option(option.label, option.terminalId, false, option.terminalId === model.selected));
-      const send = button(t("sendSheetSend"), "send", () => void run(() => options.onSend(select.value), send), "dc-btn dc-primary");
+      const send = button(t("sendSheetSend"), "send", () => void run(send, t("sendSheetSending"), select, () => options.onSend(select.value)), "dc-btn dc-primary");
       send.disabled = !model.canSend;
-      select.addEventListener("change", () => {
+      // The picked agent's name under the title, and the note when it is busy with another task.
+      const update = () => {
+        const picked = options.rows.find((candidate) => candidate.terminalId === select.value);
         send.disabled = !select.value;
-      });
-      row.append(el("span", "dc-hint", t("sendSheetTo")), select, cancel, send);
+        const target = select.value === RESUME && model.resume ? capitalised(model.resume) : (picked?.title ?? picked?.agent);
+        subline.textContent = select.value && target ? t("sendSheetGoesTo", { agent: target }) : "";
+        queued.hidden = picked?.state !== "working";
+      };
+      select.addEventListener("change", update);
+      update();
+      row.append(agentName, select, cancel, send);
     }
     sheet.append(row);
     veil.addEventListener("keydown", (event) => {
       event.stopPropagation();
       if (event.key === "Escape") close(false);
+      else if (event.key === "Tab") cycleFocus(event, sheet);
     });
     options.host.append(veil);
     (sheet.querySelector("select, .dc-primary") as HTMLElement | null)?.focus();
   });
+}
+
+/** Keeps Tab and Shift+Tab inside the sheet: from its last control to its first, and back. */
+function cycleFocus(event: KeyboardEvent, sheet: HTMLElement): void {
+  const stops = [...sheet.querySelectorAll<HTMLElement>("button:not(:disabled), select:not(:disabled)")];
+  const first = stops[0];
+  const last = stops[stops.length - 1];
+  // While an action runs every control is disabled: Tab keeps to the sheet itself.
+  if (!first || !last) {
+    event.preventDefault();
+    sheet.focus();
+    return;
+  }
+  const active = document.activeElement;
+  if (event.shiftKey && (active === first || !sheet.contains(active as Node))) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && (active === last || !sheet.contains(active as Node))) {
+    event.preventDefault();
+    first.focus();
+  }
 }
