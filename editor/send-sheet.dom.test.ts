@@ -68,6 +68,18 @@ test('the sheet shows the exact request text', async () => {
   assert.equal(await pending, false)
 })
 
+test('with a summary the sheet shows it, and the request with its commands is behind the disclosure', async () => {
+  const text = 'Please revise the design. Then run: node design/.canvas/dc.mjs resolve minimal 1 "<what you changed>"'
+  const pending = open({ text, summary: '1 comment on Minimal › A\n\n#1 · Paragraph\n    Bigger', rows: [row('a', 's1', 'Claude')] })
+  assert.equal(host.querySelector('pre')?.textContent, '1 comment on Minimal › A\n\n#1 · Paragraph\n    Bigger')
+  assert.ok(!/node |dc\.mjs/.test(host.querySelector('pre')!.textContent!))
+  const full = host.querySelector('details')!
+  assert.equal(full.querySelector('summary')?.textContent, 'Show what the agent will read')
+  assert.equal(full.querySelector('pre')?.textContent, text)
+  byLabel('Cancel').click()
+  assert.equal(await pending, false)
+})
+
 test('with two agents and none recorded, Send is disabled until one is chosen', async () => {
   let sent = ''
   const pending = open({

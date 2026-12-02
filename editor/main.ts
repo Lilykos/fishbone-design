@@ -106,7 +106,7 @@ async function boot(): Promise<void> {
         text: req.text,
         kind: req.kind,
         ...(onConfirm ? { onConfirm } : {}),
-        ...(req.kind === "new" && req.brief ? { summary: req.brief } : {}),
+        ...(req.summary ? { summary: req.summary } : {}),
         rows,
         preferred,
         async onSend(terminalId) {

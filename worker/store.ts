@@ -257,9 +257,12 @@ function newCommentId(): string {
 
 export function addComment(root: string, slug: string, body: string, anchor: Anchor, now: number): Promise<Comment> {
   return updateComments(root, slug, (file) => {
-    const comment: Comment = { id: newCommentId(), number: file.nextNumber, body, anchor, status: "pending", createdAt: now };
+    // The next number after the highest one still in the file, so the pins read 1, 2, 3 and a design
+    // with no comments left starts again at 1. A number in the middle of a deleted run is not reused.
+    const number = Math.max(0, ...file.comments.map((existing) => existing.number)) + 1;
+    const comment: Comment = { id: newCommentId(), number, body, anchor, status: "pending", createdAt: now };
     return {
-      file: { ...file, nextNumber: file.nextNumber + 1, comments: [...file.comments, comment] },
+      file: { ...file, nextNumber: number + 1, comments: [...file.comments, comment] },
       result: comment,
     };
   });

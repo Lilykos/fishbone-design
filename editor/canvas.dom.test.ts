@@ -177,21 +177,23 @@ test('the new-comment popover keeps the draft while stepping to the parent and b
   const posts: Array<{ type: string; dir?: string }> = []
   const frame = c.$('[data-board="home"] iframe') as HTMLIFrameElement
   ;(frame.contentWindow as unknown as { postMessage: (message: { type: string }) => void }).postMessage = (message) => void posts.push(message)
-  const popover = pick(c)
-  assert.equal(popover.querySelector('.dc-crumb-path')!.textContent, '‎body › main › h1‎')
+  const popover = pick(c, ['main', 'h1'])
+  // Friendly names, not tags or data-dc-id values: the picked heading is named by its text.
+  assert.equal(popover.querySelector('.dc-crumb-path')!.textContent, '‎Main › Welcome‎')
+  assert.ok(!/data-dc-id|main ›|\bh1\b/.test(popover.textContent!), popover.textContent!)
   typeInto(c, popover.querySelector('textarea')!, 'Make this bolder')
   // ↑ asks the page for the parent; the page answers with a new pick.
   click(c.byName('Select the parent element (Alt+↑)'))
   assert.deepEqual(posts.filter((p) => p.type === 'pick-step').map((p) => p.dir), ['parent'])
-  fromPage(c, 'home', { type: 'pick', picked: { ...picked, tag: 'main', dcId: undefined }, viewport, crumbs: ['body', 'main'] })
+  fromPage(c, 'home', { type: 'pick', picked: { ...picked, tag: 'main', text: '', dcId: undefined }, viewport, crumbs: ['main'] })
   const again = popoverNode(c)!
-  assert.equal(again.querySelector('.dc-crumb-path')!.textContent, '‎body › main‎')
+  assert.equal(again.querySelector('.dc-crumb-path')!.textContent, '‎Main‎')
   assert.equal((again.querySelector('textarea') as HTMLTextAreaElement).value, 'Make this bolder')
   // ↓, and Alt+↓ while typing, step back to the child.
   click(c.byName('Back to the child element (Alt+↓)'))
   press(c, again.querySelector('textarea')!, 'ArrowDown', { altKey: true })
   assert.deepEqual(posts.filter((p) => p.type === 'pick-step').map((p) => p.dir), ['parent', 'child', 'child'])
-  fromPage(c, 'home', { type: 'pick', picked, viewport, crumbs: ['body', 'main', 'h1'] })
+  fromPage(c, 'home', { type: 'pick', picked, viewport, crumbs: ['main', 'h1'] })
   assert.equal((popoverNode(c)!.querySelector('textarea') as HTMLTextAreaElement).value, 'Make this bolder')
 })
 
@@ -245,13 +247,14 @@ test('leaving Comment mode keeps a popover that holds a draft; Cancel and Close 
 /** Routes the canvas's sends through the real send sheet, as main.ts does, with one agent running. */
 function withSheet(c: Mounted, onSend: () => Promise<void> = async () => {}) {
   const sheetTexts: string[] = []
-  c.fake.api.sendToAgent = async (text, kind, onConfirm) => {
+  c.fake.api.sendToAgent = async (text, kind, onConfirm, summary) => {
     sheetTexts.push(text)
     const sent = await openSendSheet({
       host: c.root,
       text,
       kind,
       ...(onConfirm ? { onConfirm } : {}),
+      ...(summary ? { summary } : {}),
       rows: [{ terminalId: 't1', title: 'Claude', agent: 'claude', state: 'waiting', sessionId: 's1' }],
       preferred: null,
       onSend,
@@ -273,7 +276,7 @@ test('Send opens the sheet with the request text, and Cancel closes it without m
   assert.ok(c.$('.dc-sheet'))
   // The sheet is only a preview: the footer button keeps its label until the person confirms.
   assert.equal(sendButton(c).textContent!.trim(), 'Send 1 comment to the agent')
-  assert.equal(c.$('.dc-sheet pre')!.textContent, texts[0])
+  assert.equal(c.$('.dc-sheet details pre')!.textContent, texts[0])
   assert.match(texts[0]!, /Make the title bigger/)
   click(sheetButton(c, 'Cancel'))
   await c.settle()
@@ -534,12 +537,39 @@ test('Design it is disabled until the brief has text', async () => {
   const c = await mount()
   c.handle.startNew()
   await c.settle(20)
-  const submit = c.byName('Design it')
+  const submit = c.byName('Create')
   assert.equal(submit.disabled, true)
   typeInto(c, c.$('.dc-modal textarea') as HTMLTextAreaElement, 'A landing page')
   assert.equal(submit.disabled, false)
   typeInto(c, c.$('.dc-modal textarea') as HTMLTextAreaElement, '   ')
   assert.equal(submit.disabled, true)
+})
+
+test('Send shows the comments in plain words; the request with its commands is behind a disclosure', async () => {
+  const c = await mount()
+  withSheet(c)
+  click(sendButton(c))
+  await c.settle()
+  const body = c.$('.dc-sheet pre')!.textContent!
+  assert.match(body, /^1 comment on /)
+  assert.ok(!/node |dc\.mjs|data-dc-id/.test(body), body)
+  assert.equal(c.$('.dc-sheet details summary')!.textContent, 'Show what the agent will read')
+  assert.match(c.$('.dc-sheet details pre')!.textContent!, /dc\.mjs resolve/)
+  click(sheetButton(c, 'Cancel'))
+  await c.settle()
+})
+
+test('P turns Preview off again and goes back to the tool it came from', async () => {
+  const c = await mount()
+  click(c.$('[data-tool="comment"]')!)
+  assert.equal(c.root.dataset.mode, 'comment')
+  press(c, c.root, 'p')
+  assert.equal(c.root.dataset.mode, 'preview')
+  press(c, c.root, 'p')
+  assert.equal(c.root.dataset.mode, 'comment')
+  press(c, c.root, 'p')
+  press(c, c.root, 'p')
+  assert.equal(c.root.dataset.mode, 'comment')
 })
 
 test('an unreadable design says so in the side panel and blanks the zoom readout', async () => {

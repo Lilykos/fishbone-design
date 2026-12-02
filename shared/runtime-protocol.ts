@@ -45,7 +45,7 @@ export type ToRuntime =
   /** Sets a text node's text, for undo and redo. */
   | { mark: typeof PROTOCOL_MARK; type: "set-text"; target: TextTarget; text: string }
   /** The Tweaks panel's variables, to count what each drives and to light up tweaks on hover; [] when it is closed. */
-  | { mark: typeof PROTOCOL_MARK; type: "tweak-scan"; names: string[] }
+  | { mark: typeof PROTOCOL_MARK; type: "tweak-scan"; names: string[]; labels?: Record<string, string> }
   /** Outline what this variable drives and fade the rest; null stops. */
   | { mark: typeof PROTOCOL_MARK; type: "tweak-show"; name: string | null }
   /** CSS custom properties on the page's root; "" removes one so the page's own value applies. */

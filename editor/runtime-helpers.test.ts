@@ -61,6 +61,11 @@ test('fanOutPins wraps to a new row instead of passing the page width', () => {
   assert.deepEqual(out[2], { x: 170, y: 64 })
 })
 
+test('a tweak chip on the page names the tweak, not the CSS property it sets', () => {
+  assert.match(RUNTIME_SOURCE, /tag\.textContent = \(tweakLabels\[tweakShown\] \|\| tweakShown\)/)
+  assert.ok(!/props\.join/.test(RUNTIME_SOURCE))
+})
+
 test('the tweak highlight is an outline only: no fill over the element', () => {
   const rule = /\.tw\{position[^}]*\}/.exec(RUNTIME_SOURCE)![0]
   assert.ok(/background:transparent/.test(rule), rule)

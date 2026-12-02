@@ -1,6 +1,7 @@
 import { assert, test } from 'orca/testing'
-import { newDesignTarget, RESUME, sendLead, sheetModel, sheetState } from './send-sheet.ts'
+import { commentsSummary, newDesignTarget, RESUME, sendLead, sheetModel, sheetState } from './send-sheet.ts'
 import type { AgentRow } from '../shared/protocol.ts'
+import type { Comment, Manifest } from '../shared/design.ts'
 
 const row = (terminalId: string, sessionId: string, title = 'Claude'): AgentRow => ({ terminalId, title, agent: 'claude', state: 'waiting', sessionId })
 
@@ -50,6 +51,28 @@ test('the sheet leads with where the request goes', () => {
 })
 
 test('the New design card names its target by the same choice', () => {
-  assert.equal(newDesignTarget([], 'Playground'), 'New Claude in Playground')
+  assert.equal(newDesignTarget([], 'Playground'), 'New Claude in design · Playground')
   assert.equal(newDesignTarget([row('a', 's1', 'Claude 1')], 'Playground'), 'Send to Claude 1')
+})
+
+const manifest = { version: 1, title: 'Minimal', kind: 'other', artboards: [
+  { id: 'a', title: 'A', file: 'a.html', width: 390 },
+  { id: 'b', title: 'B', file: 'b.html', width: 390 },
+] } as unknown as Manifest
+const pin = (number: number, artboardId: string, body: string): Comment => ({
+  id: `c-${number}`, number, body, status: 'pending', createdAt: 1,
+  anchor: { artboardId, path: 'body > p', tag: 'p', text: 'Hello there', html: '<p>', rect: { x: 0, y: 0, width: 1, height: 1 } },
+}) as Comment
+const nameOf = () => 'Paragraph'
+
+test('the batch summary names the design and the artboard, and lists each pin by its number', () => {
+  const summary = commentsSummary(manifest, [pin(1, 'a', 'Bigger'), pin(3, 'a', 'Rounder\nand softer')], nameOf)
+  assert.equal(summary, '2 comments on Minimal › A\n\n#1 · Paragraph\n    Bigger\n#3 · Paragraph\n    Rounder\n    and softer')
+})
+
+test('a batch across artboards names each place by its artboard, and reads no commands or data ids', () => {
+  const summary = commentsSummary(manifest, [pin(1, 'a', 'Bigger'), pin(2, 'b', 'Lighter')], nameOf)
+  assert.ok(/^2 comments on Minimal\n/.test(summary), summary)
+  assert.match(summary, /#2 · B · Paragraph/)
+  assert.ok(!/node |dc\.mjs|data-dc-id/.test(summary))
 })

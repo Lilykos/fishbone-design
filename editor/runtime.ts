@@ -43,6 +43,8 @@ export const RUNTIME_SOURCE = String.raw`(function () {
   var lastHeight = -1;
   // Tweaks: the variables the open Tweaks panel lists, the one being shown, and the drawing of it
   var tweakNames = [];
+  /** The tweaks' labels by variable, for the chip on the page. */
+  var tweakLabels = {};
   var tweakShown = null;
   var tweakLayer = null;
   var scanCache = null;
@@ -393,11 +395,11 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     return joinTexts(pieces);
   }
 
-  /** Up to three labels from the outermost to the element: its data-dc-id, else its tag. */
+  /** Up to three tags from the outermost to the element; the canvas names them for a designer. */
   function crumbsOf(el) {
     var out = [];
     for (var at = el; at && at !== document.body && at !== document.documentElement && out.length < 3; at = at.parentElement) {
-      out.unshift(at.getAttribute("data-dc-id") || at.tagName.toLowerCase());
+      out.unshift(at.tagName.toLowerCase());
     }
     return out;
   }
@@ -610,8 +612,8 @@ export const RUNTIME_SOURCE = String.raw`(function () {
         // One tag per artboard names what the tweak sets.
         var tag = document.createElement("span");
         tag.className = "tag";
-        var props = use.props[i];
-        tag.textContent = (props.length > 2 ? props.slice(0, 2).join(" · ") + " +" + (props.length - 2) : props.join(" · ")) + (m.hidden ? " (hidden)" : "");
+        // The tweak's own label ("Accent"), not the CSS property it sets.
+        tag.textContent = (tweakLabels[tweakShown] || tweakShown) + (m.hidden ? " (hidden)" : "");
         tag.style.transform = "scale(" + scale + ")";
         // The chip sits outside the element, never over its content: above it when the page has room, else below.
         var chipH = 19 * scale;
@@ -915,6 +917,7 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     } else if (data.type === "tweaks") {
       applyTweaks(data.vars);
     } else if (data.type === "tweak-scan") {
+      tweakLabels = data.labels && typeof data.labels === "object" ? data.labels : {};
       tweakNames = Array.isArray(data.names) ? data.names.filter(function (n) { return /^--[A-Za-z0-9_-]{1,60}$/.test(n); }) : [];
       if (!tweakNames.length) { tweakShown = null; hoverTweaks(null); }
       reportTweakUses();

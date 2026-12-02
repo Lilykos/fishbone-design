@@ -18,6 +18,8 @@ export interface SendRequest {
   brief?: string;
   /** The design kind picked for a new design (the prompt already names it). */
   designKind?: DesignKind;
+  /** What the send sheet shows in place of `text`, in the person's words. */
+  summary?: string;
 }
 
 /** The person closed the send sheet: nothing was sent, and nothing should be marked sent. */
@@ -105,8 +107,8 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = { cu
     await call("dc.send", { ...(request.slug ? { slug: request.slug } : {}), kind: request.kind, text: request.text });
   }
 
-  async function sendToAgent(text: string, kind: RequestKind = "comments", onConfirm?: () => void): Promise<void> {
-    await deliver({ text, kind, slug: kind === "new" ? null : hooks.currentSlug() }, onConfirm);
+  async function sendToAgent(text: string, kind: RequestKind = "comments", onConfirm?: () => void, summary?: string): Promise<void> {
+    await deliver({ text, kind, slug: kind === "new" ? null : hooks.currentSlug(), ...(summary ? { summary } : {}) }, onConfirm);
   }
 
   return {
@@ -151,7 +153,7 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = { cu
     },
     async startDesign(brief, designKind) {
       await call("dc.init");
-      await deliver({ text: newDesignPrompt(brief, designKind), kind: "new", slug: null, brief, designKind });
+      await deliver({ text: newDesignPrompt(brief, designKind), kind: "new", slug: null, brief, designKind, summary: brief });
     },
     renameDesign: async (slug, title) => {
       await call("dc.rename", { slug, title });
