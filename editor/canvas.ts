@@ -1343,6 +1343,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         : count
           ? t(`${running ? "sendAnyway" : "sendComments"}_${count === 1 ? "one" : "other"}`, { count: String(count) })
           : t("sendNone");
+    // An unreadable design has nothing to send; the error card offers the fix.
+    sideFoot.hidden = !!design && !design.manifest;
     sendButton.classList.toggle("dc-success", sentFlash && !sending);
     sendButton.disabled = count === 0 && !sentFlash ? true : sending || !slug;
     sendHint.textContent = running && count ? t("agentBusyHint", { agent: name }) : "";

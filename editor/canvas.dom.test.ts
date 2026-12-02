@@ -577,7 +577,7 @@ test('an unreadable design says so in the side panel and blanks the zoom readout
   click(c.byName('Side panel'))
   assert.ok(c.$('.dc-side-empty')!.textContent!.includes("can't be read"))
   assert.equal(zoom(c), '–')
-  assert.equal(c.$('.dc-side-foot .dc-btn')!.textContent!.trim(), "Nothing to send")
+  assert.equal(c.$('.dc-side-foot')!.hidden, true)
 })
 
 test('the tweak footer has one primary action: asking for tweaks, then Apply once a value changes (R7)', async () => {
@@ -741,6 +741,7 @@ test('a phone at 100% on a wide editor keeps text editing; at fit zoom on 19 boa
   press(c, c.root, '0')
   await c.settle(400)
   assert.equal(got.at(-1)!.open, true, 'back at fit the flag follows')
+})
 
 test('a remembered open panel stays shut for a design with no comments and no tweaks, and opens on the tab with items', async () => {
   unmount(m)
