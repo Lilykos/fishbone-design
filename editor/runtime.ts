@@ -586,10 +586,6 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     return { r: r, radius: px, hidden: hidden };
   }
 
-  function opaque(color) {
-    return !!color && color !== "transparent" && !/rgba\([^)]*,\s*0\)$/.test(color);
-  }
-
   /** Outlines what the shown tweak drives; the rest of the page is left as it is. */
   function drawTweak() {
     while (tweakLayer.firstChild) tweakLayer.removeChild(tweakLayer.firstChild);
