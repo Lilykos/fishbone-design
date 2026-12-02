@@ -122,6 +122,8 @@ export interface HomeDesign {
   artboards: number;
   openComments: number;
   updatedAt: number;
+  /** Why the design can't be read (its manifest is broken), else null. */
+  error: string | null;
 }
 export interface HomeWorkspace {
   ws: string;

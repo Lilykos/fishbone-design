@@ -9,7 +9,7 @@ export const WORKSPACES = [
 ]
 
 export const design = (slug: string, title: string, openComments = 0) => ({
-  ws: 'w1', workspaceName: 'main', project: 'Shop', slug, title, kind: 'prototype', artboards: 2, openComments, updatedAt: Date.now() - 3 * 3_600_000,
+  ws: 'w1', workspaceName: 'main', project: 'Shop', slug, title, kind: 'prototype', artboards: 2, openComments, updatedAt: Date.now() - 3 * 3_600_000, error: null as string | null,
 })
 
 export interface HomeState {
@@ -18,6 +18,8 @@ export interface HomeState {
   storage: Map<string, unknown>
   /** Makes storage writes reject, as when the host has no storage. */
   storageFails: boolean
+  /** The workspace the host has focused (what dc.focused answers), or null. */
+  focused: string | null
 }
 
 export interface Home {
@@ -30,14 +32,17 @@ export interface Home {
   $$(selector: string): HTMLElement[]
   /** Tells the panel the designs changed (the worker's dc.changed) and waits for it to redraw. */
   changed(): Promise<void>
+  /** Delivers a host event (`orca.on`, e.g. workspace.changed) to the panel and waits for it to redraw. */
+  emit(event: string): Promise<void>
 }
 
 export async function loadHome(WindowCtor: WindowClass, initial: Partial<HomeState> = {}): Promise<Home> {
   const dom = installDom(WindowCtor, { width: 320, height: 800 })
-  const state: HomeState = { workspaces: WORKSPACES, designs: [], storage: new Map(), storageFails: false, ...initial }
+  const state: HomeState = { workspaces: WORKSPACES, designs: [], storage: new Map(), storageFails: false, focused: null, ...initial }
   const requests: Home['requests'] = []
   const writes: Home['writes'] = []
   const listeners = new Map<string, () => void>()
+  const hostListeners = new Map<string, () => void>()
   ;(globalThis as unknown as Record<string, unknown>).orca = {
     storage: {
       get: async (key: string) => state.storage.get(key),
@@ -52,13 +57,13 @@ export async function loadHome(WindowCtor: WindowClass, initial: Partial<HomeSta
       request: async (name: string, input: unknown) => {
         requests.push({ name, input })
         if (name === 'dc.home') return { workspaces: state.workspaces, designs: state.designs }
-        if (name === 'dc.focused') return { ws: null }
+        if (name === 'dc.focused') return { ws: state.focused }
         if (name === 'dc.agents') return { rows: [] }
         return {}
       },
       on: (event: string, listener: () => void) => void listeners.set(event, listener),
     },
-    on: () => {},
+    on: (event: string, listener: () => void) => void hostListeners.set(event, listener),
   }
   await import('./home.ts')
   await dom.settle(10)
@@ -71,6 +76,10 @@ export async function loadHome(WindowCtor: WindowClass, initial: Partial<HomeSta
     $$: (selector) => [...dom.document.querySelectorAll(selector)] as HTMLElement[],
     async changed() {
       listeners.get('dc.changed')!()
+      await dom.settle(10)
+    },
+    async emit(event) {
+      hostListeners.get(event)!()
       await dom.settle(10)
     },
   }
