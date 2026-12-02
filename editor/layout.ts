@@ -118,14 +118,14 @@ export interface SettledLayout {
 
 /**
  * Settles the layout once per design (and viewport): the row width from the viewport's shape, and the label
- * space the design's own Fit zoom needs. Zooming further in only leaves the rows a little roomier, so boards
+ * space needed at half the design's Fit zoom (so labels stay clear of the row above a little past Fit). Zooming further in only leaves the rows a little roomier, so boards
  * never change place when the zoom does.
  */
 export function settleLayout(boards: readonly BoardSize[], viewportW: number, viewportH: number): SettledLayout {
   const maxRow = maxRowWidth(boards, viewportW > 0 && viewportH > 0 ? viewportW / viewportH : undefined);
   const first = layoutBoards(boards, maxRow, LABEL_HEIGHT);
   const area = bounds(first);
-  const zoom = area && viewportW > 0 && viewportH > 0 ? fitView(area, viewportW, viewportH).zoom : 1;
+  const zoom = area && viewportW > 0 && viewportH > 0 ? Math.max(fitView(area, viewportW, viewportH).zoom / 2, MIN_ZOOM) : 1;
   return { maxRow, labelSpace: labelSpaceFor(zoom) };
 }
 
@@ -247,7 +247,7 @@ export function fitBoardLabel(parts: LabelParts, room: number, measure: (text: s
   return { mode: "hidden" };
 }
 
-const FORM_RANK = { text: 2, number: 1, hidden: 0 } as const;
+export const FORM_RANK = { text: 2, number: 1, hidden: 0 } as const;
 
 /**
  * One label form per row: the poorest form any board of the row can show (words, else numbers, else none), and

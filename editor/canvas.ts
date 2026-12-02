@@ -47,6 +47,7 @@ import {
   revealRect,
   settleLayout,
   rowLabelCap,
+  FORM_RANK,
   type SettledLayout,
   layoutBoards,
   MAX_PAGE_HEIGHT,
@@ -744,7 +745,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
   }
 
-  let settledLayout: ({ key: string; sized: boolean } & SettledLayout) | null = null;
+  let settledLayout: ({ key: string; vw: number; sized: boolean } & SettledLayout) | null = null;
 
   function relayout(): void {
     layoutQueued = false;
@@ -760,8 +761,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const { width: vw, height: vh } = viewportSize();
     // The wrap and the label space are settledLayout once per set of boards (and widths); a zoom, a mode or Fit never moves a board.
     const key = boardSizes.map((b) => `${b.id}:${b.width}:${b.group ?? ""}`).join("|");
-    if (!settledLayout || settledLayout.key !== key || (!settledLayout.sized && vw > 0 && vh > 0)) {
-      settledLayout = { key, sized: vw > 0 && vh > 0, ...settleLayout(boardSizes, vw, vh) };
+    // A window or side-panel resize of more than 25 % wraps again; a zoom never does.
+    const resized = settledLayout?.sized && vw > 0 && Math.abs(vw - settledLayout.vw) / settledLayout.vw > 0.25;
+    if (!settledLayout || settledLayout.key !== key || (!settledLayout.sized && vw > 0 && vh > 0) || resized) {
+      settledLayout = { key, vw, sized: vw > 0 && vh > 0, ...settleLayout(boardSizes, vw, vh) };
     }
     laidOutSpace = settledLayout.labelSpace;
     const placed = layoutBoards(boardSizes, settledLayout.maxRow, laidOutSpace);
@@ -878,7 +881,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       board.fit = fitted;
       // One form per row: the row's poorest board decides whether the rest show words, a number or nothing, and the size.
       const cap = rowCaps.get(rowOf(board));
-      const mode = cap && cap.mode !== "text" && fitted.mode === "text" ? cap.mode : fitted.mode;
+      const mode = cap && FORM_RANK[cap.mode] < FORM_RANK[fitted.mode] ? cap.mode : fitted.mode;
       nameText = mode === "text" ? (fitted as { title: string }).title : mode === "number" ? String(index + 1) : artboard.title;
       showSize = mode === "text" && fitted.mode === "text" && fitted.size && (cap?.size ?? true);
       hideName = mode === "hidden";
@@ -1118,7 +1121,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   function zoomToBoard(boardId: string): void {
     const board = boards.get(boardId);
     if (!board?.placed) return;
-    const { width, height } = viewportSize();
+    const size = viewportSize();
+    // A side panel floating over the canvas (narrow editors) hides its width of the viewport.
+    const covered = !side.classList.contains("dc-closed") && win?.getComputedStyle(side).position === "absolute" ? side.getBoundingClientRect().width : 0;
+    const width = Math.max(1, size.width - covered);
+    const height = size.height;
     const { x, y, width: w, height: h } = board.placed;
     // The margin leaves room for the label (and a group heading) above the board.
     glide(fitView({ x, y: y - LABEL_HEIGHT, width: w, height: h + LABEL_HEIGHT }, width, height, 72));
@@ -1866,12 +1873,18 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   /** In the Move tool an artboard's title drags the artboard; elsewhere a click on it centres it. */
+  let lastPress: { id: string; at: number; x: number; y: number } | null = null;
   function startBoardDrag(board: Board, event: PointerEvent): void {
     if (event.button !== 0) return;
     event.stopPropagation();
     // The first press of a double-click already glided the board, so the second may land off the label and never
     // make a dblclick: the second press itself is the request to go to the board.
-    if (event.detail >= 2 && board.placed && !(event.target as HTMLElement).closest("button.dc-board-reload")) {
+    // Chromium reports detail 0 on pointerdown, so the presses are counted here: same board, within 400 ms and 4 px.
+    const last = lastPress;
+    lastPress = { id: board.view.id, at: event.timeStamp, x: event.clientX, y: event.clientY };
+    const again = !!last && last.id === board.view.id && event.timeStamp - last.at <= 400 && Math.hypot(event.clientX - last.x, event.clientY - last.y) <= 4;
+    if (again && board.placed && !(event.target as HTMLElement).closest("button.dc-board-reload")) {
+      lastPress = null;
       event.preventDefault();
       zoomToBoard(board.view.id);
       return;

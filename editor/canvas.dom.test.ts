@@ -592,9 +592,10 @@ test('a second press on a label is the double-click, even when the first press m
   const c = await mount({ artboards: phones(10) })
   await c.settle(100)
   const label = c.$$('.dc-board-label')[3]!
-  const down = (detail: number) => label.dispatchEvent(new c.dom.win.MouseEvent('pointerdown', { bubbles: true, button: 0, detail }) as unknown as Event)
-  down(1)
-  down(2)
+  // As Chromium sends them: detail is 0 on every pointerdown.
+  const down = () => label.dispatchEvent(new c.dom.win.MouseEvent('pointerdown', { bubbles: true, button: 0, detail: 0, clientX: 50, clientY: 50 }) as unknown as Event)
+  down()
+  down()
   await c.settle(500)
   assert.equal(zoom(c), '100%')
 })
