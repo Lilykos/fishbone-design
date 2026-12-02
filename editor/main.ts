@@ -6,6 +6,7 @@ import { createApi, type SendRequest } from "./api";
 import { openSendSheet, RESUME } from "./send-sheet";
 import { type AgentStatus, mountCanvas } from "./canvas";
 import { pickZip } from "./files";
+import { paintSkeleton } from "./skeleton";
 import { t } from "./i18n";
 import type { ThemeColors } from "./styles";
 
@@ -56,6 +57,9 @@ async function storageGet(key: string): Promise<string | null> {
 async function boot(): Promise<void> {
   document.documentElement.style.height = "100%";
   document.body.style.cssText = "margin:0;height:100%;position:relative;overflow:hidden;background:var(--orca-background)";
+  // First paint: the toolbar's frame and the last design's name, before anything asks the worker.
+  const skeleton = paintSkeleton(document.body, readTheme(), t("loadingCanvas"));
+  void storageGet("lastName").then((name) => name && skeleton.setName(name));
   // The document only marks where the canvas lives: its id names the workspace (Orca never tells an
   // editor its file's path). Without a document text, the focused workspace is the fallback.
   const doc = await orca.document?.get();
@@ -85,6 +89,7 @@ async function boot(): Promise<void> {
   let currentSlug: string | null = await storageGet(`last:${ws}`);
   /** The terminal the last send went to: its row is the one whose state the canvas shows. */
   let lastTarget: string | null = null;
+  const side = await orca.storage.get(`side:${ws}`).catch(() => null);
   const api = createApi(ws, request, {
     currentSlug: () => currentSlug,
     async confirm(req: SendRequest) {
@@ -120,8 +125,22 @@ async function boot(): Promise<void> {
     pickZip,
   });
 
+  // The design's title is kept for the next cold start's first paint (the workspace is not known yet then).
+  const listDesigns = api.listDesigns.bind(api);
+  api.listDesigns = async () => {
+    const list = await listDesigns();
+    const title = list.designs.find((summary) => summary.slug === currentSlug)?.title;
+    if (title) void orca.storage.set("lastName", title).catch(() => {});
+    return list;
+  };
+
+  skeleton.remove();
   const handle = mountCanvas({
     host: document.body,
+    initialSide: typeof side === "boolean" ? side : null,
+    onSideChange(open) {
+      void orca.storage.set(`side:${ws}`, open).catch(() => {});
+    },
     t,
     api,
     theme: readTheme(),

@@ -351,16 +351,16 @@ export const CANVAS_CSS = `
 .dc-switch-sm input:checked + span::after { transform: translateX(10px); }
 .dc-toast { position: absolute; left: 0; right: 0; bottom: 16px; margin: 0 auto; width: max-content; max-width: min(80%, 480px); z-index: 30;
   display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px 8px 14px; border-radius: calc(var(--dc-radius) + 2px);
-  background: var(--dc-fg); color: var(--dc-bg); box-shadow: 0 6px 18px rgba(0,0,0,.25); overflow-wrap: anywhere;
+  background: var(--dc-surface); color: var(--dc-fg); border: 1px solid var(--dc-border); box-shadow: 0 6px 18px rgba(0,0,0,.25); overflow-wrap: anywhere;
   animation: dc-toast-in 180ms var(--dc-ease-out) both; }
 /* A toast that replaces one on screen dips in place instead of sliding up again. */
 .dc-toast.dc-toast-swap { animation: dc-swap 120ms ease-out both; }
 .dc-toast.dc-leaving { animation: dc-toast-out 150ms var(--dc-ease-out) both; pointer-events: none; }
-.dc-toast.dc-toast-error { border-left: 3px solid var(--dc-danger); padding-left: 11px; }
+.dc-toast.dc-toast-error { border-left: 3px solid var(--dc-danger); padding-left: 12px; }
 .dc-toast-text { flex: 1; min-width: 0; }
 .dc-toast svg { width: 14px; height: 14px; flex: none; margin-top: 2px; }
 .dc-toast .dc-btn { height: 22px; padding: 0 6px; color: inherit; flex: none; }
-.dc-toast .dc-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--dc-bg) 18%, transparent); }
+.dc-toast .dc-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--dc-fg) 8%, transparent); }
 .dc-toast .dc-btn.dc-icon { width: 22px; padding: 0; justify-content: center; }
 .dc-toast .dc-btn[data-tip]::after { display: none; }
 .dc-muted { color: var(--dc-muted); }

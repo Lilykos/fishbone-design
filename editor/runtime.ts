@@ -45,7 +45,6 @@ export const RUNTIME_SOURCE = String.raw`(function () {
   var tweakNames = [];
   var tweakShown = null;
   var tweakLayer = null;
-  var veil = null;
   var scanCache = null;
   var lastTweakHover = "";
   // Elements whose style the runtime touched itself, so the mutation it causes is not a page change
@@ -604,34 +603,17 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     return light ? "#121212" : "#ffffff";
   }
 
-  /** Outlines what the shown tweak drives and fades the rest of the page into its background. */
+  /** Outlines what the shown tweak drives; the rest of the page is left as it is. */
   function drawTweak() {
     while (tweakLayer.firstChild) tweakLayer.removeChild(tweakLayer.firstChild);
-    var ctx = veil.getContext("2d");
-    if (!tweakShown) { veil.style.display = "none"; return; }
+    if (!tweakShown) return;
     var use = usesOf(tweakShown);
-    var w = document.documentElement.clientWidth || window.innerWidth, h = window.innerHeight;
-    if (veil.width !== w || veil.height !== h) { veil.width = w; veil.height = h; }
-    veil.style.display = "block";
-    ctx.clearRect(0, 0, w, h);
-    ctx.globalCompositeOperation = "source-over";
-    ctx.globalAlpha = 0.74;
-    ctx.fillStyle = pageBackground();
-    ctx.fillRect(0, 0, w, h);
-    ctx.globalAlpha = 1;
-    ctx.globalCompositeOperation = "destination-out";
     var pad = 3 * scale;
     var tagged = false;
     use.elements.forEach(function (el, i) {
       var m = measure(el);
       // Inside something hidden there is nowhere to point at.
       if (m.r.width === 0 && m.r.height === 0) return;
-      if (!m.hidden) {
-        ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(m.r.left - pad, m.r.top - pad, m.r.width + pad * 2, m.r.height + pad * 2, m.radius + pad);
-        else ctx.rect(m.r.left - pad, m.r.top - pad, m.r.width + pad * 2, m.r.height + pad * 2);
-        ctx.fill();
-      }
       var box = document.createElement("div");
       box.className = "tw" + (m.hidden ? " hidden" : "");
       box.style.left = m.r.left + window.scrollX - pad + "px";
@@ -648,6 +630,8 @@ export const RUNTIME_SOURCE = String.raw`(function () {
         var props = use.props[i];
         tag.textContent = (props.length > 2 ? props.slice(0, 2).join(" · ") + " +" + (props.length - 2) : props.join(" · ")) + (m.hidden ? " (hidden)" : "");
         tag.style.transform = "scale(" + scale + ")";
+        // The chip sits outside the element: above it, or below when the page has no room above.
+        if (m.r.top - pad < 22 * scale) { tag.style.bottom = "auto"; tag.style.top = "100%"; tag.style.margin = 2 * scale + "px 0 0"; tag.style.borderRadius = "0 4px 4px 4px"; tag.style.transformOrigin = "0 0"; }
         box.appendChild(tag);
       }
       tweakLayer.appendChild(box);
@@ -659,6 +643,8 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     host = document.createElement("design-canvas-overlay");
     host.style.cssText = "position:absolute;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none;";
     var root = host.attachShadow ? host.attachShadow({ mode: "closed" }) : host;
+    // No scrollbar drawn inside an artboard: the page still scrolls, and the canvas reports its height.
+    document.documentElement.style.scrollbarWidth = "none";
     var style = document.createElement("style");
     style.textContent = [
       ".box{position:absolute;pointer-events:none;border-radius:3px;box-sizing:border-box;display:none}",
@@ -691,7 +677,6 @@ export const RUNTIME_SOURCE = String.raw`(function () {
       "@keyframes pin-in{from{opacity:0;transform:scale(calc(var(--s) * .6))}}",
       "@media (prefers-reduced-motion:reduce){.pin{transition:opacity 120ms,background-color 120ms}.pin.leaving{--k:1}.pin.pop{animation-name:pin-fade}",
       "@keyframes pin-fade{from{opacity:0}}}",
-      ".veil{position:fixed;left:0;top:0;pointer-events:none;display:none}",
       ".tw{position:absolute;box-sizing:border-box;border:1.5px solid var(--sel);background:rgba(13,153,255,.06);pointer-events:none}",
       ".tw.hidden{border-style:dashed;background:transparent}",
       ".tw .tag{position:absolute;left:0;bottom:100%;margin-bottom:2px;padding:0 5px;height:17px;border-radius:4px 4px 4px 0;background:var(--sel);",
@@ -716,10 +701,7 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     selBox.appendChild(selChip);
     selBox.children[3].addEventListener("pointerdown", startResize);
     layer = document.createElement("div");
-    veil = document.createElement("canvas");
-    veil.className = "veil";
     tweakLayer = document.createElement("div");
-    root.appendChild(veil);
     root.appendChild(tweakLayer);
     root.appendChild(grid);
     root.appendChild(selBox);
@@ -819,12 +801,28 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     }
   }
 
+  /** Guides at any zoom: lines stay about one screen px wide, and the spacing widens until it is readable. */
+  function drawGrid() {
+    var key = String(scale);
+    if (grid._key === key) return;
+    grid._key = key;
+    var major = 64;
+    while (major / scale < 12) major *= 2;
+    var minor = 8 / scale >= 6 ? 8 : major;
+    var lw = Math.max(1, scale) + "px";
+    function lines(color, dir) { return "linear-gradient(to " + dir + "," + color + " " + lw + ",transparent " + lw + ")"; }
+    var strong = "rgba(120,120,255,.3)", faint = "rgba(120,120,255,.16)";
+    grid.style.backgroundImage = [lines(strong, "right"), lines(strong, "bottom"), lines(faint, "right"), lines(faint, "bottom")].join(",");
+    grid.style.backgroundSize = [major, major, minor, minor].map(function (n) { return n + "px " + n + "px"; }).join(",");
+  }
+
   function render() {
     frameQueued = false;
     ensureLayer();
     if (!layer) return;
     // Under 50% zoom an 8px grid turns to moire
-    grid.style.display = guides && scale <= 2 ? "block" : "none";
+    grid.style.display = guides ? "block" : "none";
+    if (guides) drawGrid();
     var hovering = (mode === "comment" || mode === "move") && hovered && hovered.isConnected && hovered !== selected && !drag && !editing;
     hoverBox.className = "box hover" + (mode === "move" ? " move" : "");
     place(hoverBox, hovering ? pageRect(hovered) : null, 1.5);
@@ -851,7 +849,8 @@ export const RUNTIME_SOURCE = String.raw`(function () {
       else if (mode === "move" && boxed === selected && boxed.getAttribute("data-dc-id")) chipText = boxed.getAttribute("data-dc-id");
       selChip.style.display = chipText ? "block" : "none";
       selChip.textContent = chipText;
-      var above = selRect.y + selRect.height + 26 * scale > maxY;
+      // Above the selection unless the page has no room there: below would cover the next line of text
+      var above = selRect.y - 26 * scale >= 0;
       selChip.className = "chip" + (above ? " above" : "");
       // Keep the chip inside the page: pull it left of the right edge, never past the left one
       var chipW = selChip.offsetWidth * scale;
