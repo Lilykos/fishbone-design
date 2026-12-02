@@ -116,10 +116,17 @@ export interface FittedLabel {
 /** Space between a label's parts, in screen px (UP's CSS gap). */
 export const LABEL_GAP = 8;
 
+const segmenter = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
+
+/** The user-perceived characters of a text, so an emoji, a ZWJ family or an accented letter is never split. */
+export function graphemes(text: string): string[] {
+  return segmenter ? [...segmenter.segment(text)].map((part) => part.segment) : Array.from(text);
+}
+
 /**
  * Which parts of an artboard's label fit in `maxPx` (its width on screen): the group goes first,
- * then the size, then the title is cut with an ellipsis. (Orca: UP's labels ran into each other
- * when zoomed out.)
+ * then the size, then the title is cut between characters with an ellipsis. (Orca: UP's labels ran
+ * into each other when zoomed out, and cut surrogate pairs in half.)
  */
 export function fitLabel(parts: LabelParts, maxPx: number, measure: (text: string) => number): FittedLabel {
   const title = measure(parts.title);
@@ -128,9 +135,17 @@ export function fitLabel(parts: LabelParts, maxPx: number, measure: (text: strin
   if (title + size + group <= maxPx) return { title: parts.title, size: true, group: Boolean(parts.group) };
   if (title + size <= maxPx) return { title: parts.title, size: true, group: false };
   if (title <= maxPx) return { title: parts.title, size: false, group: false };
-  let cut = parts.title;
-  while (cut.length > 1 && measure(`${cut}…`) > maxPx) cut = cut.slice(0, -1);
-  return { title: `${cut.trimEnd()}…`, size: false, group: false };
+  const chars = graphemes(parts.title);
+  const cutAt = (count: number) => `${chars.slice(0, count).join("").trimEnd()}…`;
+  // The most characters that still fit with the ellipsis; the width only grows with the count.
+  let low = 1;
+  let high = chars.length - 1;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (measure(cutAt(middle)) <= maxPx) low = middle;
+    else high = middle - 1;
+  }
+  return { title: cutAt(low), size: false, group: false };
 }
 
 export function bounds(rects: readonly Rect[]): Rect | null {
@@ -160,12 +175,16 @@ export function zoomAt(view: View, zoom: number, px: number, py: number): View {
   return { zoom: next, x: px - worldX * next, y: py - worldY * next };
 }
 
-/** Fits `content` in a viewport of the given size, never above 100%. */
+/**
+ * Fits `content` in a viewport of the given size, never above 100%. Content so tall that fitting it
+ * would need the zoom floor is fitted to its width instead, top-aligned, so its top reads at a usable zoom.
+ */
 export function fitView(content: Rect | null, width: number, height: number, padding = 48): View {
   if (!content || width <= 0 || height <= 0) return { x: padding, y: padding, zoom: 1 };
-  const zoom = clampZoom(
+  let zoom = clampZoom(
     Math.min(1, (width - padding * 2) / Math.max(content.width, 1), (height - padding * 2) / Math.max(content.height, 1)),
   );
+  if (content.height * zoom > height) zoom = clampZoom(Math.min(1, (width - padding * 2) / Math.max(content.width, 1)));
   return {
     zoom,
     x: (width - content.width * zoom) / 2 - content.x * zoom,
