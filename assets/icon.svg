@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 40 460 460" width="512" height="512">
   <title>Orca Design</title>
-  <!-- Design: the same orca as Orca Progress (black, with a white keyline so it holds on any theme), its white belly marking drawn as the pointer you pick and move elements with. No tile: the mark floats. icon.png is this file at 256 px. -->
+  <!-- Design: the same orca as Orca Progress (black, with a white keyline so it holds on any theme), its white belly marking drawn as a paint brush lying where Progress has its check. No tile: the mark floats. icon.png is this file at 256 px. -->
   <g transform="translate(262 270) rotate(-32) scale(0.8)">
     <g fill="#ffffff" stroke="#ffffff" stroke-width="35" stroke-linejoin="round">
       <path d="M242 6 C244 -26 218 -60 172 -76 C122 -92 82 -90 40 -90 C-40 -90 -100 -72 -150 -48 C-190 -30 -214 -20 -232 -15 L-232 15 C-210 22 -180 36 -140 52 C-80 78 -20 96 40 98 C112 100 172 84 208 60 C230 46 240 28 242 6 Z"/>
@@ -15,7 +15,14 @@
       <path d="M152 74 C152 118 120 158 88 174 C70 182 56 168 64 150 C78 120 96 94 110 78 Z"/>
     </g>
     <path fill="#ffffff" d="M120 -40 C138 -62 188 -68 212 -54 C194 -34 146 -28 120 -40 Z"/>
-    <!-- The pointer you pick and move elements with, upright on screen (the body is turned -32 degrees). -->
-    <path fill="#ffffff" stroke="#ffffff" stroke-width="8" stroke-linejoin="round" transform="translate(-72 -6) rotate(32 96 14)" d="M70 -40 L70 58 L94 36 L110 72 L128 64 L112 30 L146 30 Z"/>
+    <!-- A paint brush lying along the belly like Progress's check: bristles at the lower left, ferrule, then the handle toward the head. -->
+    <g fill="#ffffff" transform="translate(-70 44) rotate(-11) scale(1.35)">
+      <!-- bristles: a sharp tip that swells to the ferrule -->
+      <path d="M0 2 C14 -4 30 -20 52 -20 C62 -20 68 -16 70 -14 L70 14 C68 16 62 20 52 20 C34 20 16 10 0 2 Z"/>
+      <!-- ferrule -->
+      <rect x="74" y="-13" width="20" height="26" rx="3"/>
+      <!-- handle: thin, tapering to a rounded end -->
+      <path d="M98 -8 L162 -4 C168 -4 168 4 162 4 L98 8 Z"/>
+    </g>
   </g>
 </svg>
