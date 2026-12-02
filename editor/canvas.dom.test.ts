@@ -1,0 +1,304 @@
+// The real canvas mounted in happy-dom over a fake API: toolbar, menu, side panel, popover, send flow, tweaks.
+// The artboard pages themselves (the iframes) do not run here; messages from them are posted by hand.
+import { Window } from 'happy-dom'
+import { assert, afterEach, test } from 'orca/testing'
+import { cancelled } from './api.ts'
+import { openSendSheet } from './send-sheet.ts'
+import { fromPage, mountFake, press, type FakeState, type Mounted, type as typeInto, unmount } from './test-dom.ts'
+
+let m: Mounted | undefined
+afterEach(() => {
+  unmount(m)
+  m = undefined
+})
+
+const mount = async (overrides: Partial<FakeState> = {}) => (m = await mountFake(Window, overrides))
+const click = (node: Element) => (node as HTMLElement).click()
+const zoom = (c: Mounted) => c.$('.dc-zoom')!.textContent
+const picked = { dcId: 'title', path: 'body > h1:nth-of-type(1)', tag: 'h1', text: 'Welcome', html: '<h1>Welcome</h1>', rect: { x: 20, y: 30, width: 200, height: 40 } }
+const viewport = { x: 20, y: 30, width: 200, height: 40 }
+const popoverNode = (c: Mounted) => c.$('[data-testid="design-canvas-popover"]')
+
+/** Switches to Comment and has the page report a picked element, as canvas.ts receives it from the runtime. */
+function pick(c: Mounted, crumbs = ['body', 'main', 'h1']) {
+  press(c, c.root, 'c')
+  fromPage(c, 'home', { type: 'pick', picked, viewport, crumbs })
+  return popoverNode(c)!
+}
+
+test('the canvas mounts with its toolbar, the design title and both artboard labels', async () => {
+  const c = await mount()
+  assert.ok(c.$('.dc-toolbar'))
+  assert.equal(c.$('.dc-picker')!.textContent!.trim(), 'Landing page')
+  const labels = c.$$('.dc-board-name').map((node) => node.textContent)
+  assert.deepEqual(labels, ['Home', 'Pricing'])
+  assert.deepEqual(c.slugs, ['landing'])
+})
+
+test('the tool buttons and the V H C P keys switch the active tool', async () => {
+  const c = await mount()
+  assert.equal(c.root.dataset.mode, 'move')
+  const active = () => c.$$('[data-tool]').filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.dataset.tool)
+  assert.deepEqual(active(), ['move'])
+  click(c.$('[data-tool="hand"]')!)
+  assert.equal(c.root.dataset.mode, 'hand')
+  assert.deepEqual(active(), ['hand'])
+  click(c.$('[data-tool="comment"]')!)
+  assert.deepEqual(active(), ['comment'])
+  for (const [key, tool] of [['p', 'preview'], ['h', 'hand'], ['c', 'comment'], ['v', 'move']] as const) {
+    press(c, c.root, key)
+    assert.equal(c.root.dataset.mode, tool, `key ${key}`)
+    assert.deepEqual(active(), [tool])
+  }
+})
+
+test('zoom in, zoom out and fit change the zoom readout, and the side panel keeps it', async () => {
+  const c = await mount()
+  const start = zoom(c)
+  click(c.byName('Zoom in (⌘/Ctrl +)'))
+  assert.ok(parseInt(zoom(c)!) > parseInt(start!), `${start} → ${zoom(c)}`)
+  click(c.byName('Zoom out (⌘/Ctrl −)'))
+  click(c.byName('Zoom out (⌘/Ctrl −)'))
+  assert.ok(parseInt(zoom(c)!) < parseInt(start!))
+  click(c.byName('Fit to window (⌘/Ctrl+0)'))
+  await c.settle(400)
+  assert.equal(zoom(c), start)
+  click(c.$('.dc-zoom')!)
+  assert.equal(zoom(c), '100%')
+  // The side panel opens and closes without touching the zoom.
+  const side = c.$('.dc-side')!
+  const toggle = c.byName('Side panel')
+  const wasOpen = !side.classList.contains('dc-closed')
+  click(toggle)
+  assert.equal(side.classList.contains('dc-closed'), wasOpen)
+  assert.equal(zoom(c), '100%')
+  click(toggle)
+  assert.equal(side.classList.contains('dc-closed'), !wasOpen)
+  assert.equal(zoom(c), '100%')
+})
+
+test('the design menu opens, filters its rows and closes on Escape', async () => {
+  const designs = Array.from({ length: 12 }, (_, i) => ({
+    slug: i === 0 ? 'landing' : `design-${i}`,
+    title: i === 0 ? 'Landing page' : i === 1 ? 'Checkout flow' : `Design ${i}`,
+    kind: 'prototype' as const,
+    artboards: 2,
+    openComments: 0,
+    error: null,
+  }))
+  const c = await mount({ designs })
+  const picker = c.$('.dc-picker')!
+  assert.equal(c.$('.dc-menu'), null)
+  click(picker)
+  assert.ok(c.$('.dc-menu'))
+  assert.equal(picker.getAttribute('aria-expanded'), 'true')
+  assert.equal(c.$$('.dc-menu-item[data-design]').length, 12)
+  const filter = c.$('.dc-menu-filter') as HTMLInputElement
+  typeInto(c, filter, 'check')
+  assert.deepEqual(c.$$('.dc-menu-item[data-design]').map((row) => row.dataset.design), ['design-1'])
+  typeInto(c, filter, 'zzz')
+  assert.equal(c.$$('.dc-menu-item[data-design]').length, 0)
+  assert.equal(c.$('.dc-side-empty')!.textContent, 'No designs match.')
+  press(c, filter, 'Escape')
+  assert.equal(c.$('.dc-menu'), null)
+  assert.equal(picker.getAttribute('aria-expanded'), 'false')
+})
+
+test('the comments list shows open comments, and Show resolved adds the resolved one', async () => {
+  const c = await mount()
+  const items = () => c.$$('.dc-item').map((item) => item.querySelector('.dc-item-body')!.textContent)
+  assert.deepEqual(items(), ['Make the title bigger', 'Use the brand color'])
+  assert.deepEqual(c.$$('.dc-side-section').map((s) => s.textContent), ['Waiting to send · 1', 'Sent to the agent · 1'])
+  const box = c.$('.dc-check input') as HTMLInputElement
+  box.checked = true
+  box.dispatchEvent(new c.dom.win.Event('change', { bubbles: true }) as unknown as Event)
+  assert.deepEqual(items(), ['Make the title bigger', 'Use the brand color', 'Fix the typo'])
+  box.checked = false
+  box.dispatchEvent(new c.dom.win.Event('change', { bubbles: true }) as unknown as Event)
+  assert.equal(items().length, 2)
+})
+
+test('Resolve and Reopen in a comment popover call updateComment with the new status', async () => {
+  const c = await mount()
+  fromPage(c, 'home', { type: 'pin', id: 'c-test1', viewport })
+  click(c.byName('Resolve'))
+  await c.settle()
+  assert.deepEqual(c.fake.called('updateComment')[0]!.args, ['landing', 'c-test1', { status: 'resolved' }])
+  // The resolved comment leaves the open list; its popover now offers Reopen.
+  assert.equal(c.$$('.dc-item').length, 1)
+  click(c.byName('Reopen'))
+  await c.settle()
+  assert.deepEqual(c.fake.called('updateComment')[1]!.args, ['landing', 'c-test1', { status: 'pending' }])
+  assert.equal(c.$$('.dc-item').length, 2)
+})
+
+test('a failed resolve shows its error in a toast and keeps the comment open', async () => {
+  const c = await mount()
+  fromPage(c, 'home', { type: 'pin', id: 'c-test1', viewport })
+  c.fake.failNext('updateComment', new Error('disk full'))
+  click(c.byName('Resolve'))
+  await c.settle(80)
+  assert.match(c.$('.dc-toast-error')!.textContent!, /disk full/)
+  assert.equal(c.$$('.dc-item').length, 2)
+})
+
+test('the new-comment popover keeps the draft while stepping to the parent and back', async () => {
+  const c = await mount()
+  const posts: Array<{ type: string; dir?: string }> = []
+  const frame = c.$('[data-board="home"] iframe') as HTMLIFrameElement
+  ;(frame.contentWindow as unknown as { postMessage: (message: { type: string }) => void }).postMessage = (message) => void posts.push(message)
+  const popover = pick(c)
+  assert.equal(popover.querySelector('.dc-crumb-path')!.textContent, '‎body › main › h1‎')
+  typeInto(c, popover.querySelector('textarea')!, 'Make this bolder')
+  // ↑ asks the page for the parent; the page answers with a new pick.
+  click(c.byName('Select the parent element (Alt+↑)'))
+  assert.deepEqual(posts.filter((p) => p.type === 'pick-step').map((p) => p.dir), ['parent'])
+  fromPage(c, 'home', { type: 'pick', picked: { ...picked, tag: 'main', dcId: undefined }, viewport, crumbs: ['body', 'main'] })
+  const again = popoverNode(c)!
+  assert.equal(again.querySelector('.dc-crumb-path')!.textContent, '‎body › main‎')
+  assert.equal((again.querySelector('textarea') as HTMLTextAreaElement).value, 'Make this bolder')
+  // ↓, and Alt+↓ while typing, step back to the child.
+  click(c.byName('Back to the child element (Alt+↓)'))
+  press(c, again.querySelector('textarea')!, 'ArrowDown', { altKey: true })
+  assert.deepEqual(posts.filter((p) => p.type === 'pick-step').map((p) => p.dir), ['parent', 'child', 'child'])
+  fromPage(c, 'home', { type: 'pick', picked, viewport, crumbs: ['body', 'main', 'h1'] })
+  assert.equal((popoverNode(c)!.querySelector('textarea') as HTMLTextAreaElement).value, 'Make this bolder')
+})
+
+test('adding a comment from the popover calls addComment with the draft and closes it', async () => {
+  const c = await mount()
+  const popover = pick(c)
+  typeInto(c, popover.querySelector('textarea')!, '  Larger please  ')
+  click(c.byName('Add comment'))
+  await c.settle()
+  const [slug, body, anchor] = c.fake.called('addComment')[0]!.args as [string, string, { artboardId: string; tag: string }]
+  assert.equal(slug, 'landing')
+  assert.equal(body, 'Larger please')
+  assert.equal(anchor.artboardId, 'home')
+  assert.equal(anchor.tag, 'h1')
+  assert.equal(popoverNode(c), null)
+  assert.equal(c.$$('.dc-item').length, 3)
+})
+
+test('Escape in the popover closes an empty draft at once, but a typed draft needs a second press', async () => {
+  const c = await mount()
+  let popover = pick(c)
+  press(c, popover.querySelector('textarea')!, 'Escape')
+  assert.equal(popoverNode(c), null)
+
+  popover = pick(c)
+  const area = popover.querySelector('textarea')!
+  typeInto(c, area, 'half a thought')
+  press(c, area, 'Escape')
+  assert.ok(popoverNode(c), 'the first Escape keeps the draft')
+  assert.equal(popover.querySelector('.dc-hint')!.textContent, 'Press Esc again to discard')
+  press(c, area, 'Escape')
+  assert.equal(popoverNode(c), null)
+  assert.equal(c.fake.called('addComment').length, 0)
+})
+
+test('leaving Comment mode keeps a popover that holds a draft; Cancel and Close dismiss popovers', async () => {
+  const c = await mount()
+  const popover = pick(c)
+  typeInto(c, popover.querySelector('textarea')!, 'do not lose me')
+  press(c, c.root, 'v')
+  assert.equal(c.root.dataset.mode, 'move')
+  assert.ok(popoverNode(c), 'the draft survives the tool change')
+  click(c.byName('Cancel'))
+  assert.equal(popoverNode(c), null)
+  fromPage(c, 'home', { type: 'pin', id: 'c-test2', viewport })
+  assert.ok(popoverNode(c))
+  click(c.byName('Close'))
+  assert.equal(popoverNode(c), null)
+})
+
+/** Routes the canvas's sends through the real send sheet, as main.ts does, with one agent running. */
+function withSheet(c: Mounted, onSend: () => Promise<void> = async () => {}) {
+  const sheetTexts: string[] = []
+  c.fake.api.sendToAgent = async (text, kind) => {
+    sheetTexts.push(text)
+    const sent = await openSendSheet({
+      host: c.root,
+      text,
+      kind,
+      rows: [{ terminalId: 't1', title: 'Claude', agent: 'claude', state: 'waiting', sessionId: 's1' }],
+      preferred: null,
+      onSend,
+      onLaunch: async () => {},
+    })
+    if (!sent) throw cancelled()
+  }
+  return sheetTexts
+}
+const sendButton = (c: Mounted) => c.$('[data-testid="design-canvas-send"]') as HTMLButtonElement
+const sheetButton = (c: Mounted, label: string) => c.$$('.dc-sheet button').find((b) => b.textContent!.trim() === label) as HTMLButtonElement
+
+test('Send opens the sheet with the request text, and Cancel closes it without marking anything sent', async () => {
+  const c = await mount()
+  const texts = withSheet(c)
+  assert.equal(sendButton(c).textContent!.trim(), 'Send 1 comment to the agent')
+  click(sendButton(c))
+  await c.settle()
+  assert.ok(c.$('.dc-sheet'))
+  assert.equal(c.$('.dc-sheet pre')!.textContent, texts[0])
+  assert.match(texts[0]!, /Make the title bigger/)
+  click(sheetButton(c, 'Cancel'))
+  await c.settle()
+  assert.equal(c.$('.dc-sheet'), null)
+  assert.equal(c.fake.called('markSent').length, 0)
+  assert.equal(c.$('.dc-toast-error'), null, 'closing the sheet is not an error')
+  assert.equal(sendButton(c).disabled, false)
+})
+
+test('while a send is in flight both Send buttons are disabled, and a finished send marks the comments sent', async () => {
+  const c = await mount()
+  let finish!: () => void
+  withSheet(c, () => new Promise<void>((resolve) => (finish = resolve)))
+  click(sendButton(c))
+  await c.settle()
+  click(sheetButton(c, 'Send'))
+  await c.settle()
+  assert.equal(sheetButton(c, 'Cancel').disabled, true)
+  assert.equal(sendButton(c).disabled, true)
+  assert.equal(sendButton(c).textContent!.trim(), 'Sending…')
+  finish()
+  await c.settle(20)
+  assert.equal(c.$('.dc-sheet'), null)
+  assert.deepEqual(c.fake.called('markSent')[0]!.args, ['landing', ['c-test1']])
+  assert.deepEqual(c.$$('.dc-side-section').map((s) => s.textContent), ['Sent to the agent · 2'])
+})
+
+test('the Tweaks tab lists a control per tweak, and a change saves through saveTweaks', async () => {
+  const c = await mount()
+  click(c.byName('Tweaks · 3'))
+  const rows = c.$$('.dc-tweak')
+  assert.deepEqual(rows.map((row) => row.querySelector('.dc-tweak-name')!.textContent), ['Accent color', 'Corner radius', 'Show badge'])
+  assert.ok(rows[0]!.querySelector('input[type="color"]'))
+  assert.ok(rows[1]!.querySelector('input[type="range"]'))
+  const toggle = rows[2]!.querySelector('input[type="checkbox"]') as HTMLInputElement
+  assert.equal(toggle.checked, true)
+  toggle.checked = false
+  toggle.dispatchEvent(new c.dom.win.Event('change', { bubbles: true }) as unknown as Event)
+  assert.equal(c.fake.called('saveTweaks').length, 0, 'the save waits a moment for more changes')
+  await c.settle(450)
+  assert.deepEqual(c.fake.called('saveTweaks')[0]!.args, ['landing', { badge: false }])
+})
+
+test('a design whose manifest is broken shows its error in place of the artboards', async () => {
+  const c = await mount({ error: 'design.json: artboards must have unique ids' })
+  assert.equal(c.$$('.dc-board').length, 0)
+  assert.equal(c.$('.dc-banner-text')!.textContent, 'design.json: artboards must have unique ids')
+  assert.equal(c.$('.dc-banner')!.getAttribute('role'), 'alert')
+})
+
+test('an artboard whose page cannot be read shows the reason on the board', async () => {
+  const c = await mount()
+  const broken = { ...c.fake.state.artboards[1]!, html: null, error: 'pricing.html is missing', version: 'v-broken' }
+  c.fake.state.artboards = [c.fake.state.artboards[0]!, broken]
+  c.fake.state.version++
+  c.handle.refresh(['landing'], true)
+  await c.settle(20)
+  assert.equal(c.$('[data-board="pricing"] .dc-board-error')!.textContent, 'pricing.html is missing')
+  assert.equal(c.$('[data-board="pricing"] iframe'), null)
+  assert.ok(c.$('[data-board="home"] iframe'), 'the other board is unaffected')
+})
