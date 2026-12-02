@@ -87,6 +87,7 @@ const en = {
   "designJsonPath": "design.json is at {{path}}",
   "errSyntaxLine": "design.json has a syntax error near line {{line}}.",
   "errSyntax": "design.json has a syntax error.",
+  "errManifestEmpty": "design.json is missing or empty.",
   "errManifestMissing": "design.json is missing.",
   "errField": "{{field}}: {{problem}}",
   "errMore_one": " (and 1 more problem)",

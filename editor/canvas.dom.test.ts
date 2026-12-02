@@ -457,3 +457,17 @@ test('entering Preview from a small fit zoom glides to the first board', async (
   assert.equal(c.root.dataset.mode, 'preview')
   assert.equal(zoom(c), '100%')
 })
+
+test('with nothing loaded the tool shortcuts do nothing, and the mode goes back to Move', async () => {
+  const c = await mount()
+  press(c, c.root, 'c')
+  assert.equal(c.root.dataset.mode, 'comment')
+  c.fake.state.error = 'landing/design.json is missing'
+  c.fake.state.version++
+  c.handle.refresh(['landing'], true)
+  await c.settle(20)
+  assert.equal(c.root.dataset.mode, 'move')
+  press(c, c.root, 'c')
+  assert.equal(c.root.dataset.mode, 'move')
+  assert.equal(c.$('[data-testid="design-canvas-unreadable"] p')!.textContent, 'design.json is missing.')
+})

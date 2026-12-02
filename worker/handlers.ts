@@ -19,7 +19,7 @@ import { registerHome } from "./home";
 import { sliceChunk, UploadBuffer } from "./chunks";
 import { newDesignPrompt } from "../shared/prompts";
 import { designKindSchema } from "../shared/design";
-import { designDir, PathError } from "./paths";
+import { assertInsideDesign, designDir, PathError } from "./paths";
 import * as store from "./store";
 import { summarizePaths, watchRoot } from "./watch";
 import { designHome, HostCodeError, listWorkspaceRows, resolveRoot, resolveWorkspace, type HostCaller } from "./workspace";
@@ -263,7 +263,10 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
 
   handle("dc.openManifest", design, async ({ ws: workspaceId, slug }, root) => {
     const { cwd } = await resolveWorkspace(host, workspaceId);
-    await host.call("editor.open", { workspaceId, path: path.relative(cwd, path.join(designDir(root, slug), MANIFEST_FILE)) });
+    const file = path.join(designDir(root, slug), MANIFEST_FILE);
+    // A design folder that is a link out of design/ must not open whatever it points at.
+    await assertInsideDesign(root, file);
+    await host.call("editor.open", { workspaceId, path: path.relative(cwd, file) });
     return {};
   });
 

@@ -1653,6 +1653,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   function handleKey(key: string, meta: boolean, shift: boolean): boolean {
+    // Tools, zoom and guides wait until a design is on the canvas.
+    if (!design?.manifest && key !== "Escape" && !(meta && (key === "z" || key === "Z"))) return false;
     if (meta && (key === "=" || key === "+")) zoomStep(1);
     else if (meta && key === "-") zoomStep(-1);
     else if (meta && key === "0") fit();
@@ -2305,6 +2307,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     for (const [, node] of tools) node.disabled = !loaded;
     for (const node of [zoomOut, zoomLabel, zoomIn, fitButton, guidesButton]) node.disabled = !loaded;
     root.classList.toggle("dc-unloaded", !loaded);
+    // A disabled Comment button must not stay marked on.
+    if (!loaded && mode !== "move") setMode("move");
   }
 
   function renderPicker(): void {
@@ -2939,7 +2943,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       } else {
         showBanner(null);
         clearBoards();
-        showUnreadable(next.error ?? t("errGeneric"));
+        showUnreadable(next.error ?? t("errManifestEmpty"));
       }
       syncLoaded();
       refreshComments();
