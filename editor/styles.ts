@@ -345,7 +345,8 @@ export const CANVAS_CSS = `
 .dc-item-meta { margin-top: 2px; font-size: 12px; color: var(--dc-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Orca: 56px on the right keeps the editor's floating button in the bottom-right corner clear of the buttons. */
 .dc-side-foot { padding: 10px 56px 10px 10px; border-top: 1px solid var(--dc-border); display: flex; flex-direction: column; gap: 6px; }
-.dc-side-foot .dc-btn { justify-content: center; }
+.dc-side-foot[hidden] { display: none; }
+.dc-side-foot .dc-btn { justify-content: center; height: auto; min-height: 28px; white-space: normal; text-align: center; }
 /* Tweaks footer: the primary button, then the text buttons and the hint, all on the list's left edge (12px, as the tweak text). */
 .dc-tweak-foot { padding-left: 12px; }
 .dc-tweak-foot .dc-row.dc-tweak-actions { justify-content: flex-start; }

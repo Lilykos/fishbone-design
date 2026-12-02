@@ -5,7 +5,7 @@ import { assert, afterEach, test } from 'orca/testing'
 import { cancelled } from './api.ts'
 import { openSendSheet } from './send-sheet.ts'
 import { paintSkeleton } from './skeleton.ts'
-import { fromPage, installDom, makeComment, mountFake, press, THEME, TWEAKS, type FakeState, type Mounted, type as typeInto, unmount } from './test-dom.ts'
+import { fromPage, installDom, makeFake, makeComment, mountFake, press, THEME, TWEAKS, type FakeState, type Mounted, type as typeInto, unmount } from './test-dom.ts'
 
 let m: Mounted | undefined
 afterEach(() => {
@@ -577,7 +577,7 @@ test('an unreadable design says so in the side panel and blanks the zoom readout
   click(c.byName('Side panel'))
   assert.ok(c.$('.dc-side-empty')!.textContent!.includes("can't be read"))
   assert.equal(zoom(c), '–')
-  assert.equal(c.$('.dc-side-foot .dc-btn')!.textContent!.trim(), "Can't send while the design can't be read")
+  assert.equal(c.$('.dc-side-foot')!.hidden, true)
 })
 
 test('the tweak footer has one primary action: asking for tweaks, then Apply once a value changes (R7)', async () => {
@@ -741,4 +741,42 @@ test('a phone at 100% on a wide editor keeps text editing; at fit zoom on 19 boa
   press(c, c.root, '0')
   await c.settle(400)
   assert.equal(got.at(-1)!.open, true, 'back at fit the flag follows')
+})
+
+test('a remembered open panel stays shut for a design with no comments and no tweaks, and opens on the tab with items', async () => {
+  unmount(m)
+  m = await mountFake(Window, { comments: [], tweaks: [] }, { initialSide: true })
+  assert.equal(sideClosed(m), true)
+  unmount(m)
+  m = await mountFake(Window, { comments: [], tweaks: TWEAKS }, { initialSide: true })
+  assert.equal(sideClosed(m), false)
+  assert.equal(m.$('.dc-tab.dc-on')!.textContent!.startsWith('Tweaks'), true)
+})
+
+test('only one board keeps a Move selection: a selection in one board clears the others', async () => {
+  const c = await mount()
+  const posts: Record<string, string[]> = { home: [], pricing: [] }
+  for (const id of ['home', 'pricing']) {
+    const frame = c.$(`[data-board="${id}"] iframe`) as HTMLIFrameElement
+    ;(frame.contentWindow as unknown as { postMessage: (message: { type: string }) => void }).postMessage = (message) => void posts[id]!.push(message.type)
+    fromPage(c, id, { type: 'ready', height: 600 })
+  }
+  posts.home = []
+  posts.pricing = []
+  fromPage(c, 'pricing', { type: 'selected' })
+  assert.ok(posts.home!.includes('clear-selection'))
+  assert.ok(!posts.pricing!.includes('clear-selection'))
+})
+
+test('the error card shows no group headings or boards left from the design before', async () => {
+  unmount(m)
+  const grouped = makeFake().state.artboards.map((b) => ({ ...b, group: 'Phones' }))
+  m = await mountFake(Window, { artboards: grouped })
+  assert.ok(m.$('.dc-group-head'))
+  m.fake.state.error = 'design.json is cut off'
+  m.fake.state.version++
+  m.handle.refresh(['landing'], true)
+  await m.settle(80)
+  assert.equal(m.$$('.dc-group-head').length, 0)
+  assert.equal(m.$$('[data-board]').length, 0)
 })
