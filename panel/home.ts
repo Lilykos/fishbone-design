@@ -33,6 +33,7 @@ select { min-width: 0; flex: 1; height: 28px; border: 1px solid var(--orca-input
   background: transparent; color: var(--orca-muted-foreground); cursor: pointer; }
 .views button:hover { color: var(--orca-foreground); }
 .views button[aria-pressed="true"] { background: var(--orca-muted); color: var(--orca-foreground); border-color: var(--orca-border); }
+.views button:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 1px; }
 .views svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .list.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
 .list.rows { display: block; }
@@ -253,6 +254,8 @@ const VIEW_ICONS: Record<View, string> = {
 };
 const viewButtons: HTMLButtonElement[] = [];
 const viewSwitch = el("div", "views");
+viewSwitch.setAttribute("role", "group");
+viewSwitch.setAttribute("aria-label", "Recent view");
 for (const name of ["grid", "list"] as const) {
   const label = name === "grid" ? "Grid view" : "List view";
   const button = el("button");
@@ -311,6 +314,30 @@ function fetchCover(ws: string, slug: string, key: string): Promise<Cover | null
   return cover;
 }
 
+/** Sizes a thumbnail's frame to its box: scaled to fit the width, centred, as tall as the box once scaled. */
+function placeFrame(frame: HTMLIFrameElement, thumb: HTMLElement): void {
+  const width = Number(frame.dataset.width);
+  // A hidden thumbnail has no width to scale to; it is placed when the list resizes after it shows.
+  if (!width || thumb.clientWidth === 0) return;
+  // Fix #21: a narrow artboard is never scaled up; it is centred on the muted thumbnail background.
+  const scale = Math.min(1, thumb.clientWidth / width);
+  frame.style.width = `${width}px`;
+  // The frame is as tall as the thumbnail's box once scaled, so it fits a grid card and a list row alike.
+  frame.style.height = `${Math.ceil(thumb.clientHeight / scale)}px`;
+  frame.style.left = `${Math.max(0, (thumb.clientWidth - width * scale) / 2)}px`;
+  frame.style.transform = `scale(${scale})`;
+}
+
+// The grid's columns stretch as the sidebar resizes, so every loaded frame is placed again from its box (one pass per frame).
+let placing: number | null = null;
+const resizes = new ResizeObserver(() => {
+  if (placing !== null) return;
+  placing = requestAnimationFrame(() => {
+    placing = null;
+    for (const frame of list.querySelectorAll<HTMLIFrameElement>(".thumb > iframe")) placeFrame(frame, frame.parentElement as HTMLElement);
+  });
+});
+
 async function loadCover(thumb: HTMLElement): Promise<void> {
   const { ws, slug, key } = thumb.dataset;
   if (!ws || !slug || !key) return;
@@ -332,13 +359,8 @@ async function loadCover(thumb: HTMLElement): Promise<void> {
     frame.setAttribute("sandbox", "allow-scripts");
     frame.setAttribute("scrolling", "no");
     frame.tabIndex = -1;
-    // Fix #21: a narrow artboard is never scaled up; it is centred on the muted thumbnail background.
-    const scale = Math.min(1, thumb.clientWidth / cover.width);
-    frame.style.width = `${cover.width}px`;
-    // The frame is as tall as the thumbnail's box once scaled, so it fits a grid card and a list row alike.
-    frame.style.height = `${Math.ceil(thumb.clientHeight / scale)}px`;
-    frame.style.left = `${Math.max(0, (thumb.clientWidth - cover.width * scale) / 2)}px`;
-    frame.style.transform = `scale(${scale})`;
+    frame.dataset.width = String(cover.width);
+    placeFrame(frame, thumb);
     // A thumbnail never scrolls.
     frame.srcdoc = buildSrcdoc(cover.text).replace(/<\/head>/i, "<style>html,body{overflow:hidden!important}</style></head>");
     thumb.append(frame);
@@ -391,13 +413,16 @@ async function refresh(): Promise<void> {
   }
 }
 
+// The empty hint waits for the first answer: until then the list has nothing to show.
+let loaded = false;
 async function loadHome(): Promise<void> {
   const home = await request("dc.home", {});
   workspaces = home.workspaces;
   const changed = JSON.stringify(home.designs.map((d: HomeDesign) => [d.ws, d.slug, d.updatedAt])) !== JSON.stringify(designs.map((d) => [d.ws, d.slug, d.updatedAt]));
   designs = home.designs;
   renderWorkspaces();
-  if (changed) renderList();
+  if (changed || !loaded) renderList();
+  loaded = true;
 }
 
 /** Fix #11: the focused workspace, else the one the panel last used; null otherwise. */
@@ -416,9 +441,9 @@ async function initialWorkspace(): Promise<string | null> {
 view = await readView();
 syncViews();
 document.body.append(startCard, head, list);
+resizes.observe(list);
 renderTabs();
 syncActions();
-renderList();
 chosenWs = await initialWorkspace();
 await refresh();
 orca.plugin.on("dc.changed", () => void refresh());
