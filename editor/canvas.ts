@@ -333,6 +333,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   let sentFlashTimer: ReturnType<typeof setTimeout> | null = null;
   /** True once the agent has been seen idle (or working) since the last send: no more "waiting". */
   let settled = true;
+  /** A working state was reported since the last send: the next idle is the agent finishing. */
+  let sawWorking = false;
   /** A finish seen but not yet summarised: waits for the next comments refresh or 1.5 s. */
   let finishTimer: ReturnType<typeof setTimeout> | null = null;
   let agentTitle = "";
@@ -920,6 +922,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       sentBatch = { slug, ids: sentIds };
       setFinished(null);
       settled = false;
+      sawWorking = false;
       sentFlash = true;
       if (sentFlashTimer) clearTimeout(sentFlashTimer);
       sentFlashTimer = setTimeout(() => {
@@ -1915,6 +1918,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       if (design && design.slug === next.slug) noteResolutions(comments, next.comments);
       comments = next.comments;
       if (finishTimer) summarizeFinish();
+      else maybeFinished();
       // Values the user is still changing win over the saved ones.
       if (!tweakSave && tweaksInFlight === 0) tweakValues = next.tweakValues;
       showBanner(next.error);
@@ -2247,6 +2251,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   /** Working → idle with sent comments outstanding: say how it went, and tell a hidden tab. */
+  /** Idle after a send is only "finished" once it was seen working, or one of the sent comments is resolved. */
+  function maybeFinished(): void {
+    if (settled || agentStatus !== "idle" || !sentBatch || sentBatch.slug !== slug) return;
+    const batch = sentBatch;
+    if (sawWorking || comments.some((comment) => batch.ids.has(comment.id) && comment.status === "resolved")) agentFinished();
+  }
+
   function agentFinished(): void {
     if (finishTimer) return;
     // Give the resolutions just written a moment to arrive: the next refresh, or 1.5 s.
@@ -2334,8 +2345,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       agentTitle = title ?? "";
       const busy = (value: AgentStatus) => value === "running" || value === "initializing";
       // Only a real idle counts as finished: a vanished terminal or a failed lookup (null) does not.
-      if (next === "idle" && !settled) agentFinished();
-      else if (busy(next)) setFinished(null);
+      if (busy(next)) {
+        if (!settled) sawWorking = true;
+        setFinished(null);
+      } else if (next === "idle") maybeFinished();
       renderStatus();
       renderSide();
     },
