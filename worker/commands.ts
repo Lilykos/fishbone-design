@@ -34,18 +34,11 @@ export function registerCommands(orca: OrcaWorkerApi): void {
     await openCanvas(host, workspaceId);
   });
   // Handlers run concurrently and can finish out of order: only the latest event's answer is shown.
+  // The item is the plugin's only discoverability outside the sidebar: shown whenever a workspace is focused.
   let latest = 0;
   orca.events.on("workspace.changed", async ({ context }) => {
     const mine = ++latest;
-    let visible = false;
-    if (context?.workspaceId) {
-      try {
-        visible = await store.isInitialized((await resolveWorkspace(host, context.workspaceId)).root);
-      } catch (error) {
-        orca.log(`status: ${(error as Error).message}`);
-        visible = false;
-      }
-    }
+    const visible = Boolean(context?.workspaceId);
     if (mine !== latest) return;
     await host.call("statusBar.update", { id: STATUS_ITEM, visible }).catch(() => {});
   });

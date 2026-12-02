@@ -1,7 +1,8 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
-import { type Anchor, type Comment, type CommentStatus, isOpen, type MoveStyle, type TextTarget } from "../shared/design";
+import { type Anchor, type Comment, type CommentStatus, type DesignKind, isOpen, type MoveStyle, type TextTarget } from "../shared/design";
 import { applyTweaksPrompt, commentsPrompt, tweaksPrompt } from "../shared/prompts";
 import type { RequestKind } from "../shared/protocol";
+import { createKindControl, DEFAULT_KIND, KIND_PLACEHOLDER_KEY, promptKind, type StartKind } from "../shared/kinds";
 import type { ArtboardView, DesignList, DesignSummary, DesignView } from "../shared/views";
 import {
   type CanvasMode,
@@ -69,7 +70,7 @@ export interface CanvasApi {
   /** Sends a message to the design's agent (Orca: a request file and one line in its terminal). */
   sendToAgent(text: string, kind?: RequestKind): Promise<void>;
   /** Sets the workspace up for the canvas and asks the agent for a new design. */
-  startDesign(brief: string): Promise<void>;
+  startDesign(brief: string, kind?: DesignKind): Promise<void>;
   /** Gives a design a new title. */
   renameDesign(slug: string, title: string): Promise<void>;
   /** Moves a design to design/.trash/ and returns where it went. */
@@ -106,7 +107,7 @@ export interface CanvasHandle {
   /** Shows this design. */
   select(slug: string): void;
   /** Shows the next design that appears beside `known`, as after asking the agent for one. */
-  expectNew(known: readonly string[]): void;
+  expectNew(known: readonly string[], brief?: string): void;
   destroy(): void;
 }
 
@@ -228,6 +229,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   const guidesButton = button(t("guides"), "grid", () => setGuides(!guides), "dc-btn dc-icon");
   const status = el("span", "dc-status");
   const newButton = button(t("newDesign"), "sparkles", () => openNewDesign(), "dc-btn");
+  newButton.dataset.keep = "1";
   const sideButton = button(t("comments"), "panel", () => toggleSide("comments"), "dc-btn");
   const tweaksButton = button(t("tweaks"), "sliders", () => toggleSide("tweaks"), "dc-btn");
   toolbar.append(
@@ -1819,6 +1821,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   function showEmpty(): void {
+    // While Claude draws the first design the waiting placeholder takes the card's place.
+    if (expectingNew && !expectSlow) {
+      hideEmpty();
+      return;
+    }
     // The list is polled; keep the card that is up, or a half-typed brief would be lost.
     if (empty) return;
     empty = el("div", "dc-empty");
@@ -1831,27 +1838,59 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     empty = null;
   }
 
+  /** The brief and kind of the new-design card survive closing it, so a stray click never loses a paragraph. */
+  let lastBrief = "";
+  let lastKind: StartKind = DEFAULT_KIND;
+
   function newDesignCard(inModal: boolean): HTMLElement {
     const card = el("div", "dc-card");
     card.dataset.testid = "design-canvas-new";
-    card.append(el("h2", "", t(inModal ? "newDesignTitle" : "emptyTitle")));
+    const title = el("h2", "", t(inModal ? "newDesignTitle" : "emptyTitle"));
+    card.append(title);
+    if (inModal) {
+      title.id = "dc-new-title";
+      card.setAttribute("role", "dialog");
+      card.setAttribute("aria-modal", "true");
+      card.setAttribute("aria-labelledby", title.id);
+    }
+    card.append(el("p", "", t("emptyLead")));
     const area = el("textarea", "dc-textarea");
+    area.value = lastBrief;
+    area.placeholder = t(KIND_PLACEHOLDER_KEY[lastKind]);
+    area.setAttribute("aria-label", t("briefLabel"));
+    area.addEventListener("input", () => (lastBrief = area.value));
+    const kinds = createKindControl({
+      label: (key) => t(key),
+      className: "dc-seg",
+      initial: lastKind,
+      onChange(next) {
+        lastKind = next;
+        area.placeholder = t(KIND_PLACEHOLDER_KEY[next]);
+      },
+    });
     const row = el("div", "dc-row");
     const submit = button(t("startDesign"), "sparkles", () => void go(), "dc-btn dc-primary");
+    const idle = [...submit.childNodes];
+    function setBusy(busy: boolean): void {
+      submit.disabled = busy;
+      submit.setAttribute("aria-busy", String(busy));
+      submit.replaceChildren(...(busy ? [el("span", "dc-spin"), doc.createTextNode(t("startDesignBusy"))] : idle));
+    }
     async function go(): Promise<void> {
       const brief = area.value.trim();
       if (!brief || submit.disabled) return;
-      submit.disabled = true;
+      setBusy(true);
       try {
-        await api.startDesign(brief);
-        expectingNew = new Set(list?.designs.map((summary) => summary.slug) ?? []);
+        await api.startDesign(brief, promptKind(kinds.value()));
+        setExpecting(new Set(list?.designs.map((summary) => summary.slug) ?? []), brief);
+        lastBrief = "";
         closeModal();
         toast(t("startedDesign"));
         area.value = "";
       } catch (error) {
         fail(error);
       } finally {
-        submit.disabled = false;
+        setBusy(false);
       }
     }
     area.addEventListener("keydown", (event) => {
@@ -1862,8 +1901,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       } else if (event.key === "Escape" && inModal) closeModal();
     });
     if (inModal) row.append(el("span", "dc-hint", t("submitHint")), button(t("cancel"), null, closeModal), submit);
-    else row.append(el("span", "dc-hint", t("submitHint")), button(t("importDesign"), "upload", () => void importFromFile()), submit);
-    card.append(area, row);
+    else row.append(el("span", "dc-hint", t("submitHint")), button(t("importDesign"), "upload", () => void importFromFile(), "dc-btn dc-ghost"), submit);
+    card.append(kinds.node, area, row);
     setTimeout(() => area.focus(), 0);
     return card;
   }
@@ -1872,10 +1911,76 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     closeModal();
     modal = el("div", "dc-modal");
     modal.addEventListener("pointerdown", (event) => {
-      if (event.target === modal) closeModal();
+      // A brief that has been typed is never thrown away by a stray click on the veil.
+      if (event.target === modal && !lastBrief.trim()) closeModal();
     });
     modal.append(newDesignCard(true));
     root.append(modal);
+  }
+
+  // ---- Waiting for the agent's first artboard ----------------------------------------------
+
+  let waitingNode: HTMLDivElement | null = null;
+  let expectingBrief = "";
+  let expectTimer: ReturnType<typeof setTimeout> | null = null;
+  let expectSlow = false;
+  const WAIT_FALLBACK_MS = 90_000;
+
+  function setExpecting(known: Set<string> | null, brief = ""): void {
+    expectingNew = known;
+    expectingBrief = brief;
+    expectSlow = false;
+    if (expectTimer) clearTimeout(expectTimer);
+    expectTimer = null;
+    const arm = (): void => {
+      expectTimer = setTimeout(() => {
+        if (!expectingNew) return;
+        // The agent is still working on it: keep waiting, ask again later.
+        if (agentStatus === "running" || agentStatus === "initializing") return arm();
+        expectSlow = true;
+        // Never strand the person: the card is back with their brief, and the notice offers a retry or a way out.
+        if (!lastBrief.trim()) lastBrief = expectingBrief;
+        if (!list || list.designs.length === 0) showEmpty();
+        syncWaiting();
+      }, WAIT_FALLBACK_MS);
+    };
+    if (known) {
+      hideEmpty();
+      arm();
+    }
+    syncWaiting();
+  }
+
+  /** A skeleton artboard with the brief while the agent draws; above the designs, or alone when there are none. */
+  function syncWaiting(): void {
+    waitingNode?.remove();
+    waitingNode = null;
+    if (!expectingNew) return;
+    const none = !list || list.designs.length === 0;
+    const node = el("div", none ? "dc-waiting dc-waiting-alone" : "dc-waiting");
+    node.setAttribute("role", "status");
+    const text = expectSlow
+      ? t("waitingSlow")
+      : expectingBrief
+        ? t("waitingForDesign", { brief: expectingBrief.length > 60 ? `${expectingBrief.slice(0, 60)}…` : expectingBrief })
+        : t("waitingForDesignNoBrief");
+    const skeleton = el("div", "dc-skel");
+    if (!expectSlow) skeleton.append(el("span", "dc-dot"));
+    skeleton.append(el("span", "dc-skel-text", text));
+    if (expectSlow) {
+      node.classList.add("dc-waiting-slow");
+      node.classList.remove("dc-waiting-alone");
+      skeleton.append(
+        button(t("tryAgain"), null, () => openNewDesign(), "dc-btn"),
+        button(t("dismiss"), null, () => {
+          setExpecting(null);
+          if (!list || list.designs.length === 0) showEmpty();
+        }, "dc-btn dc-ghost"),
+      );
+    }
+    node.append(skeleton);
+    viewport.append(node);
+    waitingNode = node;
   }
 
   function closeModal(): void {
@@ -1940,8 +2045,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     list = next;
     if (changed) renderPicker();
     const slugs = next.designs.map((summary) => summary.slug);
+    root.classList.toggle("dc-none", slugs.length === 0);
     if (slugs.length === 0) {
       showEmpty();
+      syncWaiting();
       if (slug) await selectDesign(null);
       return;
     }
@@ -1949,7 +2056,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const known = expectingNew;
     const added = known ? slugs.find((candidate) => !known.has(candidate)) : undefined;
     if (added) {
-      expectingNew = null;
+      setExpecting(null);
       await selectDesign(added);
     } else if (!slug || !slugs.includes(slug)) {
       await selectDesign(slugs[0] ?? null);
@@ -2353,11 +2460,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       renderSide();
     },
     select(next) {
-      expectingNew = null;
+      setExpecting(null);
       void selectDesign(next);
     },
-    expectNew(known) {
-      expectingNew = new Set(known);
+    expectNew(known, brief) {
+      setExpecting(new Set(known), brief);
       void loadList().catch(() => {});
     },
     destroy() {
@@ -2369,6 +2476,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       if (finishTimer) clearTimeout(finishTimer);
       if (sentFlashTimer) clearTimeout(sentFlashTimer);
       if (reviewTimer) clearTimeout(reviewTimer);
+      if (expectTimer) clearTimeout(expectTimer);
       resizeObserver.disconnect();
       win.removeEventListener("message", onMessage);
       doc.removeEventListener("pointerdown", closeMenuOutside, true);

@@ -1,6 +1,6 @@
 // CanvasApi (UP canvas.ts) over the worker's dc.* requests. Pages and exports arrive in chunks
 // because one answer is capped at 1 MiB.
-import type { Anchor, CommentStatus, MoveStyle, TextTarget } from "../shared/design";
+import type { Anchor, CommentStatus, DesignKind, MoveStyle, TextTarget } from "../shared/design";
 import { CHUNK, type RequestKind } from "../shared/protocol";
 import type { TweakValues } from "../shared/tweaks";
 import type { ArtboardView, DesignView } from "../shared/views";
@@ -16,6 +16,8 @@ export interface SendRequest {
   slug: string | null;
   /** The person's own words, for a new design. */
   brief?: string;
+  /** The design kind picked for a new design (the prompt already names it). */
+  designKind?: DesignKind;
 }
 
 /** The person closed the send sheet: nothing was sent, and nothing should be marked sent. */
@@ -140,9 +142,9 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = { cu
       await call("dc.moveArtboard", { slug, artboardId, position });
     },
     sendToAgent,
-    async startDesign(brief) {
+    async startDesign(brief, designKind) {
       await call("dc.init");
-      await deliver({ text: newDesignPrompt(brief), kind: "new", slug: null, brief });
+      await deliver({ text: newDesignPrompt(brief, designKind), kind: "new", slug: null, brief, designKind });
     },
     renameDesign: async (slug, title) => {
       await call("dc.rename", { slug, title });
