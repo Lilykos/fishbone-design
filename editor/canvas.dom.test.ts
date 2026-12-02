@@ -553,6 +553,7 @@ test('an unreadable design says so in the side panel and blanks the zoom readout
 test('the tweak footer offers "Apply to design files…"', async () => {
   const c = await mount({ comments: [], tweaks: TWEAKS })
   assert.ok(c.$$('.dc-tweak-actions button').some((b) => b.textContent!.trim() === 'Apply to design files…'))
+})
 
 const spots = (c: Mounted) => c.$$('.dc-board').map((b) => `${b.style.left},${b.style.top}`)
 const worldView = (c: Mounted) => {
