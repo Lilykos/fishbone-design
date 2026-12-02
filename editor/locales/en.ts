@@ -18,6 +18,7 @@ const en = {
   "comments": "Comments",
   "showResolved": "Show resolved",
   "pageMissing": "This artboard's page could not be read.",
+  "boardsHint": "Double-click a board to zoom in · 0 to fit",
   "boardUnreadable": "Couldn't read",
   "boardReload": "Reload",
   "boardNotResponding": "Not responding",

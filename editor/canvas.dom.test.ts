@@ -611,3 +611,60 @@ test('every label in a row shows the same form (N11)', async () => {
   }
   for (const forms of rows.values()) assert.equal(new Set(forms).size, 1, forms.join())
 })
+
+test('a board press from the page waits out the double-click window, then a double-click opens the board (R1)', async () => {
+  const c = await mount({ artboards: phones(10) })
+  await c.settle(100)
+  const start = worldView(c)
+  press(c, c.root, 'v')
+  fromPage(c, 'p3', { type: 'board-press' })
+  await c.settle(100)
+  assert.deepEqual(worldView(c), start, 'the first press does not move the canvas under the pointer')
+  fromPage(c, 'p3', { type: 'board-open' })
+  await c.settle(600)
+  assert.equal(zoom(c), '100%')
+})
+
+test('a label press that only clicks does not glide before a second press can land (R1)', async () => {
+  const c = await mount({ artboards: phones(10) })
+  await c.settle(100)
+  const start = worldView(c)
+  const label = c.$$('.dc-board-label')[3]!
+  label.dispatchEvent(new c.dom.win.MouseEvent('pointerdown', { bubbles: true, button: 0, detail: 0, clientX: 50, clientY: 50 }) as unknown as Event)
+  label.dispatchEvent(new c.dom.win.MouseEvent('pointerup', { bubbles: true, button: 0, clientX: 50, clientY: 50 }) as unknown as Event)
+  await c.settle(100)
+  assert.deepEqual(worldView(c), start)
+})
+
+test('a design with more than four boards says how to open one, once (R1)', async () => {
+  const c = await mount({ artboards: phones(10) })
+  await c.settle(100)
+  assert.match(c.$('.dc-toast')!.textContent!, /Double-click a board to zoom in/)
+  c.$('.dc-toast')!.remove()
+  press(c, c.root, '1')
+  press(c, c.root, '0')
+  await c.settle(400)
+  assert.equal(c.$('.dc-toast'), null, 'not again in the same session')
+})
+
+test('toggling the side panel never moves a board (R2)', async () => {
+  const c = await mount({ artboards: phones(10) })
+  await c.settle(100)
+  const before = spots(c)
+  click(c.byName('Side panel'))
+  await c.settle(300)
+  click(c.byName('Side panel'))
+  await c.settle(300)
+  assert.deepEqual(spots(c), before)
+})
+
+test('a row shows the size on every label or on none (R10)', async () => {
+  const c = await mount({ artboards: phones(10) })
+  await c.settle(100)
+  const rows = new Map<string, boolean[]>()
+  c.$$('.dc-board').forEach((wrap) => {
+    const size = wrap.querySelector('.dc-board-label > span:last-child') as HTMLElement | null
+    rows.set(wrap.style.top, [...(rows.get(wrap.style.top) ?? []), !!size && !size.hidden])
+  })
+  for (const [top, shown] of rows) assert.ok(shown.every((s) => s === shown[0]), `row ${top}: ${shown}`)
+})

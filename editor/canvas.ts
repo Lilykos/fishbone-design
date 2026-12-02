@@ -210,6 +210,9 @@ const digits = (n: number): string => String(n).replace(/\B(?=(\d{3})+(?!\d))/g,
 const STALL_MS = 8000;
 /** Below this many screen px an artboard's label shows only its number. */
 const NUMBER_ONLY_PX = 40;
+/** Below this zoom a press in Move selects the whole board; a board under this share of the viewport opens on a double-click. */
+const WHOLE_BOARD_ZOOM = 0.25;
+const BOARD_OPEN_SHARE = 0.4;
 /** The tweak-count badge (17 px) and the gap before it, in a label. */
 const BADGE_SPACE = 25;
 /** The move grip (6 px) and the gap after it, in a label. */
@@ -568,7 +571,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     zoomQueued = false;
     if (sentZoom === view.zoom) return;
     sentZoom = view.zoom;
-    broadcast({ type: "zoom", zoom: view.zoom });
+    for (const board of boards.values()) if (board.ready) post(board, zoomMessage(board));
+  }
+
+  /** The zoom plus how a press and a double-click on this board behave: whole board below 25 %, open when it is small on screen. */
+  function zoomMessage(board: Board): RuntimeCommand {
+    const small = !!board.placed && board.placed.width * view.zoom < viewport.clientWidth * BOARD_OPEN_SHARE;
+    return { type: "zoom", zoom: view.zoom, whole: view.zoom < WHOLE_BOARD_ZOOM, open: small };
   }
 
   function applyView(): void {
@@ -758,7 +767,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         ...(board.view.group !== undefined ? { group: board.view.group } : {}),
         ...(board.view.x !== undefined && board.view.y !== undefined ? { x: board.view.x, y: board.view.y } : {}),
       }));
-    const { width: vw, height: vh } = viewportSize();
+    // The wrap follows the editor's full width, never the side panel's: opening or closing it must not change the columns.
+    const full = host.clientWidth;
+    const { width: viewW, height: vh } = viewportSize();
+    const vw = full > 0 ? Math.max(full, viewW) : viewW;
     // The wrap and the label space are settledLayout once per set of boards (and widths); a zoom, a mode or Fit never moves a board.
     const key = boardSizes.map((b) => `${b.id}:${b.width}:${b.group ?? ""}`).join("|");
     // A window or side-panel resize of more than 25 % wraps again; a zoom never does.
@@ -783,6 +795,16 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
     if (!userMoved) fit();
     else applyView();
+    labelAll();
+    hintBoards();
+  }
+
+  /** One hint per design per session: a big design shows thumbnails, and nothing else says how to open one. */
+  const hinted = new Set<string>();
+  function hintBoards(): void {
+    if (!slug || hinted.has(slug) || boards.size <= 4 || !boards.size || [...boards.values()].some((b) => !b.placed)) return;
+    hinted.add(slug);
+    toast(t("boardsHint"));
   }
 
   function queueLayout(): void {
@@ -1062,7 +1084,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     // Orca: double-click the label, or Enter on it, goes to that board at 100% (or fitted to it when it is bigger).
     label.addEventListener("dblclick", (event) => {
       if ((event.target as HTMLElement).closest("button.dc-board-reload")) return;
-      zoomToBoard(artboard.id);
+      openBoard(artboard.id);
     });
     nodes.name.addEventListener("keydown", (event) => {
       if (event.key !== "Enter") return;
@@ -1872,7 +1894,23 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     queueLayout();
   }
 
+  /** A single press centres the board, but only once the double-click window has passed: moving the canvas under the pointer would send the second press elsewhere. */
+  let focusTimer: ReturnType<typeof setTimeout> | null = null;
+  function focusSoon(boardId: string): void {
+    if (focusTimer) clearTimeout(focusTimer);
+    focusTimer = setTimeout(() => {
+      focusTimer = null;
+      focusBoard(boardId);
+    }, DOUBLE_PRESS_MS);
+  }
+  function openBoard(boardId: string): void {
+    if (focusTimer) clearTimeout(focusTimer);
+    focusTimer = null;
+    zoomToBoard(boardId);
+  }
+
   /** In the Move tool an artboard's title drags the artboard; elsewhere a click on it centres it. */
+  const DOUBLE_PRESS_MS = 400;
   let lastPress: { id: string; at: number; x: number; y: number } | null = null;
   function startBoardDrag(board: Board, event: PointerEvent): void {
     if (event.button !== 0) return;
@@ -1882,15 +1920,15 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     // Chromium reports detail 0 on pointerdown, so the presses are counted here: same board, within 400 ms and 4 px.
     const last = lastPress;
     lastPress = { id: board.view.id, at: event.timeStamp, x: event.clientX, y: event.clientY };
-    const again = !!last && last.id === board.view.id && event.timeStamp - last.at <= 400 && Math.hypot(event.clientX - last.x, event.clientY - last.y) <= 4;
+    const again = !!last && last.id === board.view.id && event.timeStamp - last.at <= DOUBLE_PRESS_MS && Math.hypot(event.clientX - last.x, event.clientY - last.y) <= 4;
     if (again && board.placed && !(event.target as HTMLElement).closest("button.dc-board-reload")) {
       lastPress = null;
       event.preventDefault();
-      zoomToBoard(board.view.id);
+      openBoard(board.view.id);
       return;
     }
     if (mode !== "move" || !board.placed) {
-      if (mode !== "hand") focusBoard(board.view.id);
+      if (mode !== "hand") focusSoon(board.view.id);
       return;
     }
     event.preventDefault();
@@ -1917,7 +1955,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       board.label.removeEventListener("pointercancel", up);
       if (mode !== "hand" && !spaceHeld) world.classList.remove("dc-panning");
       if (!moved) {
-        focusBoard(board.view.id);
+        focusSoon(board.view.id);
         return;
       }
       if (!board.placed || !slug) return;
@@ -3135,10 +3173,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         board.ready = true;
         stopStall(board);
         markLoad(board);
-        boardLabel(board);
+        labelAll();
         post(board, { type: "mode", mode });
         post(board, { type: "guides", on: guides });
-        post(board, { type: "zoom", zoom: view.zoom });
+        post(board, zoomMessage(board));
         sendTweaks(board);
         sendTweakScan(board);
         if (tweakShown) post(board, { type: "tweak-show", name: tweakShown });
@@ -3164,6 +3202,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       case "pin":
         if (!(popover?.state.kind === "existing" && popover.state.id === message.id) && guardDraft()) break;
         openPopover({ kind: "existing", id: message.id, boardId: board.view.id, viewport: message.viewport, editing: false });
+        break;
+      case "board-press":
+        focusSoon(board.view.id);
+        break;
+      case "board-open":
+        openBoard(board.view.id);
         break;
       case "wheel": {
         const screen = toScreen(board.view.id, { x: message.x, y: message.y, width: 0, height: 0 });

@@ -23,6 +23,7 @@ export const RUNTIME_SOURCE = String.raw`(function () {
   var mode = "preview";
   var pins = [];
   var selectedId = null;
+  var wholeBoard = false, openBoard = false;
   var guides = false;
   var scale = 1;
   var hovered = null;
@@ -927,6 +928,8 @@ export const RUNTIME_SOURCE = String.raw`(function () {
       guides = !!data.on;
     } else if (data.type === "zoom") {
       scale = data.zoom > 0 ? 1 / data.zoom : 1;
+      wholeBoard = !!data.whole;
+      openBoard = !!data.open;
     } else if (data.type === "pick-step") {
       if (!picked || !picked.isConnected) return;
       if (data.dir === "parent") {
@@ -973,7 +976,9 @@ export const RUNTIME_SOURCE = String.raw`(function () {
       if ((mode !== "comment" && mode !== "move") || isOurs(event.target)) return;
       // The text being edited takes the pointer like any text field: caret, selection, double click.
       if (inEditor(event.target)) { event.stopPropagation(); return; }
-      if (type === "dblclick" && mode === "move") {
+      if (type === "dblclick" && mode === "move" && (wholeBoard || openBoard)) {
+        post({ type: "board-open" });
+      } else if (type === "dblclick" && mode === "move") {
         var node = textAt(event);
         if (node) startEdit(node);
         else post({ type: "uneditable", reason: "no-text" });
@@ -988,6 +993,8 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     if (mode !== "move" || event.button !== 0 || isOurs(event.target)) return;
     if (inEditor(event.target)) return;
     endEdit(true);
+    // Far out the page is a thumbnail: a press picks the whole board, not an element inside it.
+    if (wholeBoard) { selected = null; hovered = null; post({ type: "board-press" }); schedule(); return; }
     var el = movable(event.target);
     // Pressing was cancelled so the page does nothing, which also kept focus away: take it, so the
     // arrow keys reach this page. The canvas shortcuts still work, since keys are forwarded.
