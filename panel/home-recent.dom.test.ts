@@ -27,7 +27,9 @@ test('the chosen workspace comes first under its name; the others sit in a close
   assert.equal(home.$('.ws-heading')!.textContent, 'Shop · main')
   const current = home.$$('.list .design').filter((card) => !card.closest('.others'))
   assert.deepEqual(current.map((card) => card.querySelector('b')!.textContent), ['Landing page', 'Checkout flow'])
-  assert.equal(current[0]!.querySelector('.ws')!.textContent, 'Shop · main')
+  // The heading above names the workspace, so a card under it shows only its age (R8).
+  assert.equal(current[0]!.querySelector('.ws'), null, 'no repeated workspace under the heading')
+  assert.match(current[0]!.querySelector('.sub')!.textContent!, /^\d+ hr\. ago$/)
   assert.equal(others(home).hidden, false)
   assert.equal(others(home).open, false)
   assert.equal(home.$('.others > summary')!.textContent, 'Other workspaces (1)')
@@ -54,6 +56,8 @@ test('a design that cannot be read shows a warning mark and its reason as the to
   await home.changed()
   const card = home.$$('.list .design').find((c) => c.querySelector('b')!.textContent === 'Broken design')!
   assert.equal(card.title, reason)
+  // The reason also says so on the card, under the title, not only in the tooltip (R8).
+  assert.equal(card.querySelector('b')!.nextElementSibling!.textContent, "Can't be read. design.json has a syntax error.")
   assert.equal(card.querySelector('.thumb .warn')!.getAttribute('aria-label'), "This design can't be read")
   assert.equal(card.querySelector('.thumb iframe'), null)
   assert.equal(home.$$('.list .design .warn').length, 1, 'only the broken design is marked')

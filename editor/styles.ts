@@ -323,8 +323,6 @@ export const CANVAS_CSS = `
 .dc-switch input:focus-visible + span { outline: 2px solid var(--dc-accent); outline-offset: 2px; }
 .dc-tweak-warn { overflow-wrap: anywhere; margin-top: 6px; font-size: 12px; color: var(--dc-warning); }
 .dc-row.dc-tweak-actions { margin-top: 0; }
-.dc-tweak-actions[hidden] { display: none; }
-.dc-tweak-actions .dc-btn { flex: 1; justify-content: center; border-color: var(--dc-border); }
 .dc-side-section { margin: 10px 0 4px; padding: 0 10px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--dc-muted); }
 .dc-item { position: relative; margin-bottom: 2px; padding: 8px 10px; border-radius: var(--dc-radius); cursor: pointer; border: 1px solid transparent; }
 .dc-item:hover { background: var(--dc-surface2); }
@@ -348,6 +346,13 @@ export const CANVAS_CSS = `
 /* Orca: 56px on the right keeps the editor's floating button in the bottom-right corner clear of the buttons. */
 .dc-side-foot { padding: 10px 56px 10px 10px; border-top: 1px solid var(--dc-border); display: flex; flex-direction: column; gap: 6px; }
 .dc-side-foot .dc-btn { justify-content: center; }
+/* Tweaks footer: the primary button, then the text buttons and the hint, all on the list's left edge (12px, as the tweak text). */
+.dc-tweak-foot { padding-left: 12px; }
+.dc-tweak-foot .dc-row.dc-tweak-actions { justify-content: flex-start; }
+.dc-tweak-quiet { display: flex; flex-wrap: wrap; align-items: center; }
+.dc-tweak-quiet:empty, .dc-tweak-foot .dc-hint:empty { display: none; }
+.dc-tweak-quiet .dc-btn:first-child { margin-left: -10px; }
+.dc-tweak-foot .dc-hint { margin-right: 0; line-height: 1.4; }
 .dc-check { display: flex; gap: 6px; align-items: center; color: var(--dc-muted); font-size: 12px; cursor: pointer; accent-color: var(--dc-accent); }
 .dc-switch.dc-switch-sm { width: 24px; height: 14px; }
 .dc-switch-sm span::after { width: 10px; height: 10px; border-radius: 5px; }
