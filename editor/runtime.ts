@@ -613,8 +613,10 @@ export const RUNTIME_SOURCE = String.raw`(function () {
         var props = use.props[i];
         tag.textContent = (props.length > 2 ? props.slice(0, 2).join(" · ") + " +" + (props.length - 2) : props.join(" · ")) + (m.hidden ? " (hidden)" : "");
         tag.style.transform = "scale(" + scale + ")";
-        // The chip sits outside the element: above it, or below when the page has no room above.
-        if (m.r.top - pad < 22 * scale) { tag.style.bottom = "auto"; tag.style.top = "100%"; tag.style.margin = 2 * scale + "px 0 0"; tag.style.borderRadius = "0 4px 4px 4px"; tag.style.transformOrigin = "0 0"; }
+        // The chip sits outside the element, never over its content: above it when the page has room, else below.
+        var chipH = 19 * scale;
+        if (m.r.top + window.scrollY - pad >= chipH) { tag.style.margin = "0 0 " + 2 * scale + "px"; }
+        else { tag.style.bottom = "auto"; tag.style.top = "100%"; tag.style.margin = 2 * scale + "px 0 0"; tag.style.borderRadius = "0 4px 4px 4px"; tag.style.transformOrigin = "0 0"; }
         box.appendChild(tag);
       }
       tweakLayer.appendChild(box);

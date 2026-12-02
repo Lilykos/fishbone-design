@@ -1117,6 +1117,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   /** Comments whose long body is shown in full in the side list. */
   const expandedItems = new Set<string>();
 
+  const toldSaved = new Set<string>();
+
   function renderSide(): void {
     const scrollTop = sideList.scrollTop;
     const focused = (doc.activeElement as HTMLElement | null)?.closest?.<HTMLElement>(".dc-item")?.dataset.comment;
@@ -1206,7 +1208,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         ? t("sentDone")
         : count
           ? t(`${running ? "sendAnyway" : "sendComments"}_${count === 1 ? "one" : "other"}`, { count: String(count) })
-          : t("sendNone");
+          : design && !design.manifest
+            ? t("sendUnreadable")
+            : t("sendNone");
     sendButton.classList.toggle("dc-success", sentFlash && !sending);
     sendButton.disabled = count === 0 && !sentFlash ? true : sending || !slug;
     sendHint.textContent = running && count ? t("agentBusyHint", { agent: name }) : "";
@@ -1426,7 +1430,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
           if (!sideOpen() && sideManual !== false && host.clientWidth >= 900) setSide("comments");
           else if (!sideOpen()) {
             sideTab = "comments";
-            toast(t("commentSaved"));
+            // Said once per design: after the first, the badge on the panel button is enough.
+            if (!toldSaved.has(slug)) {
+              toldSaved.add(slug);
+              toast(t("commentSaved"));
+            }
           }
           else if (sideTab !== "comments") setSide("comments");
         }, closePopover);

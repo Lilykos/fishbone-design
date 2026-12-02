@@ -492,6 +492,11 @@ test('a panel the person closed stays closed after a comment, says where it is, 
   assert.equal(sideClosed(c), true)
   await c.settle(50)
   assert.ok(c.$('.dc-toast')!.textContent!.includes('Comment saved'))
+  c.$('.dc-toast')!.remove()
+  typeInto(c, pick(c).querySelector('textarea')!, 'And smaller')
+  click(c.byName('Add comment'))
+  await c.settle(50)
+  assert.equal(c.$('.dc-toast'), null, 'only the first comment of a design says where it went')
   click(c.byName('Side panel'))
   assert.equal(c.$('.dc-tab.dc-on')!.textContent!.startsWith('Comments'), true)
 })
@@ -513,6 +518,7 @@ test('an unreadable design says so in the side panel and blanks the zoom readout
   click(c.byName('Side panel'))
   assert.ok(c.$('.dc-side-empty')!.textContent!.includes("can't be read"))
   assert.equal(zoom(c), '–')
+  assert.equal(c.$('.dc-side-foot .dc-btn')!.textContent!.trim(), "Can't send while the design can't be read")
 })
 
 test('the tweak footer offers "Apply to design files…"', async () => {
