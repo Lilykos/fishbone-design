@@ -22,7 +22,7 @@ import { designKindSchema } from "../shared/design";
 import { assertInsideDesign, designDir, PathError } from "./paths";
 import * as store from "./store";
 import { summarizePaths, watchRoot } from "./watch";
-import { designHome, HostCodeError, listWorkspaceRows, resolveRoot, resolveWorkspace, type HostCaller } from "./workspace";
+import { designHome, HostCodeError, listWorkspaceRows, resolveRoot, resolveWorkspace, workspaceDisplayName, type HostCaller } from "./workspace";
 
 const ws = z.object({ ws: z.string().min(1).max(500) });
 const design = ws.extend({ slug: slugSchema });
@@ -258,7 +258,8 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
   handle("dc.agents", ws.extend({ slug: slugSchema.optional() }), async ({ ws: workspaceId, slug }, root) => ({
     rows: (await agents.listAgents(host, workspaceId)).filter((row) => row.agent !== null && row.terminalId !== null),
     preferred: slug ? ((await store.readDesignAgents(root))[slug] ?? null) : null,
-    workspaceName: (await listWorkspaceRows(host)).find((row) => row.id === workspaceId)?.name ?? null,
+    // The name the panel shows for the workspace ("project: name"), not the worktree's folder.
+    workspaceName: workspaceDisplayName((await listWorkspaceRows(host)).find((row) => row.id === workspaceId)),
   }));
 
   handle("dc.openManifest", design, async ({ ws: workspaceId, slug }, root) => {

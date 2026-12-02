@@ -660,7 +660,7 @@ export const RUNTIME_SOURCE = String.raw`(function () {
       "@keyframes pin-in{from{opacity:0;transform:scale(calc(var(--s) * .6))}}",
       "@media (prefers-reduced-motion:reduce){.pin{transition:opacity 120ms,background-color 120ms}.pin.leaving{--k:1}.pin.pop{animation-name:pin-fade}",
       "@keyframes pin-fade{from{opacity:0}}}",
-      ".tw{position:absolute;box-sizing:border-box;border:1.5px solid var(--sel);background:rgba(13,153,255,.06);pointer-events:none}",
+      ".tw{position:absolute;box-sizing:border-box;border:1.5px solid var(--sel);background:transparent;pointer-events:none}",
       ".tw.hidden{border-style:dashed;background:transparent}",
       ".tw .tag{position:absolute;left:0;bottom:100%;margin-bottom:2px;padding:0 5px;height:17px;border-radius:4px 4px 4px 0;background:var(--sel);",
       "color:#fff;font:600 10.5px/17px ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap;transform-origin:0 100%}",
@@ -939,6 +939,7 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     } else if (data.type === "clear-selection") {
       picked = null;
       selected = null;
+      hovered = null;
       endEdit(true);
     } else if (data.type === "clear-hover") {
       hoverTweaks(null);
@@ -956,6 +957,9 @@ export const RUNTIME_SOURCE = String.raw`(function () {
   }, true);
 
   // The pointer left the page (into the canvas or another artboard).
+  document.documentElement.addEventListener("mouseleave", function () {
+    if (hovered) { hovered = null; schedule(); }
+  });
   document.addEventListener("mouseout", function (event) {
     if (!event.relatedTarget) hoverTweaks(null);
     if (!event.relatedTarget && hovered) { hovered = null; schedule(); }

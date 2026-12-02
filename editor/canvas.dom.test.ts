@@ -471,3 +471,51 @@ test('with nothing loaded the tool shortcuts do nothing, and the mode goes back 
   assert.equal(c.root.dataset.mode, 'move')
   assert.equal(c.$('[data-testid="design-canvas-unreadable"] p')!.textContent, 'design.json is missing.')
 })
+
+test('a first comment opens the side panel on Comments, even when the design has tweaks', async () => {
+  const c = await mount({ comments: [], tweaks: TWEAKS })
+  assert.equal(c.$('.dc-tab.dc-on')!.textContent!.startsWith('Tweaks'), true)
+  typeInto(c, pick(c).querySelector('textarea')!, 'Larger please')
+  click(c.byName('Add comment'))
+  await c.settle()
+  assert.equal(sideClosed(c), false)
+  assert.equal(c.$('.dc-tab.dc-on')!.textContent!.startsWith('Comments'), true)
+})
+
+test('a panel the person closed stays closed after a comment, says where it is, and reopens on Comments', async () => {
+  const c = await mount({ comments: [], tweaks: TWEAKS })
+  click(c.byName('Side panel'))
+  assert.equal(sideClosed(c), true)
+  typeInto(c, pick(c).querySelector('textarea')!, 'Larger please')
+  click(c.byName('Add comment'))
+  await c.settle()
+  assert.equal(sideClosed(c), true)
+  await c.settle(50)
+  assert.ok(c.$('.dc-toast')!.textContent!.includes('Comment saved'))
+  click(c.byName('Side panel'))
+  assert.equal(c.$('.dc-tab.dc-on')!.textContent!.startsWith('Comments'), true)
+})
+
+test('Design it is disabled until the brief has text', async () => {
+  const c = await mount()
+  c.handle.startNew()
+  await c.settle(20)
+  const submit = c.byName('Design it')
+  assert.equal(submit.disabled, true)
+  typeInto(c, c.$('.dc-modal textarea') as HTMLTextAreaElement, 'A landing page')
+  assert.equal(submit.disabled, false)
+  typeInto(c, c.$('.dc-modal textarea') as HTMLTextAreaElement, '   ')
+  assert.equal(submit.disabled, true)
+})
+
+test('an unreadable design says so in the side panel and blanks the zoom readout', async () => {
+  const c = await mount({ comments: [], tweaks: [], error: 'landing/design.json is not valid JSON: x (line 3 column 5)' })
+  click(c.byName('Side panel'))
+  assert.ok(c.$('.dc-side-empty')!.textContent!.includes("can't be read"))
+  assert.equal(zoom(c), '–')
+})
+
+test('the tweak footer offers "Apply to design files…"', async () => {
+  const c = await mount({ comments: [], tweaks: TWEAKS })
+  assert.ok(c.$$('.dc-tweak-actions button').some((b) => b.textContent!.trim() === 'Apply to design files…'))
+})

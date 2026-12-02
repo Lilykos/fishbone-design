@@ -1,4 +1,5 @@
 import { assert, test } from 'orca/testing'
+import { RUNTIME_SOURCE } from './runtime.ts'
 import { FAN_OUT_PINS_SRC, JOIN_TEXTS_SRC, PIN_POSITION_SRC } from './runtime-helpers.ts'
 
 // The helpers run inside the artboard iframe as plain JS source; test that exact source.
@@ -58,4 +59,9 @@ test('fanOutPins wraps to a new row instead of passing the page width', () => {
   const out = fanOut([{ x: 170, y: 50 }, { x: 170, y: 50 }, { x: 170, y: 50 }], 1, 200)
   assert.deepEqual(out[1], { x: 184, y: 50 })
   assert.deepEqual(out[2], { x: 170, y: 64 })
+})
+
+test('the tweak highlight is an outline only: no fill over the element', () => {
+  const rule = /\.tw\{position[^}]*\}/.exec(RUNTIME_SOURCE)![0]
+  assert.ok(/background:transparent/.test(rule), rule)
 })

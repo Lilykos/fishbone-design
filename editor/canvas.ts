@@ -291,7 +291,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   newButton.dataset.tip = t("newDesign");
   newButton.setAttribute("aria-label", t("newDesign"));
   newButton.dataset.keep = "1";
-  const sideButton = button(t("sidePanel"), "panel", () => userSide(sideOpen() ? null : sideTab), "dc-btn dc-icon");
+  const sideButton = button(t("sidePanel"), "panel", () => userSide(sideOpen() ? null : tabWithItems(sideTab)), "dc-btn dc-icon");
   const sideBadge = el("span", "dc-badge");
   sideButton.append(sideBadge);
   sideButton.setAttribute("aria-expanded", "false");
@@ -1195,7 +1195,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       const same = [...sideList.querySelectorAll<HTMLElement>(".dc-item")].find((node) => node.dataset.comment === focused);
       (same?.querySelector<HTMLElement>(`.${refocus.split(" ")[0]}`) ?? null)?.focus({ preventScroll: true });
     }
-    if (shown === 0 && design?.manifest) sideList.append(el("div", "dc-side-empty", t(mode === "comment" ? "noCommentsYetComment" : "noCommentsYet")));
+    if (shown === 0 && design && !design.manifest) sideList.append(el("div", "dc-side-empty", t("sideUnreadable")));
+    else if (shown === 0 && design?.manifest) sideList.append(el("div", "dc-side-empty", t(mode === "comment" ? "noCommentsYetComment" : "noCommentsYet")));
     const count = pending().length;
     const running = agentStatus === "running" || agentStatus === "initializing";
     const name = agentName();
@@ -1421,6 +1422,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
           comments = [...comments, comment];
           closePopover();
           refreshComments();
+          // The comment waits in the list, with Send: show it, or say where it is when the panel was closed on purpose.
+          if (!sideOpen() && sideManual !== false && host.clientWidth >= 900) setSide("comments");
+          else if (!sideOpen()) {
+            sideTab = "comments";
+            toast(t("commentSaved"));
+          }
+          else if (sideTab !== "comments") setSide("comments");
         }, closePopover);
       const area = box.querySelector("textarea");
       area?.addEventListener("input", () => {
@@ -1605,6 +1613,15 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     setSide(tab);
   }
 
+  /** The tab to open on: the wanted one, unless it is empty and the other has something in it. */
+  function tabWithItems(wanted: "comments" | "tweaks"): "comments" | "tweaks" {
+    const comments_ = comments.filter(isOpen).length;
+    const tweaks_ = declaredTweaks().length;
+    if (wanted === "comments" && comments_ === 0 && tweaks_ > 0) return "tweaks";
+    if (wanted === "tweaks" && tweaks_ === 0 && comments_ > 0) return "comments";
+    return wanted;
+  }
+
   /** The panel for a freshly shown design: the person's last choice, else open only when there is something in it. */
   function autoSide(): void {
     const comments_ = comments.filter(isOpen).length;
@@ -1612,7 +1629,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const wide = host.clientWidth >= 900;
     const open = sideManual ?? (wide && comments_ + tweaks_ > 0);
     if (!open) return setSide(null);
-    setSide(comments_ === 0 && tweaks_ > 0 ? "tweaks" : tweaks_ === 0 ? "comments" : sideTab);
+    setSide(tabWithItems(sideTab));
   }
 
   /** Entering Preview with the whole design under 50%: glide to the board under the pointer, else the first board. */
@@ -2267,6 +2284,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** The empty state for a design.json that can't be read: the reason in words and two ways forward. */
   function showUnreadable(raw: string | null): void {
+    // Nothing is on the canvas to measure, so the zoom readout is blank until the design reads again.
+    zoomLabel.textContent = raw ? "–" : `${Math.round(view.zoom * 100)}%`;
     if (!raw) {
       unreadable?.remove();
       unreadable = null;
@@ -2746,7 +2765,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     area.maxLength = 20_000;
     area.placeholder = t(KIND_PLACEHOLDER_KEY[lastKind]);
     area.setAttribute("aria-label", t("briefLabel"));
-    area.addEventListener("input", () => (lastBrief = area.value));
+    area.addEventListener("input", () => {
+      lastBrief = area.value;
+      setBusy(submit.getAttribute("aria-busy") === "true");
+    });
     const kinds = createKindControl({
       label: (key) => t(key),
       className: "dc-seg",
@@ -2760,7 +2782,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const submit = button(t("startDesign"), "sparkles", () => void go(), "dc-btn dc-primary");
     const idle = [...submit.childNodes];
     function setBusy(busy: boolean): void {
-      submit.disabled = busy;
+      submit.disabled = busy || !area.value.trim();
       submit.setAttribute("aria-busy", String(busy));
       submit.replaceChildren(...(busy ? [el("span", "dc-spin"), doc.createTextNode(t("startDesignBusy"))] : idle));
     }
@@ -2791,6 +2813,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (inModal) row.append(el("span", "dc-hint", submitHint()), button(t("cancel"), null, closeModal), submit);
     else row.append(el("span", "dc-hint", submitHint()), button(t("importDesign"), "upload", () => void importFromFile(), "dc-btn dc-ghost"), submit);
     card.append(kinds.node, area, row);
+    setBusy(false);
     if (inModal) {
       // Where the brief goes, by the same agent choice as the send sheet.
       const target = el("div", "dc-hint dc-target");
