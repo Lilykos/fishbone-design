@@ -5,6 +5,9 @@ import type { HomeDesign, HomeWorkspace } from "../shared/protocol";
 import { CHUNK } from "../shared/protocol";
 import { buildSrcdoc } from "../editor/runtime";
 import { readChunks } from "../editor/api";
+import { t } from "../editor/i18n";
+import { newDesignPrompt } from "../shared/prompts";
+import { createKindControl, DEFAULT_KIND, KIND_PLACEHOLDER_KEY, promptKind, type StartKind } from "../shared/kinds";
 
 const request = (name: string, input: unknown, options?: { timeoutMs: number }) => orca.plugin.request(name as never, input as never, options) as Promise<any>;
 
@@ -20,7 +23,20 @@ textarea { box-sizing: border-box; width: 100%; min-height: 84px; resize: vertic
   background: var(--orca-background); color: var(--orca-foreground); font: inherit; }
 textarea:focus, select:focus, button:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 1px; }
 .row { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
-select { min-width: 0; flex: 1; height: 28px; border: 1px solid var(--orca-input); border-radius: 6px; background: var(--orca-background); color: var(--orca-foreground); font: inherit; }
+.fields { display: flex; gap: 6px; margin-top: 8px; }
+.field { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.field.ws { flex: 1 1 auto; }
+.field.agent { flex: 0 0 auto; width: 120px; }
+.field label { font-size: 11px; color: var(--orca-muted-foreground); }
+.wstext { height: 28px; line-height: 28px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drawing { margin-top: 8px; }
+.drawing q { display: block; margin-top: 2px; font-style: normal; color: var(--orca-muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.empty-title { font-weight: 600; margin-bottom: 2px; }
+.link { border: 0; padding: 0; background: none; color: var(--orca-foreground); text-decoration: underline; font: inherit; font-size: 12px; cursor: pointer; }
+.filter { box-sizing: border-box; width: 100%; height: 28px; margin-bottom: 8px; border: 1px solid var(--orca-input); border-radius: 6px; padding: 0 8px; background: var(--orca-background); color: var(--orca-foreground); font: inherit; }
+.more-btn { width: 100%; margin-top: 8px; }
+.note { color: var(--orca-destructive); font-size: 12px; white-space: normal; }
+select { min-width: 0; width: 100%; height: 28px; border: 1px solid var(--orca-input); border-radius: 6px; background: var(--orca-background); color: var(--orca-foreground); font: inherit; }
 .btn { height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--orca-border); background: var(--orca-secondary); color: var(--orca-secondary-foreground); font: inherit; cursor: pointer; white-space: nowrap; }
 .btn.primary { background: var(--orca-primary); color: var(--orca-primary-foreground); border-color: transparent; }
 .btn:disabled { opacity: .5; cursor: default; }
@@ -35,10 +51,14 @@ select { min-width: 0; flex: 1; height: 28px; border: 1px solid var(--orca-input
 .views button[aria-pressed="true"] { background: var(--orca-muted); color: var(--orca-foreground); border-color: var(--orca-border); }
 .views button:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 1px; }
 .views svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-.list.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.list.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); gap: 10px; }
 .list.rows { display: block; }
 .design { display: block; width: 100%; text-align: left; padding: 0; border: 1px solid var(--orca-border); border-radius: var(--orca-radius, 8px); overflow: hidden;
-  background: var(--orca-card); color: inherit; font: inherit; cursor: pointer; }
+  background: var(--orca-card); color: inherit; font: inherit; cursor: pointer; transition: border-color 120ms, background-color 120ms; }
+.grid .design:active { transform: scale(.985); transition: transform 120ms cubic-bezier(.23,1,.32,1); }
+.design.fresh { animation: card-in 180ms cubic-bezier(.23,1,.32,1) both; }
+@keyframes card-in { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { .design, .design.fresh, .grid .design:active { animation: none; transition: none; transform: none; } }
 .grid .design:hover { border-color: var(--orca-ring); }
 .rows .design { display: flex; align-items: center; gap: 10px; border: 0; border-top: 1px solid var(--orca-border); border-radius: 0; padding: 8px 6px; background: transparent; }
 .rows .design:first-child { border-top-color: transparent; }
@@ -50,7 +70,8 @@ select { min-width: 0; flex: 1; height: 28px; border: 1px solid var(--orca-input
 .rows .meta b, .rows .meta .hint { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thumb iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; }
 .meta { padding: 8px 10px; }
-.meta b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meta b, .meta .hint { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rows .more { display: none; }
 .drop { outline: 2px dashed var(--orca-ring); outline-offset: -6px; }
 `;
 
@@ -64,9 +85,9 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, t
 function ago(ms: number): string {
   const s = Math.max(0, (Date.now() - ms) / 1000);
   if (s < 60) return "just now";
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 86_400) return `${Math.round(s / 3600)} h ago`;
-  return `${Math.round(s / 86_400)} d ago`;
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86_400) return `${Math.floor(s / 3600)} h ago`;
+  return `${Math.floor(s / 86_400)} d ago`;
 }
 
 function fileToBase64(file: Blob): Promise<string> {
@@ -80,91 +101,165 @@ function fileToBase64(file: Blob): Promise<string> {
 
 let workspaces: HomeWorkspace[] = [];
 let designs: HomeDesign[] = [];
-let kind: "wireframe" | "prototype" | "other" = "prototype";
+let kind: StartKind = DEFAULT_KIND;
 let chosenWs: string | null = null;
 
 const style = el("style");
 style.textContent = css;
 document.head.append(style);
 
+const field = (className: string, label: string, control: HTMLElement): HTMLElement => {
+  const box = el("div", `field ${className}`);
+  const name = el("label", "", label);
+  control.id = `f-${className}`;
+  name.htmlFor = control.id;
+  box.append(name, control);
+  return box;
+};
+
 // ---- Start a design ----
 const startCard = el("div", "card");
-const tabs = el("div", "seg");
-const sub = el("div", "seg");
+const kinds = createKindControl({
+  label: (key) => t(key),
+  className: "seg",
+  initial: kind,
+  onChange(next) {
+    kind = next;
+    brief.placeholder = t(KIND_PLACEHOLDER_KEY[next]);
+  },
+});
 const brief = el("textarea");
-brief.placeholder = "What do you want to design?";
+brief.placeholder = t(KIND_PLACEHOLDER_KEY[kind]);
+brief.setAttribute("aria-label", t("briefLabel"));
 const wsSelect = el("select");
-wsSelect.title = "Workspace";
+const wsText = el("div", "wstext");
 const agentSelect = el("select");
-agentSelect.title = "Agent";
-for (const agent of ["claude", "codex", "gemini", "opencode"]) agentSelect.append(new Option(agent, agent));
-const create = el("button", "btn primary", "Create");
-const importButton = el("button", "btn", "Import…");
+const agentLabel = (agent: string): string => (agent === "opencode" ? "OpenCode" : agent[0]!.toUpperCase() + agent.slice(1));
+const create = el("button", "btn primary", t("create"));
+const importButton = el("button", "btn", t("importDesign"));
 const message = el("div", "error");
+const wsHint = el("div", "hint");
+wsHint.style.marginTop = "6px";
+const drawing = el("div", "hint drawing");
+drawing.hidden = true;
 
-function renderTabs(): void {
-  tabs.textContent = "";
-  sub.textContent = "";
-  const tab = (label: string, on: boolean, pick: () => void, into: HTMLElement) => {
-    const b = el("button", on ? "on" : "", label);
-    b.type = "button";
-    b.addEventListener("click", () => {
-      pick();
-      renderTabs();
-    });
-    into.append(b);
-  };
-  tab("Prototype", kind !== "other", () => (kind = kind === "other" ? "prototype" : kind), tabs);
-  tab("Other", kind === "other", () => (kind = "other"), tabs);
-  if (kind !== "other") {
-    tab("Wireframe", kind === "wireframe", () => (kind = "wireframe"), sub);
-    tab("High fidelity", kind === "prototype", () => (kind = "prototype"), sub);
+// A running agent for the chosen workspace, when there is exactly one: the default way to send.
+let running: { terminalId: string; title: string } | null = null;
+let agentChoice: string | null = null;
+function renderAgents(): void {
+  agentSelect.textContent = "";
+  if (running) agentSelect.append(new Option(t("panelRunning", { title: running.title }), "running"));
+  for (const agent of ["claude", "codex", "gemini", "opencode"]) agentSelect.append(new Option(t("panelNewAgent", { agent: agentLabel(agent) }), agent));
+  const options = Array.from(agentSelect.options, (o) => o.value);
+  agentSelect.value = agentChoice && options.includes(agentChoice) ? agentChoice : options[0]!;
+  agentSelect.title = agentSelect.selectedOptions[0]?.text ?? "";
+}
+agentSelect.addEventListener("change", () => {
+  agentChoice = agentSelect.value;
+  agentSelect.title = agentSelect.selectedOptions[0]?.text ?? "";
+});
+async function loadAgents(): Promise<void> {
+  const ws = wsSelect.value;
+  let next: typeof running = null;
+  if (ws) {
+    try {
+      const { rows } = await request("dc.agents", { ws });
+      if (rows.length === 1 && rows[0].terminalId) next = { terminalId: rows[0].terminalId, title: rows[0].title ?? rows[0].agent ?? "agent" };
+    } catch {
+      // No list: the person can still start a new agent.
+    }
   }
-  sub.style.display = kind === "other" ? "none" : "";
+  if (wsSelect.value !== ws) return;
+  running = next;
+  renderAgents();
 }
 
-// Fix #11: no workspace is ever picked for the person. Until one is chosen, Create and Import stay disabled.
+// No workspace is ever picked for the person, unless it is the only one. Until one is chosen, Create and Import stay disabled.
 let starting = false;
 function syncActions(): void {
   create.disabled = starting || !wsSelect.value;
   importButton.disabled = !wsSelect.value;
+  create.setAttribute("aria-busy", String(starting));
+  wsHint.textContent = workspaces.length === 0 ? t("panelNoWorkspace") : !wsSelect.value ? t("panelChooseWorkspace") : "";
+  wsHint.hidden = !wsHint.textContent;
 }
 
 function renderWorkspaces(): void {
   const keep = wsSelect.value || chosenWs;
   wsSelect.textContent = "";
-  const placeholder = new Option("Choose a workspace…", "");
+  const placeholder = new Option(t("panelChooseWorkspace"), "");
   placeholder.disabled = true;
   wsSelect.append(placeholder);
-  for (const ws of workspaces) wsSelect.append(new Option(ws.project && ws.project !== ws.name ? `${ws.project} · ${ws.name}` : ws.name, ws.ws));
+  for (const ws of workspaces) {
+    // The part that tells two workspaces apart goes first when the label is long.
+    const both = ws.project && ws.project !== ws.name ? [ws.project, ws.name] : [ws.name];
+    const label = both.join(" · ");
+    wsSelect.append(new Option(label.length > 40 ? [...both].reverse().join(" · ") : label, ws.ws));
+  }
   wsSelect.selectedIndex = 0;
   if (keep && workspaces.some((ws) => ws.ws === keep)) wsSelect.value = keep;
+  // A lone workspace needs no picker.
+  if (!wsSelect.value && workspaces.length === 1) wsSelect.value = workspaces[0]!.ws;
   chosenWs = wsSelect.value || null;
+  wsSelect.title = wsSelect.selectedOptions[0]?.text ?? "";
+  wsText.textContent = wsSelect.title;
+  wsText.title = wsSelect.title;
+  wsSelect.hidden = workspaces.length === 1;
+  wsText.hidden = workspaces.length !== 1;
   syncActions();
+  void loadAgents();
 }
 wsSelect.addEventListener("change", () => {
   chosenWs = wsSelect.value || null;
+  wsSelect.title = wsSelect.selectedOptions[0]?.text ?? "";
   syncActions();
+  void loadAgents();
 });
+
+// The slugs a workspace had when a design was started: the hint goes when a new one appears.
+let drawingFor: { ws: string; known: Set<string> } | null = null;
+function showDrawing(text: string, ws: string, known: string[]): void {
+  drawingFor = { ws, known: new Set(known) };
+  drawing.textContent = "";
+  const quote = el("q", "", text);
+  quote.title = text;
+  drawing.append(t("panelDrawing"), quote);
+  drawing.hidden = false;
+}
+function hideDrawing(): void {
+  drawingFor = null;
+  drawing.hidden = true;
+}
 
 async function startDesign(): Promise<void> {
   const text = brief.value.trim();
   const ws = wsSelect.value;
-  if (!text || !ws) return;
+  if (!text || !ws || starting) return;
+  const choice = agentSelect.value;
   starting = true;
+  create.textContent = choice === "running" ? t("panelSending") : t("panelStarting", { agent: agentLabel(choice) });
   syncActions();
   message.textContent = "";
+  hideDrawing();
   try {
     await orca.storage.set("home:lastWs", ws);
     const known = designs.filter((design) => design.ws === ws).map((design) => design.slug);
     await orca.storage.set(`expectNew:${ws}`, known);
-    await request("dc.start", { ws, brief: text, ...(kind === "other" ? {} : { kind }), agent: agentSelect.value }, { timeoutMs: 120000 });
+    await orca.storage.set(`expectBrief:${ws}`, text);
+    if (choice === "running" && running) {
+      await request("dc.init", { ws });
+      await request("dc.send", { ws, kind: "new", text: newDesignPrompt(text, promptKind(kind)), terminalId: running.terminalId }, { timeoutMs: 120000 });
+    } else {
+      await request("dc.start", { ws, brief: text, ...(promptKind(kind) ? { kind: promptKind(kind) } : {}), agent: choice }, { timeoutMs: 120000 });
+    }
     await request("dc.openCanvas", { ws });
+    showDrawing(text, ws, known);
     brief.value = "";
   } catch (error) {
     message.textContent = error instanceof Error ? error.message : String(error);
   } finally {
     starting = false;
+    create.textContent = t("create");
     syncActions();
   }
 }
@@ -215,16 +310,29 @@ document.body.addEventListener("drop", (event) => {
   void importZip(file);
 });
 
-const optionsRow = el("div", "row");
-optionsRow.append(wsSelect, agentSelect);
+const optionsRow = el("div", "fields");
+optionsRow.append(field("ws", t("panelWorkspace"), wsSelect), field("agent", t("panelSendTo"), agentSelect));
+// The lone-workspace text sits in the workspace field, in place of the select.
+optionsRow.firstElementChild!.append(wsText);
 const actionsRow = el("div", "row");
-actionsRow.append(el("span", "hint", "⌘/Ctrl+Enter"), el("span", ""), importButton, create);
+actionsRow.append(el("span", "hint", t("panelCreateHint")), el("span", ""), importButton, create);
 actionsRow.children[1]!.setAttribute("style", "flex:1");
-startCard.append(tabs, sub, brief, optionsRow, actionsRow, message, picker);
+startCard.append(kinds.node, brief, optionsRow, wsHint, actionsRow, drawing, message, picker);
 
 // ---- Recent designs ----
 const list = el("div", "list");
-const empty = el("div", "hint", "No designs yet. Describe one above, or open a workspace's canvas with Design: Open canvas.");
+const loadNote = el("div", "error");
+loadNote.hidden = true;
+// First run: no design in any workspace. A real empty state, with the way in as a button.
+const empty = el("div", "hint");
+{
+  const openCanvas = el("button", "link", t("panelOpenCanvas"));
+  openCanvas.type = "button";
+  openCanvas.addEventListener("click", () => {
+    if (wsSelect.value) void request("dc.openCanvas", { ws: wsSelect.value }).catch((error) => (message.textContent = error instanceof Error ? error.message : String(error)));
+  });
+  empty.append(el("div", "empty-title", t("panelEmptyTitle")), el("div", "", t("panelEmptyBody")), openCanvas);
+}
 
 // The view: "grid" cards or "list" rows. Remembered in plugin storage; a failed read or write keeps the default.
 type View = "grid" | "list";
@@ -269,40 +377,54 @@ for (const name of ["grid", "list"] as const) {
   viewSwitch.append(button);
 }
 const head = el("div", "head");
-head.append(el("h2", "", "Recent"), viewSwitch);
+head.append(el("h2", "", t("recent")), viewSwitch);
 
 function syncViews(): void {
   for (const button of viewButtons) button.setAttribute("aria-pressed", String(button.dataset.view === view));
 }
 
+// The cards are reused: a view switch only changes the list's class.
 function setView(next: View): void {
   if (next === view) return;
   view = next;
   syncViews();
-  renderList();
+  list.className = `list ${view === "list" ? "rows" : "grid"}`;
   void writeView(next);
 }
 
+// A thumbnail loads its frame when it scrolls in and drops it when it scrolls out, so a long list never holds 200 live frames.
 const observer = new IntersectionObserver((entries) => {
   for (const entry of entries) {
-    if (!entry.isIntersecting) continue;
+    const thumb = entry.target as HTMLElement;
+    thumb.dataset.in = entry.isIntersecting ? "1" : "";
+    if (!entry.isIntersecting) {
+      thumb.querySelector("iframe")?.remove();
+      continue;
+    }
     // A hidden thumbnail has no width to scale to: it stays observed and is tried again when it shows.
-    if ((entry.target as HTMLElement).clientWidth === 0) continue;
-    observer.unobserve(entry.target);
-    void loadCover(entry.target as HTMLElement);
+    if (thumb.clientWidth === 0 || thumb.querySelector("iframe")) continue;
+    void loadCover(thumb);
   }
 });
 
 type Cover = { text: string; width: number };
-// Fetched cover HTML, keyed by design and update time: a view switch re-renders the list but never downloads a cover twice.
+// Fetched cover HTML, keyed by design and update time: a view switch never downloads a cover twice. At most COVER_CAP, least recently used first out.
+const COVER_CAP = 40;
 const covers = new Map<string, Promise<Cover | null>>();
 const coverKey = (design: HomeDesign): string => `${design.ws}/${design.slug}/${design.updatedAt}`;
 
 function fetchCover(ws: string, slug: string, key: string): Promise<Cover | null> {
   let cover = covers.get(key);
-  if (!cover) {
+  if (cover) {
+    covers.delete(key);
+    covers.set(key, cover);
+  } else {
     cover = readChunks((offset) => request("dc.cover", { ws, slug, offset })).then(({ text, last }) => (text && last.width ? { text, width: last.width } : null));
     covers.set(key, cover);
+    for (const old of covers.keys()) {
+      if (covers.size <= COVER_CAP) break;
+      covers.delete(old);
+    }
     // A cover that failed or came back empty is forgotten, so the next render asks again.
     cover.then(
       (found) => {
@@ -319,7 +441,7 @@ function placeFrame(frame: HTMLIFrameElement, thumb: HTMLElement): void {
   const width = Number(frame.dataset.width);
   // A hidden thumbnail has no width to scale to; it is placed when the list resizes after it shows.
   if (!width || thumb.clientWidth === 0) return;
-  // Fix #21: a narrow artboard is never scaled up; it is centred on the muted thumbnail background.
+  // A narrow artboard is never scaled up; it is centred on the muted thumbnail background.
   const scale = Math.min(1, thumb.clientWidth / width);
   frame.style.width = `${width}px`;
   // The frame is as tall as the thumbnail's box once scaled, so it fits a grid card and a list row alike.
@@ -340,21 +462,13 @@ const resizes = new ResizeObserver(() => {
 
 async function loadCover(thumb: HTMLElement): Promise<void> {
   const { ws, slug, key } = thumb.dataset;
-  if (!ws || !slug || !key) return;
-  // Hidden: observe it again and load the cover when it shows, before any download.
-  if (thumb.clientWidth === 0) {
-    observer.observe(thumb);
-    return;
-  }
+  if (!ws || !slug || !key || thumb.dataset.loading) return;
+  if (thumb.clientWidth === 0) return;
+  thumb.dataset.loading = "1";
   try {
     const cover = await fetchCover(ws, slug, key);
-    // The list was re-rendered (a view switch) while the cover loaded: the new thumbnail builds its own frame.
-    if (!cover || !thumb.isConnected) return;
-    if (thumb.clientWidth === 0) {
-      // Hidden while the cover loaded: observe it again and build the frame when it shows.
-      observer.observe(thumb);
-      return;
-    }
+    // Gone, scrolled out, hidden, or replaced by a newer cover while it loaded: the observer asks again when it is in view.
+    if (!cover || !thumb.isConnected || thumb.dataset.in !== "1" || thumb.dataset.key !== key || thumb.querySelector("iframe") || thumb.clientWidth === 0) return;
     const frame = el("iframe");
     frame.setAttribute("sandbox", "allow-scripts");
     frame.setAttribute("scrolling", "no");
@@ -366,35 +480,122 @@ async function loadCover(thumb: HTMLElement): Promise<void> {
     thumb.append(frame);
   } catch {
     // A design whose cover can't be read still opens.
+  } finally {
+    delete thumb.dataset.loading;
   }
 }
+
+// Card nodes by design, reused across renders (and view switches).
+type CardParts = { card: HTMLButtonElement; thumb: HTMLElement; meta: HTMLElement; note: HTMLElement };
+const cards = new Map<string, CardParts>();
+const designId = (design: HomeDesign): string => `${design.ws}/${design.slug}`;
+let seen: Set<string> | null = null;
+
+function buildCard(design: HomeDesign): CardParts {
+  const card = el("button", "design");
+  card.type = "button";
+  const thumb = el("div", "thumb");
+  const meta = el("div", "meta");
+  const note = el("div", "note");
+  note.hidden = true;
+  card.append(thumb, meta);
+  card.addEventListener("click", () => {
+    note.hidden = true;
+    const current = (card as unknown as { design: HomeDesign }).design;
+    void request("dc.open", { ws: current.ws, slug: current.slug }).catch((error) => {
+      note.textContent = t("panelOpenFailed", { title: current.title, reason: error instanceof Error ? error.message : String(error) });
+      note.hidden = false;
+    });
+  });
+  observer.observe(thumb);
+  return { card, thumb, meta, note };
+}
+
+function updateCard(parts: CardParts, design: HomeDesign): void {
+  const { card, thumb, meta, note } = parts;
+  (card as unknown as { design: HomeDesign }).design = design;
+  const key = coverKey(design);
+  if (thumb.dataset.key !== key) {
+    // The design changed since the frame was built: the next time it is in view it loads the new cover.
+    thumb.querySelector("iframe")?.remove();
+    thumb.dataset.ws = design.ws;
+    thumb.dataset.slug = design.slug;
+    thumb.dataset.key = key;
+    if (thumb.dataset.in === "1") void loadCover(thumb);
+  }
+  const where = design.project ?? design.workspaceName;
+  const line = el("span", "hint");
+  line.append(`${where} · ${ago(design.updatedAt)}`);
+  if (design.openComments) {
+    line.append(` · ${design.openComments} open`);
+    line.append(el("span", "more", ` comment${design.openComments === 1 ? "" : "s"}`));
+  }
+  line.title = line.textContent ?? "";
+  meta.replaceChildren(el("b", "", design.title), line, note);
+  card.title = `${design.workspaceName}/design/${design.slug}`;
+  card.setAttribute("aria-label", `Open ${design.title}${design.openComments ? `, ${design.openComments} open comment${design.openComments === 1 ? "" : "s"}` : ""}`);
+}
+
+// Recent shows the first SHOWN designs; "Show all N" and, past that, a filter reach the rest.
+const SHOWN = 12;
+let showAll = false;
+let filterText = "";
+const filterInput = el("input", "filter");
+filterInput.type = "search";
+filterInput.placeholder = t("filterDesigns");
+filterInput.setAttribute("aria-label", t("filterDesigns"));
+filterInput.hidden = true;
+filterInput.addEventListener("input", () => {
+  filterText = filterInput.value;
+  renderList();
+});
+const moreButton = el("button", "btn more-btn");
+moreButton.type = "button";
+moreButton.addEventListener("click", () => {
+  showAll = true;
+  renderList();
+});
 
 function renderList(): void {
   list.className = `list ${view === "list" ? "rows" : "grid"}`;
-  list.textContent = "";
-  // Every thumbnail is replaced here, so the observer watches only the new ones.
-  observer.disconnect();
   // Covers of designs that are gone or have changed since are dropped.
   const live = new Set(designs.map(coverKey));
   for (const key of covers.keys()) if (!live.has(key)) covers.delete(key);
-  if (designs.length === 0) list.append(empty);
-  for (const design of designs) {
-    const card = el("button", "design");
-    card.type = "button";
-    const thumb = el("div", "thumb");
-    thumb.dataset.ws = design.ws;
-    thumb.dataset.slug = design.slug;
-    thumb.dataset.key = coverKey(design);
-    const meta = el("div", "meta");
-    meta.append(el("b", "", design.title), el("span", "hint", `${design.project ?? design.workspaceName} · ${ago(design.updatedAt)}${design.openComments ? ` · ${design.openComments} open` : ""}`));
-    card.append(thumb, meta);
-    card.addEventListener("click", () => void request("dc.open", { ws: design.ws, slug: design.slug }).catch((error) => (message.textContent = String(error))));
-    list.append(card);
-    observer.observe(thumb);
+  head.hidden = designs.length === 0;
+  filterInput.hidden = designs.length <= SHOWN;
+  const needle = filterText.trim().toLocaleLowerCase();
+  const matches = needle ? designs.filter((d) => [d.title, d.workspaceName, d.project ?? ""].some((v) => v.toLocaleLowerCase().includes(needle))) : designs;
+  const shown = needle || showAll ? matches : matches.slice(0, SHOWN);
+  const ids = new Set(designs.map(designId));
+  for (const [id, parts] of cards) {
+    if (!ids.has(id)) {
+      observer.unobserve(parts.thumb);
+      cards.delete(id);
+    }
   }
+  const nodes: HTMLElement[] = [];
+  const first = seen === null;
+  for (const design of shown) {
+    const id = designId(design);
+    let parts = cards.get(id);
+    if (!parts) {
+      parts = buildCard(design);
+      cards.set(id, parts);
+      // Cards new since the last render fade in; the first render does not.
+      if (!first && !seen!.has(id)) parts.card.classList.add("fresh");
+    }
+    updateCard(parts, design);
+    nodes.push(parts.card);
+  }
+  seen = ids;
+  if (designs.length === 0) nodes.push(empty);
+  else if (matches.length === 0) nodes.push(el("div", "hint", t("noMatchingDesigns")));
+  list.replaceChildren(...nodes);
+  moreButton.textContent = t("showAll", { count: String(designs.length) });
+  moreButton.hidden = Boolean(needle) || showAll || designs.length <= SHOWN;
 }
 
-// Fix #10: a refresh asked for while one runs queues exactly one more, so no change is dropped.
+// A refresh asked for while one runs queues exactly one more, so no change is dropped.
 let refreshing = false;
 let refreshAgain = false;
 async function refresh(): Promise<void> {
@@ -413,19 +614,33 @@ async function refresh(): Promise<void> {
   }
 }
 
-// The empty hint waits for the first answer: until then the list has nothing to show.
+const retry = el("button", "btn", t("retry"));
+retry.addEventListener("click", () => void refresh());
+loadNote.append(el("span"), " ", retry);
+
+// The empty state waits for the first answer: until then the list has nothing to show.
 let loaded = false;
 async function loadHome(): Promise<void> {
-  const home = await request("dc.home", {});
+  let home: { workspaces: HomeWorkspace[]; designs: HomeDesign[] };
+  try {
+    home = await request("dc.home", {});
+  } catch (error) {
+    loadNote.firstElementChild!.textContent = t("panelLoadFailed", { error: error instanceof Error ? error.message : String(error) });
+    loadNote.hidden = false;
+    return;
+  }
+  loadNote.hidden = true;
   workspaces = home.workspaces;
   const changed = JSON.stringify(home.designs.map((d: HomeDesign) => [d.ws, d.slug, d.updatedAt])) !== JSON.stringify(designs.map((d) => [d.ws, d.slug, d.updatedAt]));
   designs = home.designs;
   renderWorkspaces();
   if (changed || !loaded) renderList();
   loaded = true;
+  // The design Claude was drawing now exists: the hint has done its job.
+  if (drawingFor && designs.some((d) => d.ws === drawingFor!.ws && !drawingFor!.known.has(d.slug))) hideDrawing();
 }
 
-/** Fix #11: the focused workspace, else the one the panel last used; null otherwise. */
+/** The focused workspace, else the one the panel last used; null otherwise. */
 async function initialWorkspace(): Promise<string | null> {
   try {
     const { ws } = await request("dc.focused", {});
@@ -440,12 +655,14 @@ async function initialWorkspace(): Promise<string | null> {
 // The saved view is read before the first render, so the list never flashes the other layout.
 view = await readView();
 syncViews();
-document.body.append(startCard, head, list);
+document.body.append(startCard, head, loadNote, filterInput, list, moreButton);
 resizes.observe(list);
-renderTabs();
+renderAgents();
 syncActions();
 chosenWs = await initialWorkspace();
 await refresh();
+// First run: the brief is the thing to do.
+if (designs.length === 0) brief.focus();
 orca.plugin.on("dc.changed", () => void refresh());
 orca.on("workspace.created", () => void refresh());
 orca.on("workspace.removed", () => void refresh());

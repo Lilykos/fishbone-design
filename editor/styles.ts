@@ -155,7 +155,23 @@ export const CANVAS_CSS = `
 .dc-card { width: min(520px, 100%); padding: 20px; border-radius: 10px; background: var(--dc-surface); border: 1px solid var(--dc-border);
   box-shadow: 0 12px 32px rgba(0,0,0,.18); }
 .dc-card h2 { margin: 0 0 6px; font-size: 16px; }
-.dc-card p { margin: 0 0 12px; color: var(--dc-muted); }
+.dc-card p { margin: 0 0 12px; color: var(--dc-muted); font-size: 13px; }
+.dc-seg { display: flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--dc-surface2); margin-bottom: 8px; }
+.dc-seg button { flex: 1; border: 0; border-radius: 5px; padding: 4px 6px; background: transparent; color: var(--dc-muted); font: inherit; cursor: pointer; }
+.dc-seg button.on { background: var(--dc-bg); color: var(--dc-fg); box-shadow: 0 0 0 1px var(--dc-border); }
+.dc-btn.dc-ghost { background: transparent; border-color: transparent; color: var(--dc-muted); }
+.dc-btn.dc-ghost:hover:not(:disabled) { color: var(--dc-fg); }
+.dc-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: dc-rot .8s linear infinite; }
+@keyframes dc-rot { to { transform: rotate(360deg); } }
+.dc-waiting { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 2; width: min(360px, calc(100% - 24px)); pointer-events: none; }
+.dc-waiting.dc-waiting-alone { top: 50%; transform: translate(-50%, -50%); width: min(480px, calc(100% - 48px)); }
+.dc-skel { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 14px 16px; border-radius: 10px; background: var(--dc-surface2);
+  border: 1px dashed var(--dc-border); color: var(--dc-muted); text-align: center; }
+.dc-waiting-alone .dc-skel { aspect-ratio: 16 / 10; padding: 24px; }
+.dc-skel .dc-dot { flex: none; }
+.dc-none .dc-side { display: none; }
+.dc-none .dc-toolbar > :not(.dc-spacer):not(.dc-status) { display: none; }
+@media (prefers-reduced-motion: reduce) { .dc-spin { animation-duration: 2.4s; } }
 .dc-textarea { width: 100%; min-height: 96px; resize: vertical; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--dc-border);
   background: var(--dc-bg); color: var(--dc-fg); font: inherit; outline: none; }
 .dc-textarea:focus { border-color: var(--dc-accent); }

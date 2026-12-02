@@ -72,7 +72,7 @@
         "id": "design",
         "text": "Design",
         "icon": "layers",
-        "tooltip": "Open the design canvas",
+        "tooltip": "Design canvas — open or start a design",
         "command": "design.openCanvas"
       }
     ],

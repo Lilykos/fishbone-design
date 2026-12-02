@@ -96,6 +96,7 @@ async function boot(): Promise<void> {
         host: document.querySelector(".dc-root") ?? document.body,
         text: req.text,
         kind: req.kind,
+        ...(req.kind === "new" && req.brief ? { summary: req.brief } : {}),
         rows,
         preferred,
         async onSend(terminalId) {
@@ -109,7 +110,7 @@ async function boot(): Promise<void> {
             const launched = await request("dc.launch", { ws, slug: req.slug, kind: req.kind, text: req.text, agent }, SEND_TIMEOUT);
             if (typeof launched?.terminalId === "string") lastTarget = launched.terminalId;
           }
-          else await request("dc.start", { ws, brief: req.brief ?? req.text, agent }, SEND_TIMEOUT);
+          else await request("dc.start", { ws, brief: req.brief ?? req.text, ...(req.designKind ? { kind: req.designKind } : {}), agent }, SEND_TIMEOUT);
         },
       });
     },
@@ -160,7 +161,9 @@ async function boot(): Promise<void> {
       const known = await orca.storage.get(expectKey);
       if (Array.isArray(known)) {
         await orca.storage.delete(expectKey);
-        handle.expectNew(known.filter((item): item is string => typeof item === "string"));
+        const brief = await orca.storage.get(`expectBrief:${ws}`);
+        await orca.storage.delete(`expectBrief:${ws}`);
+        handle.expectNew(known.filter((item): item is string => typeof item === "string"), typeof brief === "string" ? brief : undefined);
       }
     } catch {
       // Storage unavailable: the canvas shows its last design.

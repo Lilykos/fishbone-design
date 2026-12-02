@@ -40,7 +40,7 @@ test('New design opens the canvas and leaves a note for it to start one', async 
   await worker.deactivate()
 })
 
-test('the status bar item shows only in workspaces that use the canvas', async () => {
+test('the status bar item shows whenever a workspace is focused', async () => {
   const plain = makeRoot([])
   const used = makeRoot(['minimal'])
   await (await import('./store.ts')).initCanvas(used)
@@ -49,6 +49,6 @@ test('the status bar item shows only in workspaces that use the canvas', async (
   await worker.emit('workspace.changed', { context: ctx('p') })
   const updates = (host.callsOf('statusBar.update') as any[]).map((u) => u.visible)
   // The last update is for the last event, even though an earlier one finished later.
-  assert.deepEqual(updates.slice(-2), [true, false])
+  assert.deepEqual(updates.slice(-2), [true, true])
   await worker.deactivate()
 })

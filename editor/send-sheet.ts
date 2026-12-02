@@ -65,6 +65,8 @@ export interface SheetOptions {
   text: string;
   /** What is sent: names the sheet ("Send these comments to Claude"). Comments when not given. */
   kind?: RequestKind;
+  /** The person's own words, shown in place of `text` (the full request sits behind a disclosure). */
+  summary?: string;
   rows: readonly AgentRow[];
   preferred: string | null;
   onSend(terminalId: string): Promise<void>;
@@ -124,7 +126,14 @@ export function openSendSheet(options: SheetOptions): Promise<boolean> {
     const error = el("div", "dc-error");
     error.setAttribute("role", "alert");
     queued.hidden = true;
-    sheet.append(title, subline, el("pre", "", options.text), el("div", "dc-hint", t("sendSheetHint")), queued, error);
+    sheet.append(title, subline);
+    if (options.summary) {
+      sheet.append(el("pre", "", options.summary));
+      const full = el("details");
+      full.append(el("summary", "", t("sendSheetFull")), el("pre", "", options.text));
+      sheet.append(full);
+    } else sheet.append(el("pre", "", options.text));
+    sheet.append(el("div", "dc-hint", t("sendSheetHint")), queued, error);
     const row = el("div", "dc-row");
     const cancel = button(t("cancel"), null, () => close(false));
 
