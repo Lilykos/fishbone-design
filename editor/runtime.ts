@@ -590,19 +590,6 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     return !!color && color !== "transparent" && !/rgba\([^)]*,\s*0\)$/.test(color);
   }
 
-  /** What the page fades into: its background colour, or for a gradient, dark or light by its text. */
-  function pageBackground() {
-    var els = [document.body, document.documentElement];
-    for (var i = 0; i < els.length; i++) {
-      var c = els[i] && getComputedStyle(els[i]).backgroundColor;
-      if (opaque(c)) return c;
-    }
-    var ink = document.body ? getComputedStyle(document.body).color : "";
-    var rgb = (ink.match(/\d+(\.\d+)?/g) || []).slice(0, 3).map(Number);
-    var light = rgb.length === 3 && 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2] > 150;
-    return light ? "#121212" : "#ffffff";
-  }
-
   /** Outlines what the shown tweak drives; the rest of the page is left as it is. */
   function drawTweak() {
     while (tweakLayer.firstChild) tweakLayer.removeChild(tweakLayer.firstChild);
@@ -849,13 +836,14 @@ export const RUNTIME_SOURCE = String.raw`(function () {
       else if (mode === "move" && boxed === selected && boxed.getAttribute("data-dc-id")) chipText = boxed.getAttribute("data-dc-id");
       selChip.style.display = chipText ? "block" : "none";
       selChip.textContent = chipText;
-      // Above the selection unless the page has no room there: below would cover the next line of text
+      // Above the selection when there is room, else below, else inside its top-left corner
       var above = selRect.y - 26 * scale >= 0;
+      var inside = !above && selRect.y + selRect.height + 26 * scale > maxY;
       selChip.className = "chip" + (above ? " above" : "");
       // Keep the chip inside the page: pull it left of the right edge, never past the left one
       var chipW = selChip.offsetWidth * scale;
       selChip.style.left = Math.max(-selRect.x, Math.min(0, maxX - selRect.x - chipW)) + "px";
-      selChip.style.top = above ? "auto" : "calc(100% + " + 4 * scale + "px)";
+      selChip.style.top = inside ? "2px" : above ? "auto" : "calc(100% + " + 4 * scale + "px)";
       selChip.style.bottom = above ? "calc(100% + " + 4 * scale + "px)" : "auto";
     }
     drawTweak();

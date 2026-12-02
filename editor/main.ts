@@ -59,7 +59,6 @@ async function boot(): Promise<void> {
   document.body.style.cssText = "margin:0;height:100%;position:relative;overflow:hidden;background:var(--orca-background)";
   // First paint: the toolbar's frame and the last design's name, before anything asks the worker.
   const skeleton = paintSkeleton(document.body, readTheme(), t("loadingCanvas"));
-  void storageGet("lastName").then((name) => name && skeleton.setName(name));
   // The document only marks where the canvas lives: its id names the workspace (Orca never tells an
   // editor its file's path). Without a document text, the focused workspace is the fallback.
   const doc = await orca.document?.get();
@@ -86,6 +85,7 @@ async function boot(): Promise<void> {
     return;
   }
 
+  void storageGet(`lastName:${ws}`).then((name) => name && skeleton.setName(name));
   let currentSlug: string | null = await storageGet(`last:${ws}`);
   /** The terminal the last send went to: its row is the one whose state the canvas shows. */
   let lastTarget: string | null = null;
@@ -130,7 +130,7 @@ async function boot(): Promise<void> {
   api.listDesigns = async () => {
     const list = await listDesigns();
     const title = list.designs.find((summary) => summary.slug === currentSlug)?.title;
-    if (title) void orca.storage.set("lastName", title).catch(() => {});
+    if (title) void orca.storage.set(`lastName:${ws}`, title).catch(() => {});
     return list;
   };
 

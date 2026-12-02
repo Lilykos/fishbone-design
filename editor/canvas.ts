@@ -1144,7 +1144,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const open = comments.filter(isOpen).length;
     const items = open + declaredTweaks().length;
     sideBadge.textContent = items ? String(items) : "";
-    sideButton.setAttribute("aria-label", items ? `${t("sidePanel")}, ${items}` : t("sidePanel"));
+    const tweakTotal = declaredTweaks().length;
+    sideButton.setAttribute(
+      "aria-label",
+      items ? `${t("sidePanel")}, ${t("sidePanelCounts", { comments: countText("openComments", open), tweaks: countText("tweakCount", tweakTotal) })}` : t("sidePanel"),
+    );
     commentsTab.textContent = open ? `${t("comments")} · ${open}` : t("comments");
     renderTweakButtons();
   }
@@ -1938,7 +1942,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     renderTweakButtons();
   }
 
-  function countText(kind: "elements" | "artboards" | "openComments", n: number): string {
+  function countText(kind: "elements" | "artboards" | "openComments" | "tweakCount", n: number): string {
     return t(`${kind}_${n === 1 ? "one" : "other"}`, { count: String(n) });
   }
 
