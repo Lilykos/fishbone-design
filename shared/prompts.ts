@@ -35,7 +35,7 @@ export function formatComment(comment: Comment, manifest: Manifest | null): stri
 export function commentsPrompt(slug: string, manifest: Manifest | null, comments: readonly Comment[]): string {
   const title = manifest ? `"${manifest.title}" ` : "";
   return [
-    `Please revise the design ${title}in ${DESIGN_DIR}/${slug}/ for ${comments.length === 1 ? "this comment" : `these ${comments.length} comments`} from the Design canvas:`,
+    `Please revise the design ${title}in ${DESIGN_DIR}/${slug}/ for ${comments.length === 1 ? "this comment" : `these ${comments.length} comments`} from Orcanvas:`,
     "",
     comments.map((comment) => formatComment(comment, manifest)).join("\n\n"),
     "",
@@ -56,7 +56,7 @@ const KIND_NAMES: Record<DesignKind, string> = {
 /** The message that starts a new design. */
 export function newDesignPrompt(brief: string, kind?: DesignKind): string {
   return [
-    "Create a new design on the Design canvas:",
+    "Create a new design on Orcanvas:",
     "",
     brief.trim(),
     ...(kind ? ["", `Make it a ${KIND_NAMES[kind]} (kind "${kind}").`] : []),
@@ -86,7 +86,7 @@ export function applyTweaksPrompt(slug: string, manifest: Manifest, values: Twea
     .filter((tweak) => tweak.id in changed)
     .map((tweak) => `- ${tweak.id} "${tweak.label}": ${tweak.var} = ${cssValue(tweak, changed[tweak.id]!)} (now ${cssValue(tweak, tweak.default)})`);
   return [
-    `Please make these tweak values from the Design canvas part of the design "${manifest.title}" in ${DESIGN_DIR}/${slug}/:`,
+    `Please make these tweak values from Orcanvas part of the design "${manifest.title}" in ${DESIGN_DIR}/${slug}/:`,
     "",
     lines.join("\n"),
     "",

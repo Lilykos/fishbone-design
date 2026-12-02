@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Design canvas agent CLI (generated from tools/dc.ts).
+// Orcanvas agent CLI (generated from tools/dc.ts).
 
 // tools/dc.ts
 import { existsSync, readFileSync } from "node:fs";
@@ -8801,7 +8801,7 @@ function overrides(tweaks2, values) {
 }
 function renderTweaksCss(tweaks2, values) {
   const lines = Object.entries(overrides(tweaks2, values)).filter(([, value]) => value !== "").map(([name, value]) => `  ${name}: ${value};`);
-  const header = "/* Written by the Design canvas from tweaks.json; change the values on the canvas, not here. */\n";
+  const header = "/* Written by Orcanvas from tweaks.json; change the values on the canvas, not here. */\n";
   return lines.length ? `${header}:root {
 ${lines.join("\n")}
 }
@@ -8993,10 +8993,11 @@ import path3 from "node:path";
 // worker/guide.ts
 var sizes = Object.entries(SIZE_PRESETS).map(([name, size]) => `${name} ${size.width}x${size.height}`).join(", ");
 var CLI2 = "node design/.canvas/dc.mjs";
-var GUIDE_START = "# Designs\n\nThis folder holds designs shown on the Design canvas in Orca.";
+var GUIDE_START = "# Designs\n\nThis folder holds designs shown on Orcanvas in Orca.";
+var LEGACY_GUIDE_START = "# Designs\n\nThis folder holds designs shown on the Design canvas in Orca.";
 var DESIGN_GUIDE = `# Designs
 
-This folder holds designs shown on the Design canvas in Orca. The user looks at them there,
+This folder holds designs shown on Orcanvas in Orca. The user looks at them there,
 points at elements and writes comments, and asks you to revise.
 
 ## The canvas CLI
@@ -9339,7 +9340,8 @@ async function refreshGuide(root) {
   if (cli) await writeIfChanged(path3.join(base2, CLI_FILE), cli);
   const readme = path3.join(base2, README_FILE);
   const current = await readOrNull(readme);
-  if (current === DESIGN_GUIDE || current !== null && !current.startsWith(GUIDE_START)) return;
+  const isOrcaGuide = current !== null && (current.startsWith(GUIDE_START) || current.startsWith(LEGACY_GUIDE_START));
+  if (current === DESIGN_GUIDE || current !== null && !isOrcaGuide) return;
   await writeFileAtomic(readme, DESIGN_GUIDE);
 }
 async function readManifest(root, slug) {
@@ -9403,7 +9405,7 @@ function updateComments(root, slug, change) {
     try {
       await stat2(path3.join(dir, MANIFEST_FILE));
     } catch (error) {
-      throw isMissing(error) ? new Error(`No design ${slug}`) : error;
+      throw isMissing(error) ? new Error("That design no longer exists.") : error;
     }
     const { file, result } = change(await readComments(root, slug));
     await writeFileAtomic(path3.join(dir, COMMENTS_FILE), `${JSON.stringify(commentsFileSchema.parse(file), null, 2)}
@@ -9605,7 +9607,7 @@ async function create(root, args) {
   }
   return {
     ok: true,
-    message: `Created ${DESIGN_DIR}/${slug}/. It shows on the Design canvas now. Replace each placeholder page with the design; conventions are in ${DESIGN_DIR}/README.md.`,
+    message: `Created ${DESIGN_DIR}/${slug}/. It shows on Orcanvas now. Replace each placeholder page with the design; conventions are in ${DESIGN_DIR}/README.md.`,
     files: checked.data.artboards.map((artboard) => `${DESIGN_DIR}/${slug}/${artboard.file}`)
   };
 }

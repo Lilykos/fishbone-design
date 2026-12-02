@@ -103,7 +103,7 @@ export interface CanvasHandle {
   setTheme(colors: ThemeColors): void;
   /** `title` is the agent's name (its terminal's title), for the status chip. */
   setAgentStatus(status: AgentStatus, title?: string): void;
-  /** Orca: opens the new-design card (the "Design: New design…" command). */
+  /** Orca: opens the new-design card (the "Orcanvas: New design…" command). */
   startNew(): void;
   /** Files changed on disk (Orca pushes this): re-read the list and/or the shown design now. */
   refresh(slugs: readonly string[], list: boolean): void;

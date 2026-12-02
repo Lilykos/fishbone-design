@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.0
+
+**Renamed to Orcanvas.** The plugin id is now `orcanvas` (it was `design-canvas`), and the commands are
+`orcanvas.openCanvas` and `orcanvas.newDesign`, titled "Orcanvas: Open canvas" and "Orcanvas: New design…".
+If you have the old dev plugin loaded, unload it and load this one. Saved panel preferences reset.
+
+UX pass since 0.1.1:
+
+- **Panel:** recent designs can be shown as a list or a grid (#36).
+- **Feedback:** a feedback loop after Send (#37).
+- **Pins:** pins and the in-page overlay (#38).
+- **Send sheet:** busy state, error placement, dialog semantics and copy (#39).
+- **Start flow:** the home panel and the canvas's new-design card (#40).
+- **Errors and copy:** one error mapper, plural and limit-aware strings, and a first-run README (#41).
+- **Popover, menus and comment list:** a pass on each (#42).
+- **Toolbar, tweaks and toasts:** a pass on each (#43).
+- **Artboards at the extremes:** error and stalled boards, label focus, safe truncation (#44).
+- **Motion:** reduced-motion guard, overlay entrances, camera glide, panel and toast motion (#45).
+
 ## 0.1.1
 
 - **Icon:** the plugin icon is now the Orca Progress orca (black, white keyline, no tile) with a paint brush lying along its belly where Progress has its check.

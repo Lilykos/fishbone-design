@@ -1,4 +1,6 @@
-# Design canvas for Orca
+# Orcanvas
+
+Formerly “Design canvas” (plugin id design-canvas).
 
 Where you and your agents design together, in [Orca](https://github.com/stablyai/orca). Your agent draws
 designs as HTML artboards in `design/`; you look at them side by side on a canvas, point at what should
@@ -12,8 +14,8 @@ the Paseo plugin open unchanged.
 
 ## Use it
 
-1. **Start a design.** Open the **Design** panel in the right sidebar (or press `Cmd/Ctrl+Alt+D` for
-   **Design: Open canvas**, which creates `design/canvas.design.json` the first time). Describe what you want,
+1. **Start a design.** Open the **Orcanvas** panel in the right sidebar (or press `Cmd/Ctrl+Alt+D` for
+   **Orcanvas: Open canvas**, which creates `design/canvas.design.json` the first time). Describe what you want,
    pick the agent, and press **Create** (`Cmd/Ctrl+Enter`). The agent draws it as HTML artboards in `design/`,
    and the canvas opens on them. An agent has to be installed; with none running, the panel starts one.
 2. **Point at what should change.** Press **Comment** (`C`) and click an element. It picks the nearest named
@@ -33,7 +35,7 @@ More on the canvas:
   selecting and commenting, so the design works as it would in a browser.
 - **Navigate:** scroll to pan, `Cmd/Ctrl`+scroll to zoom, `Cmd/Ctrl+0` to fit, `Shift+G` for the layout grid.
   `Cmd/Ctrl+Z` undoes moves, resizes and text edits.
-- **Designs:** **Design: New design…** opens the canvas on its new-design card. The **Design** panel lists
+- **Designs:** **Orcanvas: New design…** opens the canvas on its new-design card. The **Orcanvas** panel lists
   recent designs from every workspace with live thumbnails (as a grid or a list), and imports exported zips.
 
 ## How the agent hears you
@@ -71,6 +73,8 @@ content security policy that blocks network loads; a design's own script can sti
 so open only designs you trust.
 
 ## Develop
+
+Source: [github.com/Lilykos/orcanvas](https://github.com/Lilykos/orcanvas).
 
 ```bash
 npm install && npm run vendor      # installs the dev and test dependencies (happy-dom too); bundles vendor/zod.js and assets/dc.mjs

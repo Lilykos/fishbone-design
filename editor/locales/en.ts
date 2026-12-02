@@ -159,7 +159,7 @@ const en = {
   "briefPlaceholder_wireframe": "Checkout flow, mobile, 4 screens",
   "briefPlaceholder_other": "A logo exploration, 6 variations",
   "briefLabel": "Describe the design",
-  "dropZipOnly": "Drop a .zip exported from a design canvas.",
+  "dropZipOnly": "Drop a .zip exported from Orcanvas.",
   "panelWorkspace": "Workspace",
   "panelSendTo": "Send to",
   "panelRunning": "Running agent: {{title}}",

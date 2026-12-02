@@ -1,4 +1,4 @@
-// The design canvas as an Orca custom editor on design/canvas.design.json. The document itself is
+// Orcanvas as an Orca custom editor on design/canvas.design.json. The document itself is
 // only a marker: everything the canvas shows comes from the worker, for the workspace the file is in.
 import "../shared/protocol";
 import type { AgentRow } from "../shared/protocol";
@@ -71,7 +71,7 @@ async function boot(): Promise<void> {
       return;
     }
     if (!located.ws) {
-      notice("This file isn't a design canvas entry. Use Design: Open canvas to open a workspace's canvas.");
+      notice("This file isn't an Orcanvas entry. Use Orcanvas: Open canvas to open a workspace's canvas.");
       return;
     }
     ws = located.ws;
@@ -136,7 +136,7 @@ async function boot(): Promise<void> {
   });
 
   orca.on("theme", () => handle.setTheme(readTheme()));
-  // "Design: New design…" leaves a note in storage; it may arrive before or after the canvas opens.
+  // "Orcanvas: New design…" leaves a note in storage; it may arrive before or after the canvas opens.
   const pendingKey = `pendingNew:${ws}`;
   const takePending = async () => {
     try {
@@ -205,4 +205,4 @@ async function boot(): Promise<void> {
   void updateStatus();
 }
 
-void boot().catch((error: unknown) => notice(`The design canvas could not start: ${error instanceof Error ? error.message : String(error)}`));
+void boot().catch((error: unknown) => notice(`Orcanvas could not start:${error instanceof Error ? error.message : String(error)}`));

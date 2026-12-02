@@ -1,8 +1,8 @@
 {
   "manifestVersion": 2,
-  "id": "design-canvas",
-  "name": "Design canvas",
-  "version": "0.1.1",
+  "id": "orcanvas",
+  "name": "Orcanvas",
+  "version": "0.2.0",
   "description": "Where people and agents design together: HTML artboards on a canvas, with comments, edits and tweaks the agent revises.",
   "icon": "assets/icon.png",
   "engines": {
@@ -38,7 +38,7 @@
     "customEditors": [
       {
         "id": "canvas",
-        "title": "Design canvas",
+        "title": "Orcanvas",
         "extensions": [
           ".design.json"
         ],
@@ -50,19 +50,19 @@
     ],
     "commands": [
       {
-        "id": "design.openCanvas",
-        "title": "Design: Open canvas",
+        "id": "orcanvas.openCanvas",
+        "title": "Orcanvas: Open canvas",
         "when": "workspace"
       },
       {
-        "id": "design.newDesign",
-        "title": "Design: New design\u2026",
+        "id": "orcanvas.newDesign",
+        "title": "Orcanvas: New design\u2026",
         "when": "workspace"
       }
     ],
     "keybindings": [
       {
-        "command": "design.openCanvas",
+        "command": "orcanvas.openCanvas",
         "key": "Mod+Alt+D",
         "when": "workspace"
       }
@@ -70,10 +70,10 @@
     "statusBarItems": [
       {
         "id": "design",
-        "text": "Design",
+        "text": "Orcanvas",
         "icon": "layers",
-        "tooltip": "Design canvas — open or start a design",
-        "command": "design.openCanvas"
+        "tooltip": "Orcanvas — open or start a design",
+        "command": "orcanvas.openCanvas"
       }
     ],
     "events": [
@@ -84,7 +84,7 @@
     "panels": [
       {
         "id": "home",
-        "title": "Design",
+        "title": "Orcanvas",
         "icon": "layers",
         "entry": "panel/home.ts",
         "ui": "html"
