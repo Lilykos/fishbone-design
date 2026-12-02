@@ -1342,9 +1342,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         ? t("sentDone")
         : count
           ? t(`${running ? "sendAnyway" : "sendComments"}_${count === 1 ? "one" : "other"}`, { count: String(count) })
-          : design && !design.manifest
-            ? t("sendUnreadable")
-            : t("sendNone");
+          : t("sendNone");
     sendButton.classList.toggle("dc-success", sentFlash && !sending);
     sendButton.disabled = count === 0 && !sentFlash ? true : sending || !slug;
     sendHint.textContent = running && count ? t("agentBusyHint", { agent: name }) : "";
@@ -1780,7 +1778,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const comments_ = comments.filter(isOpen).length;
     const tweaks_ = declaredTweaks().length;
     const wide = host.clientWidth >= 900;
-    const open = sideManual ?? (wide && comments_ + tweaks_ > 0);
+    // A design with neither comments nor tweaks keeps the panel shut, whatever was remembered.
+    const open = comments_ + tweaks_ > 0 && (sideManual ?? wide);
     if (!open) return setSide(null);
     setSide(tabWithItems(sideTab));
   }
@@ -2438,6 +2437,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       board.wrap.remove();
     }
     boards.clear();
+    // Group headings belong to the boards: none may outlive them on the error card or empty canvas.
+    for (const { node } of headings) node.remove();
+    headings = [];
     closePopover();
   }
 
@@ -3332,6 +3334,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         unmovableToastAt = now;
         break;
       }
+      case "selected":
+        // One selection across all boards: the others drop theirs.
+        for (const other of boards.values()) if (other !== board && other.ready) post(other, { type: "clear-selection" });
+        break;
       case "unmovable": {
         const now = Date.now();
         const key = message.reason === "resize" ? "notResizable" : message.reason === "unit" ? "notMovableUnit" : "notMovable";

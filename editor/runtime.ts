@@ -1004,6 +1004,7 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     try { window.focus(); } catch (e) {}
     selected = el;
     hovered = null;
+    if (el) post({ type: "selected" });
     schedule();
     // What can't move only says so once dragged, so a double click to edit text stays quiet.
     var page = event.target === document.documentElement || event.target === document.body;

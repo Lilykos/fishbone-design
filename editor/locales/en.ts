@@ -36,7 +36,6 @@ const en = {
   "noCommentsYetComment": "Click an element in a design to comment on it. Hold Alt to pick the exact element.",
   "sendComments_one": "Send 1 comment to the agent",
   "sendComments_other": "Send {{count}} comments to the agent",
-  "sendUnreadable": "Can't send while the design can't be read",
   "sendNone": "Nothing to send",
   "agentFallback": "the agent",
   "agentWorkingNamed": "{{agent}} is working…",
