@@ -89,13 +89,16 @@ export interface CanvasOptions {
   theme: ThemeColors;
   initialSlug: string | null;
   onSlugChange(slug: string | null): void;
+  /** Orca: a system notification, used when the canvas tab is hidden as the agent finishes. */
+  notify?(title: string, body: string): void;
   /** How often to look for changes on disk. */
   pollMs?: number;
 }
 
 export interface CanvasHandle {
   setTheme(colors: ThemeColors): void;
-  setAgentStatus(status: AgentStatus): void;
+  /** `title` is the agent's name (its terminal's title), for the status chip. */
+  setAgentStatus(status: AgentStatus, title?: string): void;
   /** Orca: opens the new-design card (the "Design: New design…" command). */
   startNew(): void;
   /** Files changed on disk (Orca pushes this): re-read the list and/or the shown design now. */
@@ -259,7 +262,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   sideHead.append(commentsTab, tweaksTab);
   const commentsPane = el("div", "dc-pane");
   const commentsBar = el("div", "dc-pane-bar");
-  commentsBar.append(resolvedToggle);
+  const reviewLine = el("div", "dc-review");
+  commentsBar.append(resolvedToggle, reviewLine);
   const sideList = el("div", "dc-side-list");
   const sideFoot = el("div", "dc-side-foot");
   const sendButton = button("", "send", () => void sendComments(), "dc-btn dc-primary");
@@ -325,6 +329,25 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   let popover: { state: Popover; node: HTMLDivElement } | null = null;
   let agentStatus: AgentStatus = null;
   let sending = false;
+  let sentFlash = false;
+  let sentFlashTimer: ReturnType<typeof setTimeout> | null = null;
+  /** True once the agent has been seen idle (or working) since the last send: no more "waiting". */
+  let settled = true;
+  /** A working state was reported since the last send: the next idle is the agent finishing. */
+  let sawWorking = false;
+  /** A finish seen but not yet summarised: waits for the next comments refresh or 1.5 s. */
+  let finishTimer: ReturnType<typeof setTimeout> | null = null;
+  let agentTitle = "";
+  /** The comments of the last send, for the "waiting / finished" chip. */
+  let sentBatch: { slug: string; ids: Set<string> } | null = null;
+  let finished: { text: string; tone: "success" | "warning" } | null = null;
+  let finishedTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Comments resolved since the person last looked: shown with a New badge and a review line. */
+  const unseen = new Set<string>();
+  let reviewUntil = 0;
+  let reviewTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Items that just moved between side-list sections, flashed once. */
+  const flash = new Set<string>();
   /** While the agent draws a new design: the designs there were before, so the new one can be shown. */
   let expectingNew: Set<string> | null = null;
   let spaceHeld = false;
@@ -637,8 +660,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     ];
     let shown = 0;
     for (const [statusName, title] of sections) {
-      if (statusName === "resolved" && !showResolved) continue;
-      const items = comments.filter((comment) => comment.status === statusName);
+      const items = comments.filter(
+        (comment) => comment.status === statusName && (statusName !== "resolved" || showResolved || unseen.has(comment.id)),
+      );
       if (items.length === 0) continue;
       sideList.append(el("div", "dc-side-section", `${title} · ${items.length}`));
       for (const comment of items) {
@@ -646,22 +670,38 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         const item = el("div", "dc-item");
         item.dataset.comment = comment.id;
         if (popover?.state.kind === "existing" && popover.state.id === comment.id) item.classList.add("dc-on");
+        if (flash.has(comment.id)) item.classList.add("dc-flash");
         const head = el("div", "dc-item-head");
         const artboard = design?.artboards.find((candidate) => candidate.id === comment.anchor.artboardId);
         head.append(el("span", `dc-num ${comment.status}`, String(comment.number)), el("span", "", artboard?.title ?? comment.anchor.artboardId));
+        if (unseen.has(comment.id)) head.append(el("span", "dc-new", t("newBadge")));
         const meta = el("div", "dc-item-meta", comment.anchor.text || comment.anchor.dcId || `<${comment.anchor.tag}>`);
         item.append(head, el("div", "dc-item-body", comment.body), meta);
-        if (comment.resolution) item.append(el("div", "dc-item-meta", `✓ ${comment.resolution}`));
+        if (comment.resolution) {
+          const note = el("div", "dc-item-meta dc-resolved-note");
+          note.append(el("span", "dc-check-mark", "✓"), doc.createTextNode(` ${comment.resolution}`));
+          item.append(note);
+        }
         item.addEventListener("click", () => revealComment(comment.id));
         sideList.append(item);
       }
     }
+    flash.clear();
     if (shown === 0) sideList.append(el("div", "dc-side-empty", t(mode === "comment" ? "noCommentsYetComment" : "noCommentsYet")));
     const count = pending().length;
-    sendLabel.textContent = count ? t("sendComments", { count: String(count) }) : t("sendNone");
     const running = agentStatus === "running" || agentStatus === "initializing";
-    sendButton.disabled = count === 0 || sending || running || !slug;
-    sendHint.textContent = running && count ? t("agentBusy") : "";
+    const name = agentName();
+    sendLabel.textContent = sending
+      ? t("sending")
+      : sentFlash
+        ? t("sentDone")
+        : count
+          ? t(running ? "sendAnyway" : "sendComments", { count: String(count) })
+          : t("sendNone");
+    sendButton.classList.toggle("dc-success", sentFlash && !sending);
+    sendButton.disabled = count === 0 && !sentFlash ? true : sending || !slug;
+    sendHint.textContent = running && count ? t("agentBusyHint", { agent: name }) : "";
+    renderReview();
     sideButton.lastChild?.remove();
     const open = comments.filter(isOpen).length;
     sideButton.append(doc.createTextNode(open ? `${t("comments")} · ${open}` : t("comments")));
@@ -878,12 +918,24 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       const sentIds = new Set(batch.map((comment) => comment.id));
       const now = Date.now();
       comments = comments.map((comment) => (sentIds.has(comment.id) ? { ...comment, status: "sent" as const, sentAt: now } : comment));
+      for (const id of sentIds) flash.add(id);
+      sentBatch = { slug, ids: sentIds };
+      setFinished(null);
+      settled = false;
+      sawWorking = false;
+      sentFlash = true;
+      if (sentFlashTimer) clearTimeout(sentFlashTimer);
+      sentFlashTimer = setTimeout(() => {
+        sentFlash = false;
+        renderSide();
+      }, 600);
       toast(t("sent", { count: String(batch.length) }));
     } catch (error) {
       fail(error);
     } finally {
       sending = false;
       refreshComments();
+      renderStatus();
     }
   }
 
@@ -909,6 +961,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   function setSide(tab: "comments" | "tweaks" | null): void {
+    // Leaving the Comments list counts as having looked at the new resolutions.
+    if (!side.hidden && sideTab === "comments" && tab !== "comments" && unseen.size > 0) {
+      unseen.clear();
+      renderSide();
+    }
     side.hidden = tab === null;
     if (tab) sideTab = tab;
     commentsPane.hidden = sideTab !== "comments";
@@ -1248,10 +1305,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const changed = Object.keys(prune(tweaks, tweakValues)).length > 0;
     const running = agentStatus === "running" || agentStatus === "initializing";
     resetButton.disabled = !changed;
-    applyButton.disabled = !changed || running;
+    applyButton.disabled = !changed;
     tweakActions.hidden = tweaks.length === 0;
-    suggestButton.disabled = !slug || !design?.manifest || running;
-    tweakHint.textContent = running ? t("agentBusy") : tweaks.length ? t("tweaksHint") : "";
+    suggestButton.disabled = !slug || !design?.manifest;
+    tweakHint.textContent = running ? t("agentBusyHint", { agent: agentName() }) : tweaks.length ? t("tweaksHint") : "";
     tweaksTab.textContent = tweaks.length ? `${t("tweaks")} · ${tweaks.length}` : t("tweaks");
   }
 
@@ -1832,6 +1889,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     options.onSlugChange(next);
     design = null;
     comments = [];
+    unseen.clear();
+    sentBatch = null;
+    settled = true;
+    if (finishTimer) clearTimeout(finishTimer);
+    finishTimer = null;
+    setFinished(null);
     tweakValues = {};
     sentVars.clear();
     tweaksRendered = "";
@@ -1852,7 +1915,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       const next = await api.getDesign(wanted);
       if (destroyed || slug !== wanted) return;
       design = next;
+      if (design && design.slug === next.slug) noteResolutions(comments, next.comments);
       comments = next.comments;
+      if (finishTimer) summarizeFinish();
+      else maybeFinished();
       // Values the user is still changing win over the saved ones.
       if (!tweakSave && tweaksInFlight === 0) tweakValues = next.tweakValues;
       showBanner(next.error);
@@ -2152,10 +2218,113 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   // Orca pushes changes (refresh); the poll is only a safety net.
   const timer = setInterval(() => void tick(), options.pollMs ?? 5000);
 
+  function agentName(): string {
+    const full = agentTitle || t("agentFallback");
+    return full.length > 20 ? `${full.slice(0, 19)}…` : full;
+  }
+
   function renderStatus(): void {
     status.innerHTML = "";
+    const name = agentName();
+    const waiting = sentBatch !== null && sentBatch.slug === slug && comments.some((comment) => sentBatch!.ids.has(comment.id) && comment.status === "sent");
     if (agentStatus === "running" || agentStatus === "initializing") {
-      status.append(el("span", "dc-dot"), doc.createTextNode(t("agentWorking")));
+      status.append(el("span", "dc-dot"), doc.createTextNode(t("agentWorkingNamed", { agent: name })));
+    } else if (finished) {
+      status.append(el("span", `dc-dot dc-still dc-${finished.tone}`), doc.createTextNode(finished.text));
+    } else if (waiting && !settled) {
+      status.append(el("span", "dc-dot dc-still"), doc.createTextNode(t("sentWaiting", { agent: name })));
+    }
+    status.title = status.textContent ? agentTitle || name : "";
+  }
+
+  function setFinished(next: { text: string; tone: "success" | "warning" } | null): void {
+    if (finishedTimer) clearTimeout(finishedTimer);
+    finishedTimer = null;
+    finished = next;
+    if (next) {
+      finishedTimer = setTimeout(() => {
+        finished = null;
+        renderStatus();
+      }, 12_000);
+    }
+    renderStatus();
+  }
+
+  /** Working → idle with sent comments outstanding: say how it went, and tell a hidden tab. */
+  /** Idle after a send is only "finished" once it was seen working, or one of the sent comments is resolved. */
+  function maybeFinished(): void {
+    if (settled || agentStatus !== "idle" || !sentBatch || sentBatch.slug !== slug) return;
+    const batch = sentBatch;
+    if (sawWorking || comments.some((comment) => batch.ids.has(comment.id) && comment.status === "resolved")) agentFinished();
+  }
+
+  function agentFinished(): void {
+    if (finishTimer) return;
+    // Give the resolutions just written a moment to arrive: the next refresh, or 1.5 s.
+    finishTimer = setTimeout(summarizeFinish, 1500);
+  }
+
+  function summarizeFinish(): void {
+    if (finishTimer) clearTimeout(finishTimer);
+    finishTimer = null;
+    settled = true;
+    const batch = sentBatch;
+    if (!batch || batch.slug !== slug) return;
+    const mine = comments.filter((comment) => batch.ids.has(comment.id));
+    if (!mine.some((comment) => comment.status === "sent")) return;
+    const resolved = mine.filter((comment) => comment.status === "resolved").length;
+    const open = mine.length - resolved;
+    const name = agentName();
+    setFinished(
+      resolved > 0 && open === 0
+        ? { text: t("finishedAll", { agent: name, resolved: String(resolved), total: String(mine.length) }), tone: "success" }
+        : resolved > 0
+          ? { text: t("finishedSome", { agent: name, resolved: String(resolved), total: String(mine.length) }), tone: "warning" }
+          : { text: t("finishedOpen", { agent: name, open: String(open) }), tone: "warning" },
+    );
+    if (doc.hidden) {
+      options.notify?.(t("notifyTitle"), t("notifyBody", { agent: name, design: design?.manifest?.title ?? slug ?? "", resolved: String(resolved) }));
+    }
+  }
+
+  /** The "N resolved · Review" line in the Comments header, for a while after resolutions arrive. */
+  function renderReview(): void {
+    reviewLine.innerHTML = "";
+    if (unseen.size === 0 || Date.now() > reviewUntil) return;
+    reviewLine.append(
+      el("span", "", t("resolvedByAgent", { count: String(unseen.size), agent: agentName() })),
+      button(t("review"), null, () => {
+        showResolved = true;
+        resolvedBox.checked = true;
+        const first = comments.find((comment) => unseen.has(comment.id));
+        unseen.clear();
+        refreshComments();
+        if (first) sideList.querySelector(`[data-comment="${first.id}"]`)?.scrollIntoView({ block: "nearest" });
+      }, "dc-btn dc-mini"),
+    );
+  }
+
+  /** Called with each loaded design: comments the agent resolved since the last load are "new". */
+  function noteResolutions(before: Comment[], after: Comment[]): void {
+    const was = new Map(before.map((comment) => [comment.id, comment.status]));
+    let any = false;
+    for (const comment of after) {
+      const prev = was.get(comment.id);
+      if (prev && prev !== comment.status) {
+        flash.add(comment.id);
+        if (comment.status === "resolved" && prev === "sent") {
+          unseen.add(comment.id);
+          any = true;
+        }
+      }
+    }
+    if (any) {
+      reviewUntil = Date.now() + 10_000;
+      if (reviewTimer) clearTimeout(reviewTimer);
+      reviewTimer = setTimeout(() => {
+        unseen.clear();
+        renderSide();
+      }, 10_100);
     }
   }
 
@@ -2170,8 +2339,16 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       if (listChanged) forceList = true;
       if (listChanged || (slug !== null && slugs.includes(slug))) void tick();
     },
-    setAgentStatus(next) {
+    setAgentStatus(next, title) {
+
       agentStatus = next;
+      agentTitle = title ?? "";
+      const busy = (value: AgentStatus) => value === "running" || value === "initializing";
+      // Only a real idle counts as finished: a vanished terminal or a failed lookup (null) does not.
+      if (busy(next)) {
+        if (!settled) sawWorking = true;
+        setFinished(null);
+      } else if (next === "idle") maybeFinished();
       renderStatus();
       renderSide();
     },
@@ -2188,6 +2365,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       for (const key of [...pendingMoves.keys()]) void flush(key);
       clearInterval(timer);
       if (toastTimer) clearTimeout(toastTimer);
+      if (finishedTimer) clearTimeout(finishedTimer);
+      if (finishTimer) clearTimeout(finishTimer);
+      if (sentFlashTimer) clearTimeout(sentFlashTimer);
+      if (reviewTimer) clearTimeout(reviewTimer);
       resizeObserver.disconnect();
       win.removeEventListener("message", onMessage);
       doc.removeEventListener("pointerdown", closeMenuOutside, true);
