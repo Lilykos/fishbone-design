@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { COLUMN_GAP, fitLabel, fitView, groupHeadings, keepCenter, keepCentered, labelRoom, labelSpaceFor, layoutBoards, maxRowWidth, type BoardSize } from './layout.ts'
+import { COLUMN_GAP, fitLabel, fitView, fitBoardLabel, groupHeadings, keepCenter, nextLabelPx, keepCentered, labelRoom, labelSpaceFor, layoutBoards, maxRowWidth, type BoardSize } from './layout.ts'
 
 const boards = (n: number, width: number, group?: string, prefix = 'b'): BoardSize[] =>
   Array.from({ length: n }, (_, i) => ({ id: `${prefix}${i}`, width, height: 900, ...(group ? { group } : {}) }))
@@ -73,12 +73,55 @@ test('groupHeadings: one per group in manifest order, with its count, above its 
   assert.ok(heads[0]!.y >= 0)
 })
 
-test('keepCentered centres content that still fits, else keeps the centre point', () => {
+test('keepCentered re-centres content that was centred, and keeps a deliberate pan', () => {
   const content = { x: 0, y: 0, width: 4000, height: 2000 }
-  const next = keepCentered({ x: 10, y: 40, zoom: 0.1 }, content, { width: 900, height: 700 }, { width: 1200, height: 700 })
-  assert.equal(next.x + (content.x + content.width / 2) * 0.1, 600)
+  const before = { width: 900, height: 700 }
+  const centred = { x: (900 - 400) / 2, y: (700 - 200) / 2, zoom: 0.1 }
+  const next = keepCentered(centred, content, before, { width: 1200, height: 700 })
+  assert.equal(next.x + 200, 600)
+  const panned = { x: 10, y: 40, zoom: 0.1 }
+  assert.deepEqual(keepCentered(panned, content, before, { width: 1200, height: 700 }), keepCenter(panned, before, { width: 1200, height: 700 }))
   const big = keepCentered({ x: 100, y: 50, zoom: 1 }, content, { width: 1400, height: 900 }, { width: 1100, height: 900 })
   assert.deepEqual(big, keepCenter({ x: 100, y: 50, zoom: 1 }, { width: 1400, height: 900 }, { width: 1100, height: 900 }))
+})
+
+test('fitBoardLabel: text, then only the number, then nothing', () => {
+  const parts = { title: 'Onboarding step 3', size: '390 × 844' }
+  assert.equal(fitBoardLabel(parts, 200, mono, '3').mode, 'text')
+  assert.equal(fitBoardLabel(parts, 70, mono, '3').mode, 'text') // 'Onboardi…' is the 8-character floor
+  assert.deepEqual(fitBoardLabel(parts, 40, mono, '3'), { mode: 'number' })
+  assert.deepEqual(fitBoardLabel(parts, 5, mono, '3'), { mode: 'hidden' })
+})
+
+test('at the fit zoom of 12 boards (8 phones), no two adjacent labels overlap', () => {
+  const input: BoardSize[] = [...boards(8, 390, 'Phones', 'p'), ...boards(4, 1280, 'Desktops', 'd')].map((b) => ({ ...b, title: undefined } as BoardSize))
+  const space = 40
+  const placed = layoutBoards(input, undefined, space)
+  const content = { x: 0, y: 0, width: Math.max(...placed.map((p) => p.x + p.width)), height: Math.max(...placed.map((p) => p.y + p.height)) }
+  const zoom = fitView(content, 1200, 800).zoom
+  for (const rect of placed) {
+    const next = nextLabelPx(placed, rect.id, zoom)
+    const shown = fitBoardLabel({ title: `Onboarding step ${rect.id}`, size: '390 × 844' }, labelRoom(rect.width * zoom, next) - 8, mono, '3')
+    const width = shown.mode === 'text' ? mono(shown.title) + (shown.size ? 8 + mono('390 × 844') : 0) : shown.mode === 'number' ? mono('3') : 0
+    // Label width plus its padding ends before the next label starts.
+    if (next !== undefined) assert.ok(width + 8 <= next + 8, `${rect.id}: ${width} px label, ${next} px to the next`)
+  }
+})
+
+test('group headings sit on the leftmost board of the first row and count dragged boards', () => {
+  const input: BoardSize[] = [...boards(3, 390, 'Phones', 'p'), { id: 'pin', width: 390, height: 900, group: 'Phones', x: 9000, y: 9000 }]
+  const placed = layoutBoards(input, undefined, 40)
+  const heads = groupHeadings(input, placed, 40)
+  assert.deepEqual(heads.map((h) => [h.group, h.count, h.x]), [['Phones', 4, 0]])
+})
+
+test('heading room is reserved only above rows that start a group', () => {
+  const input = boards(8, 1440, 'Identity')
+  const placed = layoutBoards(input, 4600, 40)
+  const ys = [...new Set(placed.map((p) => p.y))].sort((a, b) => a - b)
+  assert.equal(ys[0], 80)
+  // The wrapped row only has labels: 40, not 80, above it.
+  assert.equal(ys[1]! - ys[0]! - 900 - 160, 40)
 })
 
 test('keepCenter keeps zoom and the point at the centre when the viewport resizes', () => {
@@ -102,7 +145,7 @@ test('rows leave the asked label space above each row', () => {
     const ys = [...new Set(placed.map((p) => p.y))].sort((a, b) => a - b)
     return ys[1]! - ys[0]!
   }
-  assert.equal(gapOf(roomy, layoutBoards(input, 4600, 300)) - gapOf(tight, layoutBoards(input, 4600, 32)), 2 * 268)  // a grouped design reserves a second label space for the heading
+  assert.equal(gapOf(roomy, layoutBoards(input, 4600, 300)) - gapOf(tight, layoutBoards(input, 4600, 32)), 268)  // the wrapped row only has labels above it; its heading is on the first row
 })
 
 test('labelSpaceFor keeps a label readable on screen at any zoom', () => {

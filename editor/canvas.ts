@@ -35,12 +35,14 @@ import {
   LABEL_GAP,
   LABEL_HEIGHT,
   type FittedLabel,
+  fitBoardLabel,
   type GroupHeading,
   fitLabel,
   fitView,
   groupHeadings,
   keepCentered,
   labelRoom,
+  nextLabelPx,
   labelSpaceFor,
   maxRowWidth,
   layoutBoards,
@@ -791,6 +793,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     return { name, status, statusText, reload, reloadIcon, reloadText, badge, size: el("span", "") };
   }
 
+  function placedNow(): Placed[] {
+    return [...boards.values()].flatMap((board) => (board.placed ? [board.placed] : []));
+  }
+
   function boardLabel(board: Board, measure = labelMeasurer()): void {
     const { view: artboard, nodes } = board;
     const group = artboard.group || undefined;
@@ -810,24 +816,30 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const fullStatus = stuck ? LABEL_GAP + STATUS_ICON_PX + 6 + measure(statusText) + LABEL_GAP + measure(reloadLabel) + STATUS_CHROME_PX : 0;
     const reserved = (board.tweakCounts ? BADGE_SPACE : 0) + (mode === "move" ? GRIP_SPACE : 0);
     // Orca: a label takes at least LABEL_MIN_PX, overflowing into the gap, but stops short of the next label in its row.
-    const room = Math.max(24, labelRoom(onScreen, nextLabelPx(board)) - reserved - LABEL_PAD);
+    const room = Math.max(0, labelRoom(onScreen, nextLabelPx(placedNow(), artboard.id, view.zoom)) - reserved - LABEL_PAD);
     const statusShape = stuck ? (numberOnly || fullStatus > room ? "icon" : "full") : null;
     let nameText: string;
     let showSize = false;
+    let hideName = false;
     if (statusShape === "icon") {
       nameText = artboard.title;
     } else {
-      const fitted = fitLabel(
+      const index = design?.artboards.findIndex((candidate) => candidate.id === artboard.id) ?? -1;
+      const fitted = fitBoardLabel(
         { title: artboard.title, size },
         statusShape === "full" ? room - fullStatus : room,
         measure,
+        String(index + 1),
       );
-      nameText = fitted.title;
-      showSize = fitted.size;
+      // Too little room for the title: only the board's number; too little for that: nothing, but the label stays focusable.
+      nameText = fitted.mode === "text" ? fitted.title : fitted.mode === "number" ? String(index + 1) : artboard.title;
+      showSize = fitted.mode === "text" && fitted.size;
+      hideName = fitted.mode === "hidden";
     }
     nodes.name.textContent = nameText;
     nodes.name.setAttribute("aria-label", artboard.title);
-    nodes.name.classList.toggle("dc-sr", statusShape === "icon");
+    nodes.name.classList.toggle("dc-sr", statusShape === "icon" || hideName);
+    board.label.classList.toggle("dc-label-off", hideName && !stuck);
     nodes.status.hidden = statusShape !== "full";
     nodes.status.classList.toggle("dc-broken", stuck === "broken");
     nodes.statusText.textContent = statusText;
@@ -850,19 +862,6 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     nodes.size.hidden = !showSize;
     nodes.size.textContent = size;
     board.labelZoom = view.zoom;
-  }
-
-  /** Screen px from this label's left edge to the next label's in the same row, or undefined when it is the last. */
-  function nextLabelPx(board: Board): number | undefined {
-    const at = board.placed;
-    if (!at) return undefined;
-    let nearest: number | undefined;
-    for (const other of boards.values()) {
-      const rect = other.placed;
-      if (!rect || other === board || Math.abs(rect.y - at.y) > 1 || rect.x <= at.x) continue;
-      if (nearest === undefined || rect.x < nearest) nearest = rect.x;
-    }
-    return nearest === undefined ? undefined : Math.max(0, (nearest - at.x) * view.zoom - LABEL_GAP);
   }
 
   async function reloadBoard(board: Board): Promise<void> {

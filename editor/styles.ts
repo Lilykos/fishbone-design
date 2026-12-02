@@ -171,6 +171,7 @@ export const CANVAS_CSS = `
 .dc-group-head { position: absolute; height: 20px; line-height: 20px; transform-origin: 0 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   font-size: 13px; font-weight: 600; color: var(--dc-fg); letter-spacing: .01em; pointer-events: none; padding: 0 4px; }
 .dc-board-label:hover, .dc-board-label:focus-within { color: var(--dc-fg); background: var(--dc-surface2); }
+.dc-board-label.dc-label-off { padding: 0; gap: 0; }
 .dc-board-label [hidden] { display: none !important; }
 .dc-board-name { font: inherit; font-weight: 600; color: var(--dc-fg); background: none; border: 0; padding: 0; margin: 0; cursor: inherit; border-radius: 3px; }
 .dc-board-name:focus-visible, .dc-board-reload:focus-visible { outline: 2px solid var(--dc-accent); outline-offset: 1px; }
