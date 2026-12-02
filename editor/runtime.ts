@@ -1,7 +1,8 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
 import { PROTOCOL_MARK } from "../shared/runtime-protocol";
+import { PIN_COLORS } from "../shared/pin-colors";
 import { COMMENT_CURSOR } from "./cursors";
-import { JOIN_TEXTS_SRC, PIN_POSITION_SRC } from "./runtime-helpers";
+import { FAN_OUT_PINS_SRC, JOIN_TEXTS_SRC, PIN_POSITION_SRC } from "./runtime-helpers";
 
 /**
  * Runs inside every artboard's iframe. Plain JavaScript in a string, not a compiled function: a
@@ -15,6 +16,7 @@ import { JOIN_TEXTS_SRC, PIN_POSITION_SRC } from "./runtime-helpers";
 export const RUNTIME_SOURCE = String.raw`(function () {
   ${JOIN_TEXTS_SRC}
   ${PIN_POSITION_SRC}
+  ${FAN_OUT_PINS_SRC}
   "use strict";
   var MARK = ${JSON.stringify(PROTOCOL_MARK)};
   var COMMENT_CURSOR = ${JSON.stringify(COMMENT_CURSOR)};
@@ -31,6 +33,7 @@ export const RUNTIME_SOURCE = String.raw`(function () {
   var pickBox = null;
   var grid = null;
   var selBox = null;
+  var selChip = null;
   // The Move tool's selection and the drag in progress
   var selected = null;
   var drag = null;
@@ -47,7 +50,11 @@ export const RUNTIME_SOURCE = String.raw`(function () {
   var lastTweakHover = "";
   // Elements whose style the runtime touched itself, so the mutation it causes is not a page change
   var touched = [];
-  var COLORS = { pending: "#d97757", sent: "#3b82f6", resolved: "#16a34a" };
+  var COLORS = ${JSON.stringify(PIN_COLORS)};
+  // Pins by comment id, so a frame updates them in place; ids seen so far, so only new ones pop in
+  var pinEls = {};
+  var pinsKnown = null;
+  var pinScale = 0;
   var PX = /^-?\d+(?:\.\d+)?px$/;
 
   function post(message) {
@@ -655,26 +662,44 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     var style = document.createElement("style");
     style.textContent = [
       ".box{position:absolute;pointer-events:none;border-radius:3px;box-sizing:border-box;display:none}",
+      ":host{--sel:#0d99ff}",
       ".hover{border:1.5px solid #d97757;background:rgba(217,119,87,.08)}",
       ".pick{border:2px solid #d97757;background:rgba(217,119,87,.12)}",
-      ".hover.move{border-color:#0d99ff;background:transparent}",
-      ".sel{border:1.5px solid #0d99ff;border-radius:0}",
-      ".sel i{position:absolute;width:8px;height:8px;margin:-4px 0 0 -4px;background:#fff;border:1.5px solid #0d99ff;box-sizing:border-box}",
+      ".hover.move{border-color:var(--sel);background:transparent}",
+      ".sel{border:1.5px solid var(--sel);border-radius:0}",
+      ".hover,.pick,.sel,.tw{box-shadow:0 0 0 1px rgba(255,255,255,.85),inset 0 0 0 1px rgba(0,0,0,.18)}",
+      ".sel i{position:absolute;width:10px;height:10px;margin:-5px 0 0 -5px;background:#fff;border:1.5px solid var(--sel);box-sizing:border-box}",
       ".sel.text{border-radius:2px}.sel.text i{display:none}",
       ".sel i:nth-child(-n+3){display:none}.sel i:nth-child(4){left:100%;top:100%;pointer-events:auto;cursor:nwse-resize}",
-      ".sel i:nth-child(4)::before{content:'';position:absolute;left:-7.5px;top:-7.5px;width:20px;height:20px}",
-      ".pin{position:absolute;width:20px;height:20px;margin:-10px 0 0 -10px;border-radius:10px 10px 10px 2px;",
-      "color:#fff;font:600 11px/20px system-ui,sans-serif;text-align:center;pointer-events:auto;cursor:pointer;",
-      "box-shadow:0 1px 3px rgba(0,0,0,.35);border:1.5px solid #fff;box-sizing:border-box;user-select:none}",
-      ".pin.resolved{opacity:.55}",
+      ".sel.tiny i:nth-child(4){display:none}",
+      ".sel i:nth-child(4)::before{content:'';position:absolute;left:-8.5px;top:-8.5px;width:24px;height:24px}",
+      ".sel .chip{position:absolute;left:0;height:17px;padding:0 5px;border-radius:4px;background:var(--sel);color:#fff;",
+      "font:600 10.5px/17px ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap;transform-origin:0 0;pointer-events:none}",
+      ".sel .chip.above{transform-origin:0 100%}",
+      ".pin{position:absolute;min-width:20px;height:20px;padding:0 5px;margin:-10px 0 0 -10px;border-radius:10px 10px 10px 2px;--s:1;--k:1;z-index:1;",
+      "transform:scale(calc(var(--s) * var(--k)));transition:transform 120ms cubic-bezier(.23,1,.32,1),background-color 200ms ease,opacity 200ms ease;",
+      "color:#fff;font:600 11px/17px system-ui,sans-serif;text-align:center;pointer-events:auto;cursor:pointer;",
+      "box-shadow:0 1px 3px rgba(0,0,0,.35);border:1.5px solid #fff;box-sizing:border-box;user-select:none;white-space:nowrap}",
+      ".pin.big{font-size:9.5px}",
+      ".still .pin{transition:background-color 200ms ease,opacity 200ms ease}",
+      ".pin.selected,.pin:hover{z-index:2}.pin.selected{--k:1.25}",
+      ".pin.pending{background:" + COLORS.pending + "}.pin.sent{background:" + COLORS.sent + "}",
+      ".pin.resolved{background:#fff;color:" + COLORS.resolved + ";border-color:" + COLORS.resolved + "}",
+      ".pin.resolved.resolving{background:" + COLORS.resolved + ";color:#fff;border-color:#fff}",
+      ".pin.leaving{opacity:0;--k:.8;pointer-events:none}",
+      ".pin.pop{animation:pin-in 160ms cubic-bezier(.23,1,.32,1) both}",
+      "@keyframes pin-in{from{opacity:0;transform:scale(calc(var(--s) * .6))}}",
+      "@media (prefers-reduced-motion:reduce){.pin{transition:opacity 120ms,background-color 120ms}.pin.leaving{--k:1}.pin.pop{animation-name:pin-fade}",
+      "@keyframes pin-fade{from{opacity:0}}}",
       ".veil{position:fixed;left:0;top:0;pointer-events:none;display:none}",
-      ".tw{position:absolute;box-sizing:border-box;border:1.5px solid #0d99ff;background:rgba(13,153,255,.06);pointer-events:none}",
+      ".tw{position:absolute;box-sizing:border-box;border:1.5px solid var(--sel);background:rgba(13,153,255,.06);pointer-events:none}",
       ".tw.hidden{border-style:dashed;background:transparent}",
-      ".tw .tag{position:absolute;left:0;bottom:100%;margin-bottom:2px;padding:0 5px;height:17px;border-radius:4px 4px 4px 0;background:#0d99ff;",
+      ".tw .tag{position:absolute;left:0;bottom:100%;margin-bottom:2px;padding:0 5px;height:17px;border-radius:4px 4px 4px 0;background:var(--sel);",
       "color:#fff;font:600 10.5px/17px ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap;transform-origin:0 100%}",
       ".grid{position:fixed;inset:0;pointer-events:none;display:none;",
-      "background-image:linear-gradient(to right,rgba(217,119,87,.18) 1px,transparent 1px),",
-      "linear-gradient(to bottom,rgba(217,119,87,.18) 1px,transparent 1px);background-size:8px 8px}"
+      "background-image:linear-gradient(to right,rgba(120,120,255,.3) 1px,transparent 1px),linear-gradient(to bottom,rgba(120,120,255,.3) 1px,transparent 1px),",
+      "linear-gradient(to right,rgba(120,120,255,.16) 1px,transparent 1px),linear-gradient(to bottom,rgba(120,120,255,.16) 1px,transparent 1px);",
+      "background-size:64px 64px,64px 64px,8px 8px,8px 8px}"
     ].join("");
     root.appendChild(style);
     grid = document.createElement("div");
@@ -686,6 +711,9 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     selBox = document.createElement("div");
     selBox.className = "box sel";
     for (var h = 0; h < 4; h++) selBox.appendChild(document.createElement("i"));
+    selChip = document.createElement("span");
+    selChip.className = "chip";
+    selBox.appendChild(selChip);
     selBox.children[3].addEventListener("pointerdown", startResize);
     layer = document.createElement("div");
     veil = document.createElement("canvas");
@@ -711,42 +739,130 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     box.style.height = rect.height + "px";
   }
 
+  function pinClasses(pin, el) {
+    var status = COLORS[pin.status] ? pin.status : "pending";
+    return "pin " + status + (pin.id === selectedId ? " selected" : "") + (el.classList.contains("pop") ? " pop" : "") +
+      (el.classList.contains("resolving") ? " resolving" : "") + (pin.number >= 100 ? " big" : "");
+  }
+
+  /** Pins are kept by comment id and updated in place; only new and removed ones touch the DOM. */
+  function renderPins(maxX) {
+    var live = {};
+    // A zoom change must not animate the pins' scale: the transform transition is for select only
+    if (scale !== pinScale) {
+      pinScale = scale;
+      layer.classList.add("still");
+      requestAnimationFrame(function () { layer.classList.remove("still"); });
+    }
+    var list = pins.slice().sort(function (a, b) { return a.number - b.number; });
+    var spots = list.map(function (pin) {
+      var el = find(pin);
+      return pinPosition(el ? pageRect(el) : pin.rect, maxX, scale);
+    });
+    spots = fanOutPins(spots, scale, maxX);
+    list.forEach(function (pin, i) {
+      live[pin.id] = true;
+      var dot = pinEls[pin.id];
+      var fresh = !dot;
+      if (fresh) {
+        dot = document.createElement("div");
+        dot.className = "pin";
+        // The first list after load is not animated, so a full set of pins does not all pop at once
+        if (pinsKnown && !pinsKnown[pin.id]) dot.classList.add("pop");
+        dot.addEventListener("animationend", function () { dot.classList.remove("pop"); });
+        dot.addEventListener("click", function (event) {
+          event.preventDefault();
+          event.stopPropagation();
+          post({ type: "pin", id: dot._pin.id, viewport: viewRect(dot) });
+        });
+        pinEls[pin.id] = dot;
+        layer.appendChild(dot);
+      }
+      var wasStatus = dot._pin && dot._pin.status;
+      dot._pin = pin;
+      if (!fresh && wasStatus !== "resolved" && pin.status === "resolved") {
+        // Turn green and hold a moment, so Resolve shows its result, then settle to the hollow pin
+        dot.classList.add("resolving");
+        clearTimeout(dot._hold);
+        dot._hold = setTimeout(function () { dot.classList.remove("resolving"); schedule(); }, 350);
+      }
+      dot.className = pinClasses(pin, dot);
+      var text = pin.status === "resolved" ? "\u2713" : String(pin.number);
+      var sizeKey = text + (pin.number >= 100 ? "b" : "");
+      if (dot._key !== sizeKey) {
+        dot.textContent = text;
+        dot._key = sizeKey;
+        // Auto width: keep the centre on the anchor
+        dot.style.marginLeft = -(dot.offsetWidth / 2) + "px";
+      }
+      dot.title = "#" + pin.number;
+      dot.style.setProperty("--s", String(scale));
+      dot.style.left = spots[i].x + "px";
+      dot.style.top = spots[i].y + "px";
+    });
+    // Ones that left the list (resolved and hidden, or deleted) fade out, then go
+    Object.keys(pinEls).forEach(function (id) {
+      if (live[id]) return;
+      var gone = pinEls[id];
+      delete pinEls[id];
+      clearTimeout(gone._hold);
+      gone.classList.remove("pop");
+      gone.classList.add("leaving");
+      var drop = function () { if (gone.parentNode) gone.parentNode.removeChild(gone); };
+      gone.addEventListener("transitionend", drop);
+      setTimeout(drop, 300);
+    });
+    // Known only once there is a first real list, so pins arriving after an empty one do not all pop
+    if (pins.length) {
+      pinsKnown = pinsKnown || {};
+      pins.forEach(function (pin) { pinsKnown[pin.id] = true; });
+    }
+  }
+
   function render() {
     frameQueued = false;
     ensureLayer();
     if (!layer) return;
-    grid.style.display = guides ? "block" : "none";
+    // Under 50% zoom an 8px grid turns to moire
+    grid.style.display = guides && scale <= 2 ? "block" : "none";
     var hovering = (mode === "comment" || mode === "move") && hovered && hovered.isConnected && hovered !== selected && !drag && !editing;
     hoverBox.className = "box hover" + (mode === "move" ? " move" : "");
     place(hoverBox, hovering ? pageRect(hovered) : null, 1.5);
     place(pickBox, picked && picked.isConnected ? pageRect(picked) : null, 2);
     var boxed = editing ? editing.span : mode === "move" && selected && selected.isConnected ? selected : null;
-    selBox.className = "box sel" + (editing ? " text" : "");
-    place(selBox, boxed ? pageRect(boxed) : null, 1.5);
-    for (var c = 0; c < selBox.children.length; c++) selBox.children[c].style.transform = "scale(" + scale + ")";
-    drawTweak();
-    while (layer.firstChild) layer.removeChild(layer.firstChild);
-    // The visible width: a spinning or overflowing element must not push pins off the artboard
+    var selRect = boxed ? pageRect(boxed) : null;
     var maxX = document.documentElement.clientWidth || window.innerWidth;
-    pins.forEach(function (pin) {
-      var el = find(pin);
-      var rect = el ? pageRect(el) : pin.rect;
-      var dot = document.createElement("div");
-      dot.className = "pin" + (pin.id === selectedId ? " selected" : "") + (pin.status === "resolved" ? " resolved" : "");
-      dot.style.background = COLORS[pin.status] || COLORS.pending;
-      dot.style.transform = "scale(" + scale * (pin.id === selectedId ? 1.25 : 1) + ")";
-      var spot = pinPosition(rect, maxX, scale);
-      dot.style.left = spot.x + "px";
-      dot.style.top = spot.y + "px";
-      dot.textContent = String(pin.number);
-      dot.title = "#" + pin.number;
-      dot.addEventListener("click", function (event) {
-        event.preventDefault();
-        event.stopPropagation();
-        post({ type: "pin", id: pin.id, viewport: viewRect(dot) });
-      });
-      layer.appendChild(dot);
-    });
+    var maxY = pageHeight();
+    var tiny = !!selRect && (selRect.width / scale < 28 || selRect.height / scale < 28);
+    selBox.className = "box sel" + (editing ? " text" : "") + (tiny ? " tiny" : "");
+    place(selBox, selRect, 1.5);
+    for (var c = 0; c < selBox.children.length; c++) selBox.children[c].style.transform = "scale(" + scale + ")";
+    if (selRect) {
+      // Keep the handle inside the page: half of it would be cut off at the edge
+      var handle = selBox.children[3];
+      var inX = selRect.x + selRect.width > maxX - 5 * scale;
+      var inY = selRect.y + selRect.height > maxY - 5 * scale;
+      handle.style.translate = (inX ? -5 * scale : 0) + "px " + (inY ? -5 * scale : 0) + "px";
+      // The chip names the selection: its size while resizing, its position while moving, else its id
+      var chipText = "";
+      if (editing) chipText = "";
+      else if (drag && drag.moved && drag.resize) chipText = Math.round(selRect.width) + " × " + Math.round(selRect.height) + (drag.shift ? "" : "  ⇧ keeps ratio");
+      else if (drag && drag.moved) chipText = Math.round(selRect.x) + ", " + Math.round(selRect.y);
+      else if (mode === "move" && boxed === selected && boxed.getAttribute("data-dc-id")) chipText = boxed.getAttribute("data-dc-id");
+      selChip.style.display = chipText ? "block" : "none";
+      selChip.textContent = chipText;
+      var above = selRect.y + selRect.height + 26 * scale > maxY;
+      selChip.className = "chip" + (above ? " above" : "");
+      // Keep the chip inside the page: pull it left of the right edge, never past the left one
+      var chipW = selChip.offsetWidth * scale;
+      selChip.style.left = Math.max(-selRect.x, Math.min(0, maxX - selRect.x - chipW)) + "px";
+      selChip.style.top = above ? "auto" : "calc(100% + " + 4 * scale + "px)";
+      selChip.style.bottom = above ? "calc(100% + " + 4 * scale + "px)" : "auto";
+    }
+    drawTweak();
+    // Preview shows the page as it is, without the pins
+    layer.style.display = mode === "preview" ? "none" : "block";
+    renderPins(maxX);
     reportSize();
   }
 
@@ -913,6 +1029,7 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     }
     drag.moved = true;
     if (drag.resize) document.documentElement.style.userSelect = "none";
+    drag.shift = event.shiftKey;
     drag.last = dragStyle(drag, event);
     applyStyle(drag.el, drag.last);
     schedule();

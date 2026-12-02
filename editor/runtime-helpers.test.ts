@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { JOIN_TEXTS_SRC, PIN_POSITION_SRC } from './runtime-helpers.ts'
+import { FAN_OUT_PINS_SRC, JOIN_TEXTS_SRC, PIN_POSITION_SRC } from './runtime-helpers.ts'
 
 // The helpers run inside the artboard iframe as plain JS source; test that exact source.
 const joinTexts = new Function(`${JOIN_TEXTS_SRC}; return joinTexts;`)() as (texts: string[]) => string
@@ -30,4 +30,26 @@ test('pinPosition stays inside the page', () => {
   const p = pinPosition({ x: 1300, y: 0, width: 140, height: 20 }, 1440, scale)
   assert.equal(p.x, 1440 - 10 * scale)
   assert.equal(p.y, 10 * scale)
+})
+
+test('fanOutPins moves colliding pins right, 3 to a row, and leaves distinct ones alone', () => {
+  const fanOut = new Function(`${FAN_OUT_PINS_SRC}; return fanOutPins;`)() as (
+    spots: { x: number; y: number }[], scale: number, pageWidth: number
+  ) => { x: number; y: number }[]
+  const out = fanOut([{ x: 100, y: 50 }, { x: 100, y: 50 }, { x: 100, y: 50 }, { x: 100, y: 50 }, { x: 400, y: 50 }], 2, 1000)
+  assert.deepEqual(out[0], { x: 100, y: 50 })
+  assert.deepEqual(out[1], { x: 100 + 28, y: 50 })
+  assert.deepEqual(out[2], { x: 100 + 56, y: 50 })
+  assert.deepEqual(out[3], { x: 100, y: 50 + 28 })
+  assert.deepEqual(out[4], { x: 400, y: 50 })
+})
+
+test('fanOutPins wraps to a new row instead of passing the page width', () => {
+  const fanOut = new Function(`${FAN_OUT_PINS_SRC}; return fanOutPins;`)() as (
+    spots: { x: number; y: number }[], scale: number, pageWidth: number
+  ) => { x: number; y: number }[]
+  // Room for 2 columns only: centre must stay <= 200 - 10
+  const out = fanOut([{ x: 170, y: 50 }, { x: 170, y: 50 }, { x: 170, y: 50 }], 1, 200)
+  assert.deepEqual(out[1], { x: 184, y: 50 })
+  assert.deepEqual(out[2], { x: 170, y: 64 })
 })

@@ -1,5 +1,6 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
 import { COMMENT_CURSOR } from "./cursors";
+import { PIN_COLORS } from "../shared/pin-colors";
 
 /** The colors the canvas chrome uses; main.ts reads them from Orca's --orca-* variables. */
 export interface ThemeColors {
@@ -226,7 +227,8 @@ export const CANVAS_CSS = `
 .dc-item-head { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--dc-muted); }
 .dc-num { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px 10px 10px 2px;
   color: #fff; font-weight: 600; font-size: 11px; transition: background-color 200ms ease; }
-.dc-num.pending { background: #d97757; } .dc-num.sent { background: #3b82f6; } .dc-num.resolved { background: #16a34a; }
+.dc-num.pending { background: ${PIN_COLORS.pending}; } .dc-num.sent { background: ${PIN_COLORS.sent}; }
+.dc-num.resolved { background: #fff; color: ${PIN_COLORS.resolved}; box-shadow: inset 0 0 0 1.5px ${PIN_COLORS.resolved}; }
 .dc-item-body { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .dc-item-meta.dc-resolved-note { white-space: normal; }
 .dc-item-meta { margin-top: 2px; font-size: 12px; color: var(--dc-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
