@@ -24,10 +24,10 @@ export async function openCanvas(host: HostCaller, workspaceId: string): Promise
 
 export function registerCommands(orca: OrcaWorkerApi): void {
   const host = orca.host as unknown as HostCaller;
-  orca.commands.register("design.openCanvas", async () => {
+  orca.commands.register("orcanvas.openCanvas", async () => {
     await openCanvas(host, await focused(host));
   });
-  orca.commands.register("design.newDesign", async () => {
+  orca.commands.register("orcanvas.newDesign", async () => {
     const workspaceId = await focused(host);
     // The canvas reads this when it opens (or is already open) and shows its new-design card.
     await orca.storage.set(`pendingNew:${workspaceId}`, true);

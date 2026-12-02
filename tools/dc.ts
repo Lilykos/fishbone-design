@@ -1,4 +1,4 @@
-// The design canvas agent CLI: what Paseo gave agents as tools (design_create, design_list,
+// The Orcanvas agent CLI: what Paseo gave agents as tools (design_create, design_list,
 // design_read, design_resolve_comments, design_set_tweaks), as commands an agent runs from its
 // shell. Orca plugins cannot add agent tools yet. Bundled to assets/dc.mjs and copied to
 // design/.canvas/dc.mjs by the canvas. Prints JSON; exits 0 ok, 1 usage, 2 invalid.
@@ -117,7 +117,7 @@ async function create(root: string, args: string[]) {
   }
   return {
     ok: true,
-    message: `Created ${DESIGN_DIR}/${slug}/. It shows on the Design canvas now. Replace each placeholder page with the design; conventions are in ${DESIGN_DIR}/README.md.`,
+    message: `Created ${DESIGN_DIR}/${slug}/. It shows on Orcanvas now. Replace each placeholder page with the design; conventions are in ${DESIGN_DIR}/README.md.`,
     files: checked.data.artboards.map((artboard) => `${DESIGN_DIR}/${slug}/${artboard.file}`),
   };
 }

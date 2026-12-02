@@ -142,7 +142,7 @@ export function renderTweaksCss(tweaks: readonly Tweak[], values: TweakValues): 
   const lines = Object.entries(overrides(tweaks, values))
     .filter(([, value]) => value !== "")
     .map(([name, value]) => `  ${name}: ${value};`);
-  const header = "/* Written by the Design canvas from tweaks.json; change the values on the canvas, not here. */\n";
+  const header = "/* Written by Orcanvas from tweaks.json; change the values on the canvas, not here. */\n";
   return lines.length ? `${header}:root {\n${lines.join("\n")}\n}\n` : header;
 }
 

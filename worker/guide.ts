@@ -8,13 +8,15 @@ const sizes = Object.entries(SIZE_PRESETS)
 
 const CLI = "node design/.canvas/dc.mjs";
 
-/** How every version of the Orca guide starts, so an older copy can be told from a file someone wrote. */
-export const GUIDE_START = "# Designs\n\nThis folder holds designs shown on the Design canvas in Orca.";
+/** How every version of the guide since the rename starts, so an older copy can be told from a file someone wrote. */
+export const GUIDE_START = "# Designs\n\nThis folder holds designs shown on Orcanvas in Orca.";
+/** How the guide started before the rename to Orcanvas (plugin id design-canvas): still an Orca guide, so refreshed. */
+export const LEGACY_GUIDE_START = "# Designs\n\nThis folder holds designs shown on the Design canvas in Orca.";
 
 /** Written to design/.canvas/GUIDE.md (always current) and design/README.md (when missing). */
 export const DESIGN_GUIDE = `# Designs
 
-This folder holds designs shown on the Design canvas in Orca. The user looks at them there,
+This folder holds designs shown on Orcanvas in Orca. The user looks at them there,
 points at elements and writes comments, and asks you to revise.
 
 ## The canvas CLI
