@@ -330,6 +330,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   let agentStatus: AgentStatus = null;
   let sending = false;
   let sentFlash = false;
+  let sentFlashTimer: ReturnType<typeof setTimeout> | null = null;
+  /** True once the agent has been seen idle (or working) since the last send: no more "waiting". */
+  let settled = true;
+  /** A finish seen but not yet summarised: waits for the next comments refresh or 1.5 s. */
+  let finishTimer: ReturnType<typeof setTimeout> | null = null;
   let agentTitle = "";
   /** The comments of the last send, for the "waiting / finished" chip. */
   let sentBatch: { slug: string; ids: Set<string> } | null = null;
@@ -914,8 +919,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       for (const id of sentIds) flash.add(id);
       sentBatch = { slug, ids: sentIds };
       setFinished(null);
+      settled = false;
       sentFlash = true;
-      setTimeout(() => {
+      if (sentFlashTimer) clearTimeout(sentFlashTimer);
+      sentFlashTimer = setTimeout(() => {
         sentFlash = false;
         renderSide();
       }, 600);
@@ -951,6 +958,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   function setSide(tab: "comments" | "tweaks" | null): void {
+    // Leaving the Comments list counts as having looked at the new resolutions.
+    if (!side.hidden && sideTab === "comments" && tab !== "comments" && unseen.size > 0) {
+      unseen.clear();
+      renderSide();
+    }
     side.hidden = tab === null;
     if (tab) sideTab = tab;
     commentsPane.hidden = sideTab !== "comments";
@@ -1876,6 +1888,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     comments = [];
     unseen.clear();
     sentBatch = null;
+    settled = true;
+    if (finishTimer) clearTimeout(finishTimer);
+    finishTimer = null;
     setFinished(null);
     tweakValues = {};
     sentVars.clear();
@@ -1899,6 +1914,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       design = next;
       if (design && design.slug === next.slug) noteResolutions(comments, next.comments);
       comments = next.comments;
+      if (finishTimer) summarizeFinish();
       // Values the user is still changing win over the saved ones.
       if (!tweakSave && tweaksInFlight === 0) tweakValues = next.tweakValues;
       showBanner(next.error);
@@ -2199,7 +2215,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   const timer = setInterval(() => void tick(), options.pollMs ?? 5000);
 
   function agentName(): string {
-    return agentTitle || t("agentFallback");
+    const full = agentTitle || t("agentFallback");
+    return full.length > 20 ? `${full.slice(0, 19)}…` : full;
   }
 
   function renderStatus(): void {
@@ -2210,9 +2227,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       status.append(el("span", "dc-dot"), doc.createTextNode(t("agentWorkingNamed", { agent: name })));
     } else if (finished) {
       status.append(el("span", `dc-dot dc-still dc-${finished.tone}`), doc.createTextNode(finished.text));
-    } else if (waiting) {
+    } else if (waiting && !settled) {
       status.append(el("span", "dc-dot dc-still"), doc.createTextNode(t("sentWaiting", { agent: name })));
     }
+    status.title = status.textContent ? agentTitle || name : "";
   }
 
   function setFinished(next: { text: string; tone: "success" | "warning" } | null): void {
@@ -2230,6 +2248,15 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** Working → idle with sent comments outstanding: say how it went, and tell a hidden tab. */
   function agentFinished(): void {
+    if (finishTimer) return;
+    // Give the resolutions just written a moment to arrive: the next refresh, or 1.5 s.
+    finishTimer = setTimeout(summarizeFinish, 1500);
+  }
+
+  function summarizeFinish(): void {
+    if (finishTimer) clearTimeout(finishTimer);
+    finishTimer = null;
+    settled = true;
     const batch = sentBatch;
     if (!batch || batch.slug !== slug) return;
     const mine = comments.filter((comment) => batch.ids.has(comment.id));
@@ -2283,7 +2310,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (any) {
       reviewUntil = Date.now() + 10_000;
       if (reviewTimer) clearTimeout(reviewTimer);
-      reviewTimer = setTimeout(renderSide, 10_100);
+      reviewTimer = setTimeout(() => {
+        unseen.clear();
+        renderSide();
+      }, 10_100);
     }
   }
 
@@ -2299,11 +2329,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       if (listChanged || (slug !== null && slugs.includes(slug))) void tick();
     },
     setAgentStatus(next, title) {
-      const was = agentStatus;
+
       agentStatus = next;
       agentTitle = title ?? "";
       const busy = (value: AgentStatus) => value === "running" || value === "initializing";
-      if (busy(was) && !busy(next)) agentFinished();
+      // Only a real idle counts as finished: a vanished terminal or a failed lookup (null) does not.
+      if (next === "idle" && !settled) agentFinished();
       else if (busy(next)) setFinished(null);
       renderStatus();
       renderSide();
@@ -2322,6 +2353,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       clearInterval(timer);
       if (toastTimer) clearTimeout(toastTimer);
       if (finishedTimer) clearTimeout(finishedTimer);
+      if (finishTimer) clearTimeout(finishTimer);
+      if (sentFlashTimer) clearTimeout(sentFlashTimer);
       if (reviewTimer) clearTimeout(reviewTimer);
       resizeObserver.disconnect();
       win.removeEventListener("message", onMessage);

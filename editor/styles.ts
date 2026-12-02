@@ -112,7 +112,7 @@ export const CANVAS_CSS = `
 .dc-select { height: 28px; max-width: 260px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--dc-border);
   background: var(--dc-bg); color: var(--dc-fg); font: inherit; }
 .dc-zoom { min-width: 48px; text-align: center; font-variant-numeric: tabular-nums; color: var(--dc-muted); }
-.dc-status { display: inline-flex; align-items: center; gap: 6px; color: var(--dc-muted); white-space: nowrap; }
+.dc-status { max-width: 320px; display: inline-flex; align-items: center; gap: 6px; color: var(--dc-muted); white-space: nowrap; }
 .dc-dot { width: 8px; height: 8px; border-radius: 4px; background: var(--dc-accent); animation: dc-pulse 1.2s ease-in-out infinite; }
 @keyframes dc-pulse { 50% { opacity: .3; } }
 .dc-dot.dc-still { animation: none; background: var(--dc-muted); }
