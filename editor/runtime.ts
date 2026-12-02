@@ -54,6 +54,7 @@ export const RUNTIME_SOURCE = String.raw`(function () {
   // Pins by comment id, so a frame updates them in place; ids seen so far, so only new ones pop in
   var pinEls = {};
   var pinsKnown = null;
+  var pinScale = 0;
   var PX = /^-?\d+(?:\.\d+)?px$/;
 
   function post(message) {
@@ -680,6 +681,7 @@ export const RUNTIME_SOURCE = String.raw`(function () {
       "color:#fff;font:600 11px/17px system-ui,sans-serif;text-align:center;pointer-events:auto;cursor:pointer;",
       "box-shadow:0 1px 3px rgba(0,0,0,.35);border:1.5px solid #fff;box-sizing:border-box;user-select:none;white-space:nowrap}",
       ".pin.big{font-size:9.5px}",
+      ".still .pin{transition:background-color 200ms ease,opacity 200ms ease}",
       ".pin.selected,.pin:hover{z-index:2}.pin.selected{--k:1.25}",
       ".pin.pending{background:" + COLORS.pending + "}.pin.sent{background:" + COLORS.sent + "}",
       ".pin.resolved{background:#fff;color:" + COLORS.resolved + ";border-color:" + COLORS.resolved + "}",
@@ -746,12 +748,18 @@ export const RUNTIME_SOURCE = String.raw`(function () {
   /** Pins are kept by comment id and updated in place; only new and removed ones touch the DOM. */
   function renderPins(maxX) {
     var live = {};
+    // A zoom change must not animate the pins' scale: the transform transition is for select only
+    if (scale !== pinScale) {
+      pinScale = scale;
+      layer.classList.add("still");
+      requestAnimationFrame(function () { layer.classList.remove("still"); });
+    }
     var list = pins.slice().sort(function (a, b) { return a.number - b.number; });
     var spots = list.map(function (pin) {
       var el = find(pin);
       return pinPosition(el ? pageRect(el) : pin.rect, maxX, scale);
     });
-    spots = fanOutPins(spots, scale);
+    spots = fanOutPins(spots, scale, maxX);
     list.forEach(function (pin, i) {
       live[pin.id] = true;
       var dot = pinEls[pin.id];
@@ -780,7 +788,13 @@ export const RUNTIME_SOURCE = String.raw`(function () {
       }
       dot.className = pinClasses(pin, dot);
       var text = pin.status === "resolved" ? "\u2713" : String(pin.number);
-      if (dot.textContent !== text) dot.textContent = text;
+      var sizeKey = text + (pin.number >= 100 ? "b" : "");
+      if (dot._key !== sizeKey) {
+        dot.textContent = text;
+        dot._key = sizeKey;
+        // Auto width: keep the centre on the anchor
+        dot.style.marginLeft = -(dot.offsetWidth / 2) + "px";
+      }
       dot.title = "#" + pin.number;
       dot.style.setProperty("--s", String(scale));
       dot.style.left = spots[i].x + "px";
@@ -798,8 +812,11 @@ export const RUNTIME_SOURCE = String.raw`(function () {
       gone.addEventListener("transitionend", drop);
       setTimeout(drop, 300);
     });
-    pinsKnown = pinsKnown || {};
-    pins.forEach(function (pin) { pinsKnown[pin.id] = true; });
+    // Known only once there is a first real list, so pins arriving after an empty one do not all pop
+    if (pins.length) {
+      pinsKnown = pinsKnown || {};
+      pins.forEach(function (pin) { pinsKnown[pin.id] = true; });
+    }
   }
 
   function render() {
@@ -831,11 +848,14 @@ export const RUNTIME_SOURCE = String.raw`(function () {
       if (editing) chipText = "";
       else if (drag && drag.moved && drag.resize) chipText = Math.round(selRect.width) + " × " + Math.round(selRect.height) + (drag.shift ? "" : "  ⇧ keeps ratio");
       else if (drag && drag.moved) chipText = Math.round(selRect.x) + ", " + Math.round(selRect.y);
-      else if (boxed.getAttribute && boxed.getAttribute("data-dc-id")) chipText = boxed.getAttribute("data-dc-id");
+      else if (mode === "move" && boxed === selected && boxed.getAttribute("data-dc-id")) chipText = boxed.getAttribute("data-dc-id");
       selChip.style.display = chipText ? "block" : "none";
       selChip.textContent = chipText;
       var above = selRect.y + selRect.height + 26 * scale > maxY;
       selChip.className = "chip" + (above ? " above" : "");
+      // Keep the chip inside the page: pull it left of the right edge, never past the left one
+      var chipW = selChip.offsetWidth * scale;
+      selChip.style.left = Math.max(-selRect.x, Math.min(0, maxX - selRect.x - chipW)) + "px";
       selChip.style.top = above ? "auto" : "calc(100% + " + 4 * scale + "px)";
       selChip.style.bottom = above ? "calc(100% + " + 4 * scale + "px)" : "auto";
     }

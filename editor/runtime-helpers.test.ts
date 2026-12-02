@@ -34,12 +34,22 @@ test('pinPosition stays inside the page', () => {
 
 test('fanOutPins moves colliding pins right, 3 to a row, and leaves distinct ones alone', () => {
   const fanOut = new Function(`${FAN_OUT_PINS_SRC}; return fanOutPins;`)() as (
-    spots: { x: number; y: number }[], scale: number
+    spots: { x: number; y: number }[], scale: number, pageWidth: number
   ) => { x: number; y: number }[]
-  const out = fanOut([{ x: 100, y: 50 }, { x: 100, y: 50 }, { x: 100, y: 50 }, { x: 100, y: 50 }, { x: 400, y: 50 }], 2)
+  const out = fanOut([{ x: 100, y: 50 }, { x: 100, y: 50 }, { x: 100, y: 50 }, { x: 100, y: 50 }, { x: 400, y: 50 }], 2, 1000)
   assert.deepEqual(out[0], { x: 100, y: 50 })
   assert.deepEqual(out[1], { x: 100 + 28, y: 50 })
   assert.deepEqual(out[2], { x: 100 + 56, y: 50 })
   assert.deepEqual(out[3], { x: 100, y: 50 + 28 })
   assert.deepEqual(out[4], { x: 400, y: 50 })
+})
+
+test('fanOutPins wraps to a new row instead of passing the page width', () => {
+  const fanOut = new Function(`${FAN_OUT_PINS_SRC}; return fanOutPins;`)() as (
+    spots: { x: number; y: number }[], scale: number, pageWidth: number
+  ) => { x: number; y: number }[]
+  // Room for 2 columns only: centre must stay <= 200 - 10
+  const out = fanOut([{ x: 170, y: 50 }, { x: 170, y: 50 }, { x: 170, y: 50 }], 1, 200)
+  assert.deepEqual(out[1], { x: 184, y: 50 })
+  assert.deepEqual(out[2], { x: 170, y: 64 })
 })
