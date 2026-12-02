@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { COLUMN_GAP, fitLabel, fitView, fitBoardLabel, groupHeadings, keepCenter, nextLabelPx, keepCentered, labelRoom, labelSpaceFor, layoutBoards, maxRowWidth, revealRect, type BoardSize } from './layout.ts'
+import { COLUMN_GAP, fitLabel, fitView, fitBoardLabel, groupHeadings, keepCenter, nextLabelPx, keepCentered, labelRoom, labelSpaceFor, layoutBoards, maxRowWidth, settleLayout, rowLabelCap, revealRect, type BoardSize } from './layout.ts'
 
 const boards = (n: number, width: number, group?: string, prefix = 'b'): BoardSize[] =>
   Array.from({ length: n }, (_, i) => ({ id: `${prefix}${i}`, width, height: 900, ...(group ? { group } : {}) }))
@@ -183,4 +183,17 @@ test('revealRect leaves a visible rect alone and pans by the least amount otherw
   assert.deepEqual(revealRect(view, { x: 100, y: 700, width: 50, height: 20 }, 800, 600), { x: 0, y: -168, zoom: 1 })
   // Left of the view: brought to the margin.
   assert.deepEqual(revealRect({ x: -300, y: 0, zoom: 1 }, { x: 100, y: 100, width: 50, height: 20 }, 800, 600), { x: -52, y: 0, zoom: 1 })
+})
+
+test('settleLayout wraps by the viewport once, whatever the zoom', () => {
+  const input = boards(12, 1320, 'G')
+  const a = settleLayout(input, 1200, 800)
+  assert.deepEqual(a, settleLayout(input, 1200, 800))
+  assert.ok(a.labelSpace >= 32)
+})
+
+test('rowLabelCap takes the poorest form in a row and drops the size when any board lacks room', () => {
+  assert.deepEqual(rowLabelCap([{ mode: 'text', title: 'A', size: true }, { mode: 'number' }]), { mode: 'number', size: true })
+  assert.deepEqual(rowLabelCap([{ mode: 'text', title: 'A', size: true }, { mode: 'text', title: 'B', size: false }]), { mode: 'text', size: false })
+  assert.deepEqual(rowLabelCap([{ mode: 'number' }, { mode: 'hidden' }]), { mode: 'hidden', size: true })
 })

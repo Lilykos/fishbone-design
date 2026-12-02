@@ -553,4 +553,59 @@ test('an unreadable design says so in the side panel and blanks the zoom readout
 test('the tweak footer offers "Apply to design files…"', async () => {
   const c = await mount({ comments: [], tweaks: TWEAKS })
   assert.ok(c.$$('.dc-tweak-actions button').some((b) => b.textContent!.trim() === 'Apply to design files…'))
+
+const spots = (c: Mounted) => c.$$('.dc-board').map((b) => `${b.style.left},${b.style.top}`)
+const worldView = (c: Mounted) => {
+  const [x, y, z] = /translate\(([-\d.e]+)px, ([-\d.e]+)px\) scale\(([\d.e-]+)\)/.exec(c.$('.dc-world')!.style.transform)!.slice(1).map(Number)
+  return { x: x!, y: y!, zoom: z! }
+}
+
+test('boards keep their place when the zoom, Preview or Fit change (N2)', async () => {
+  const c = await mount({ artboards: phones(10) })
+  await c.settle(100)
+  const before = spots(c)
+  click(c.byName('Zoom in (+ or =)'))
+  click(c.byName('Zoom in (+ or =)'))
+  await c.settle(400)
+  assert.deepEqual(spots(c), before)
+  press(c, c.root, 'p')
+  await c.settle(500)
+  click(c.byName('Fit to window (0)'))
+  await c.settle(400)
+  assert.deepEqual(spots(c), before)
+})
+
+test('jumping to a board lands with the board and its label inside the viewport (N1)', async () => {
+  const c = await mount({ artboards: phones(10) })
+  await c.settle(100)
+  c.$$('.dc-board-label')[7]!.dispatchEvent(new c.dom.win.MouseEvent('dblclick', { bubbles: true }) as unknown as Event)
+  await c.settle(600)
+  const v = worldView(c)
+  const wrap = c.$$('.dc-board')[7]!
+  const top = v.y + (parseFloat(wrap.style.top) - 32) * v.zoom
+  const bottom = v.y + (parseFloat(wrap.style.top) + parseFloat(wrap.style.height)) * v.zoom
+  assert.ok(top >= 0, `top ${top}`)
+  assert.ok(bottom <= c.$('.dc-viewport')!.clientHeight, `bottom ${bottom}`)
+})
+
+test('a second press on a label is the double-click, even when the first press moved the board (Q4)', async () => {
+  const c = await mount({ artboards: phones(10) })
+  await c.settle(100)
+  const label = c.$$('.dc-board-label')[3]!
+  const down = (detail: number) => label.dispatchEvent(new c.dom.win.MouseEvent('pointerdown', { bubbles: true, button: 0, detail }) as unknown as Event)
+  down(1)
+  down(2)
+  await c.settle(500)
+  assert.equal(zoom(c), '100%')
+})
+
+test('every label in a row shows the same form (N11)', async () => {
+  const c = await mount({ artboards: phones(10) })
+  await c.settle(100)
+  const rows = new Map<string, string[]>()
+  for (const b of c.$$('.dc-board')) {
+    const form = b.querySelector('.dc-board-name')!.textContent!
+    rows.set(b.style.top, [...(rows.get(b.style.top) ?? []), /^\d+$/.test(form) ? 'number' : 'text'])
+  }
+  for (const forms of rows.values()) assert.equal(new Set(forms).size, 1, forms.join())
 })

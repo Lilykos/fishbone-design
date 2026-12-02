@@ -36,6 +36,7 @@ import {
   LABEL_HEIGHT,
   type FittedLabel,
   fitBoardLabel,
+  type BoardLabelFit,
   type GroupHeading,
   fitLabel,
   fitView,
@@ -44,8 +45,9 @@ import {
   labelRoom,
   nextLabelPx,
   revealRect,
-  labelSpaceFor,
-  maxRowWidth,
+  settleLayout,
+  rowLabelCap,
+  type SettledLayout,
   layoutBoards,
   MAX_PAGE_HEIGHT,
   type Placed,
@@ -167,6 +169,8 @@ interface Board {
   reloading: boolean;
   /** The zoom the label was last fitted at. */
   labelZoom: number;
+  /** What the label fitted on its own, before the row's shared form was applied. */
+  fit?: BoardLabelFit;
   /** A measured page was taller than MAX_PAGE_HEIGHT, so the bottom of it is cut off. */
   cropped: boolean;
   /** The page has not reported ready within STALL_MS. */
@@ -740,11 +744,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
   }
 
+  let settledLayout: ({ key: string; sized: boolean } & SettledLayout) | null = null;
+
   function relayout(): void {
     layoutQueued = false;
     if (!design?.manifest) return;
     const order = design.artboards.map((artboard) => boards.get(artboard.id)).filter((b): b is Board => !!b);
-    laidOutSpace = labelSpaceFor(view.zoom);
     const boardSizes = order.map((board) => ({
         id: board.view.id,
         width: board.view.width,
@@ -753,7 +758,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         ...(board.view.x !== undefined && board.view.y !== undefined ? { x: board.view.x, y: board.view.y } : {}),
       }));
     const { width: vw, height: vh } = viewportSize();
-    const placed = layoutBoards(boardSizes, maxRowWidth(boardSizes, vw > 0 && vh > 0 ? vw / vh : undefined), laidOutSpace);
+    // The wrap and the label space are settledLayout once per set of boards (and widths); a zoom, a mode or Fit never moves a board.
+    const key = boardSizes.map((b) => `${b.id}:${b.width}:${b.group ?? ""}`).join("|");
+    if (!settledLayout || settledLayout.key !== key || (!settledLayout.sized && vw > 0 && vh > 0)) {
+      settledLayout = { key, sized: vw > 0 && vh > 0, ...settleLayout(boardSizes, vw, vh) };
+    }
+    laidOutSpace = settledLayout.labelSpace;
+    const placed = layoutBoards(boardSizes, settledLayout.maxRow, laidOutSpace);
     renderHeadings(boardSizes, placed, laidOutSpace);
     for (const rect of placed) {
       const board = boards.get(rect.id);
@@ -805,6 +816,30 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     return [...boards.values()].flatMap((board) => (board.placed ? [board.placed] : []));
   }
 
+  /** The label form every board of a row shares, by the row's top edge; kept up to date by `labelAll`. */
+  const rowCaps = new Map<number, ReturnType<typeof rowLabelCap>>();
+  const rowOf = (board: Board): number => Math.round(board.placed?.y ?? 0);
+
+  /** Fits every label, then once more where a row's shared form changed. */
+  function labelAll(measure = labelMeasurer(), onlyStale = false): void {
+    for (const board of boards.values()) if (!onlyStale || board.labelZoom !== view.zoom) boardLabel(board, measure);
+    const rows = new Map<number, BoardLabelFit[]>();
+    for (const board of boards.values()) {
+      if (!board.fit) continue;
+      const key = rowOf(board);
+      rows.set(key, [...(rows.get(key) ?? []), board.fit]);
+    }
+    const changed = new Set<number>();
+    for (const [key, fits] of rows) {
+      const cap = rowLabelCap(fits);
+      const was = rowCaps.get(key);
+      if (!was || was.mode !== cap.mode || was.size !== cap.size) changed.add(key);
+      rowCaps.set(key, cap);
+    }
+    for (const key of [...rowCaps.keys()]) if (!rows.has(key)) rowCaps.delete(key);
+    for (const board of boards.values()) if (changed.has(rowOf(board))) boardLabel(board, measure);
+  }
+
   function boardLabel(board: Board, measure = labelMeasurer()): void {
     const { view: artboard, nodes } = board;
     const group = artboard.group || undefined;
@@ -840,9 +875,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         String(index + 1),
       );
       // Too little room for the title: only the board's number; too little for that: nothing, but the label stays focusable.
-      nameText = fitted.mode === "text" ? fitted.title : fitted.mode === "number" ? String(index + 1) : artboard.title;
-      showSize = fitted.mode === "text" && fitted.size;
-      hideName = fitted.mode === "hidden";
+      board.fit = fitted;
+      // One form per row: the row's poorest board decides whether the rest show words, a number or nothing, and the size.
+      const cap = rowCaps.get(rowOf(board));
+      const mode = cap && cap.mode !== "text" && fitted.mode === "text" ? cap.mode : fitted.mode;
+      nameText = mode === "text" ? (fitted as { title: string }).title : mode === "number" ? String(index + 1) : artboard.title;
+      showSize = mode === "text" && fitted.mode === "text" && fitted.size && (cap?.size ?? true);
+      hideName = mode === "hidden";
     }
     nodes.name.textContent = nameText;
     nodes.name.setAttribute("aria-label", artboard.title);
@@ -937,7 +976,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }, STALL_MS);
   }
 
-  /** The label space the current layout was made with; zooming far enough re-lays the rows. */
+  /** The label space the current layout was made with. */
   let laidOutSpace = 0;
   let labelsQueued = false;
   function queueLabels(): void {
@@ -949,9 +988,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       if (gliding) return;
       // One measurer for the whole pass: the font is read once, and titles measured once are cached.
       const measure = labelMeasurer();
-      for (const board of boards.values()) if (board.labelZoom !== view.zoom) boardLabel(board, measure);
-      const wanted = labelSpaceFor(view.zoom);
-      if (laidOutSpace && Math.abs(wanted - laidOutSpace) / laidOutSpace > 0.15) queueLayout();
+      labelAll(measure, true);
     });
   }
 
@@ -1083,7 +1120,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (!board?.placed) return;
     const { width, height } = viewportSize();
     const { x, y, width: w, height: h } = board.placed;
-    glide(fitView({ x, y: y - LABEL_HEIGHT, width: w, height: h + LABEL_HEIGHT }, width, height));
+    // The margin leaves room for the label (and a group heading) above the board.
+    glide(fitView({ x, y: y - LABEL_HEIGHT, width: w, height: h + LABEL_HEIGHT }, width, height, 72));
   }
 
   // ---- Pins and comments -------------------------------------------------------------------
@@ -1831,6 +1869,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   function startBoardDrag(board: Board, event: PointerEvent): void {
     if (event.button !== 0) return;
     event.stopPropagation();
+    // The first press of a double-click already glided the board, so the second may land off the label and never
+    // make a dblclick: the second press itself is the request to go to the board.
+    if (event.detail >= 2 && board.placed && !(event.target as HTMLElement).closest("button.dc-board-reload")) {
+      event.preventDefault();
+      zoomToBoard(board.view.id);
+      return;
+    }
     if (mode !== "move" || !board.placed) {
       if (mode !== "hand") focusBoard(board.view.id);
       return;
