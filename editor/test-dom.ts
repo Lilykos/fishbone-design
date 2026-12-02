@@ -215,8 +215,10 @@ export function makeFake(overrides: Partial<FakeState> = {}): Fake {
       return { values, versions: {} }
     },
     moveArtboard: async (...args) => record('moveArtboard', ...args),
-    sendToAgent: async (text, kind) => record('sendToAgent', text, kind),
+    sendToAgent: async (text, kind, onConfirm) => (onConfirm?.(), record('sendToAgent', text, kind)),
     startDesign: async (brief, kind) => record('startDesign', brief, kind),
+    sendTarget: async () => 'New Claude in Playground',
+    openManifest: async (slug) => record('openManifest', slug),
     renameDesign: async (...args) => record('renameDesign', ...args),
     deleteDesign: async (slug) => (await record('deleteDesign', slug), '.trash/x'),
     exportDesign: never('exportDesign') as CanvasApi['exportDesign'],

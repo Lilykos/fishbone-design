@@ -38,3 +38,33 @@ export function describeFailure(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   return friendlyError(typeof code === "string" ? code : undefined, message);
 }
+
+/** What zod says about one field, in words a person can act on. */
+function plainProblem(message: string): string {
+  const big = /<=\s*(\d+)/.exec(message);
+  if (/^Too big/.test(message) && big) return t("problemTooBig", { max: big[1]!.replace(/\B(?=(\d{3})+(?!\d))/g, " ") });
+  if (/^Too small/.test(message)) return t("problemTooSmall");
+  if (/received undefined/.test(message) || /^Required/i.test(message)) return t("problemRequired");
+  if (/expected .*received/.test(message)) return t("problemType");
+  return t("problemInvalid");
+}
+
+/**
+ * The reason a design can't be read, from the worker's raw message ("<slug>/design.json is not valid
+ * JSON: … (line 1 column 55)" or "<slug>/design.json: title: Too big: …"), for the empty state.
+ */
+export function describeDesignError(raw: string): string {
+  const message = raw.trim();
+  if (/ is missing$/.test(message)) return t("errManifestMissing");
+  if (/is not valid JSON/.test(message)) {
+    const line = /line (\d+)/.exec(message)?.[1];
+    return line ? t("errSyntaxLine", { line }) : t("errSyntax");
+  }
+  const at = message.indexOf("design.json: ");
+  if (at < 0) return message;
+  const issues = message.slice(at + "design.json: ".length).split("; ").filter(Boolean);
+  const first = /^([^:]+): (.*)$/.exec(issues[0] ?? "");
+  if (!first) return message;
+  const more = issues.length - 1;
+  return t("errField", { field: first[1]!, problem: plainProblem(first[2]!) }) + (more > 0 ? t(more === 1 ? "errMore_one" : "errMore_other", { count: String(more) }) : "");
+}

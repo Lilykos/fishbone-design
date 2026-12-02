@@ -32,7 +32,9 @@ export interface ApiHooks {
    * Shows the person the exact request and lets them pick (or start) the agent; resolves true once
    * it was sent, false when they cancelled. Without it, requests go straight to dc.send.
    */
-  confirm?(request: SendRequest): Promise<boolean>;
+  confirm?(request: SendRequest, onConfirm?: () => void): Promise<boolean>;
+  /** Where a new design would go ("New Claude in <workspace>"), by the same agent choice as the send sheet. */
+  target?(): Promise<string | null>;
   /** Saves a file the person exported. */
   saveFile?(fileName: string, bytes: Uint8Array): Promise<void>;
   pickZip?(): Promise<Blob | null>;
@@ -94,16 +96,17 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = { cu
   /** Each board's page as it last came whole, by its version: a page whose version has not changed is not fetched again. */
   const pages = new Map<string, { version: string; html: string }>();
 
-  async function deliver(request: SendRequest): Promise<void> {
+  async function deliver(request: SendRequest, onConfirm?: () => void): Promise<void> {
     if (hooks.confirm) {
-      if (!(await hooks.confirm(request))) throw cancelled();
+      if (!(await hooks.confirm(request, onConfirm))) throw cancelled();
       return;
     }
+    onConfirm?.();
     await call("dc.send", { ...(request.slug ? { slug: request.slug } : {}), kind: request.kind, text: request.text });
   }
 
-  async function sendToAgent(text: string, kind: RequestKind = "comments"): Promise<void> {
-    await deliver({ text, kind, slug: kind === "new" ? null : hooks.currentSlug() });
+  async function sendToAgent(text: string, kind: RequestKind = "comments", onConfirm?: () => void): Promise<void> {
+    await deliver({ text, kind, slug: kind === "new" ? null : hooks.currentSlug() }, onConfirm);
   }
 
   return {
@@ -142,6 +145,10 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = { cu
       await call("dc.moveArtboard", { slug, artboardId, position });
     },
     sendToAgent,
+    sendTarget: () => (hooks.target ? hooks.target() : Promise.resolve(null)),
+    async openManifest(slug) {
+      await call("dc.openManifest", { slug });
+    },
     async startDesign(brief, designKind) {
       await call("dc.init");
       await deliver({ text: newDesignPrompt(brief, designKind), kind: "new", slug: null, brief, designKind });

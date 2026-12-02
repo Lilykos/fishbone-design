@@ -104,3 +104,12 @@ export function tweaksPrompt(slug: string, manifest: Manifest | null): string {
     `Make the pages read each one from a CSS custom property on :root, declare them with \`${CLI} tweaks ${slug} '<json list>'\` (as ${GUIDE_PATH} describes), keep each default equal to the value in the CSS, and link ${TWEAKS_CSS} last in each page's <head>. Don't change how the design looks at the defaults.`,
   ].join("\n");
 }
+
+/** Asks the agent to repair a design.json the canvas can't read; `reason` is the plain-words cause. */
+export function fixDesignPrompt(slug: string, reason: string): string {
+  return [
+    `The design in ${DESIGN_DIR}/${slug}/ can't be opened on Orcanvas: ${reason}`,
+    "",
+    `Please fix ${DESIGN_DIR}/${slug}/design.json so it is valid again. Keep the design's content and its artboards as they are and change only what is needed. Read ${GUIDE_PATH} for the format, and finish with \`${CLI} validate\`.`,
+  ].join("\n");
+}

@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { RESUME, sheetModel, sheetState } from './send-sheet.ts'
+import { newDesignTarget, RESUME, sendLead, sheetModel, sheetState } from './send-sheet.ts'
 import type { AgentRow } from '../shared/protocol.ts'
 
 const row = (terminalId: string, sessionId: string, title = 'Claude'): AgentRow => ({ terminalId, title, agent: 'claude', state: 'waiting', sessionId })
@@ -40,4 +40,16 @@ test('the sheet cannot be cancelled while its action runs', () => {
   assert.equal(state.requestClose(), true)
   state.busy = true
   assert.equal(state.requestClose(), false)
+})
+
+test('the sheet leads with where the request goes', () => {
+  assert.equal(sendLead(sheetModel([], null), [], null), 'Send to Claude · new terminal')
+  const rows = [row('a', 's1', 'Claude 1'), row('b', 's2', 'Claude 2')]
+  assert.equal(sendLead(sheetModel(rows, null), rows, null), 'Choose where to send this')
+  assert.equal(sendLead(sheetModel(rows, 'claude:s2'), rows, 'b'), 'Send to Claude 2')
+})
+
+test('the New design card names its target by the same choice', () => {
+  assert.equal(newDesignTarget([], 'Playground'), 'New Claude in Playground')
+  assert.equal(newDesignTarget([row('a', 's1', 'Claude 1')], 'Playground'), 'Send to Claude 1')
 })

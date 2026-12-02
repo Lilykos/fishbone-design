@@ -384,6 +384,14 @@ export const CANVAS_CSS = `
   background: var(--dc-bg); font: 12px/1.5 var(--dc-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .dc-sheet select { flex: 1; min-width: 0; height: 28px; border-radius: var(--dc-radius); border: 1px solid var(--dc-border); background: var(--dc-bg); color: var(--dc-fg); font: inherit; }
 .dc-sheet .dc-row { flex-wrap: wrap; }
+.dc-lead { font-size: 13px; font-weight: 600; }
+.dc-how summary { cursor: pointer; color: var(--dc-muted); font-size: 12px; }
+.dc-how p { margin: 6px 0 0; color: var(--dc-muted); font-size: 12px; }
+.dc-target { margin: 0 0 8px; }
+.dc-unreadable .dc-card { display: flex; flex-direction: column; align-items: flex-start; }
+.dc-unreadable .dc-card .dc-banner-icon { margin-bottom: 8px; }
+.dc-unreadable .dc-card .dc-row { align-self: stretch; }
+.dc-unloaded .dc-viewport { cursor: default; }
 .dc-sheet .dc-btn.dc-primary .dc-dot { background: var(--dc-accent-fg); }
 @media (prefers-reduced-motion: reduce) { .dc-sheet .dc-dot { animation: none; } }
 .dc-sheet:focus { outline: none; }

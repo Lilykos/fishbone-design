@@ -216,12 +216,13 @@ test('leaving Comment mode keeps a popover that holds a draft; Cancel and Close 
 /** Routes the canvas's sends through the real send sheet, as main.ts does, with one agent running. */
 function withSheet(c: Mounted, onSend: () => Promise<void> = async () => {}) {
   const sheetTexts: string[] = []
-  c.fake.api.sendToAgent = async (text, kind) => {
+  c.fake.api.sendToAgent = async (text, kind, onConfirm) => {
     sheetTexts.push(text)
     const sent = await openSendSheet({
       host: c.root,
       text,
       kind,
+      ...(onConfirm ? { onConfirm } : {}),
       rows: [{ terminalId: 't1', title: 'Claude', agent: 'claude', state: 'waiting', sessionId: 's1' }],
       preferred: null,
       onSend,
@@ -241,6 +242,8 @@ test('Send opens the sheet with the request text, and Cancel closes it without m
   click(sendButton(c))
   await c.settle()
   assert.ok(c.$('.dc-sheet'))
+  // The sheet is only a preview: the footer button keeps its label until the person confirms.
+  assert.equal(sendButton(c).textContent!.trim(), 'Send 1 comment to the agent')
   assert.equal(c.$('.dc-sheet pre')!.textContent, texts[0])
   assert.match(texts[0]!, /Make the title bigger/)
   click(sheetButton(c, 'Cancel'))
@@ -286,10 +289,65 @@ test('the Tweaks tab lists a control per tweak, and a change saves through saveT
 })
 
 test('a design whose manifest is broken shows its error in place of the artboards', async () => {
-  const c = await mount({ error: 'design.json: artboards must have unique ids' })
+  const c = await mount({ error: 'landing/design.json is not valid JSON: Expected property name or \'}\' in JSON at position 54 (line 3 column 5)' })
   assert.equal(c.$$('.dc-board').length, 0)
-  assert.equal(c.$('.dc-banner-text')!.textContent, 'design.json: artboards must have unique ids')
-  assert.equal(c.$('.dc-banner')!.getAttribute('role'), 'alert')
+  const state = c.$('[data-testid="design-canvas-unreadable"]')!
+  assert.equal(state.querySelector('h2')!.textContent, "This design can't be read")
+  assert.equal(state.querySelector('p')!.textContent, 'design.json has a syntax error near line 3.')
+  assert.deepEqual([...state.querySelectorAll('button')].map((b) => b.textContent!.trim()), ['Open design.json', 'Ask the agent to fix it'])
+  // Nothing is loaded: the tools, zoom and the comment hint wait.
+  assert.ok(c.$$('.dc-toolbar [data-tool]').every((b) => (b as HTMLButtonElement).disabled))
+  assert.equal((c.$('.dc-zoom') as HTMLButtonElement).disabled, true)
+  assert.ok(!c.$('.dc-side-list:not(.dc-tweaks) .dc-side-empty'), 'no comment hint without a design')
+  click(c.byName('Open design.json'))
+  await c.settle()
+  assert.deepEqual(c.fake.called('openManifest')[0]!.args, ['landing'])
+  click(c.byName('Ask the agent to fix it'))
+  await c.settle()
+  const sent = c.fake.called('sendToAgent')[0]!.args
+  assert.match(String(sent[0]), /syntax error near line 3/)
+  assert.equal(sent[1], 'fix')
+  // Fixing the file brings the canvas back by itself.
+  c.fake.state.error = null
+  c.fake.state.version++
+  c.handle.refresh(['landing'], true)
+  await c.settle(20)
+  assert.ok(!c.$('[data-testid="design-canvas-unreadable"]'))
+  assert.equal(c.$$('.dc-board').length, 2)
+  assert.ok(c.$$('.dc-toolbar [data-tool]').every((b) => !(b as HTMLButtonElement).disabled))
+})
+
+test('a schema problem is worded for people', async () => {
+  const c = await mount({ error: 'landing/design.json: title: Too big: expected string to have <=200 characters' })
+  assert.equal(c.$('[data-testid="design-canvas-unreadable"] p')!.textContent, 'title: must be at most 200 characters')
+})
+
+test('Add comment stays disabled until the draft has text', async () => {
+  const c = await mount()
+  const box = pick(c)
+  const add = [...box.querySelectorAll('button')].find((b) => b.textContent!.trim() === 'Add comment') as HTMLButtonElement
+  assert.equal(add.disabled, true)
+  const area = box.querySelector('textarea') as HTMLTextAreaElement
+  typeInto(c, area, '   ')
+  assert.equal(add.disabled, true, 'whitespace is not a comment')
+  typeInto(c, area, 'Bigger please')
+  assert.equal(add.disabled, false)
+})
+
+test('clicking a comment whose element is in view does not move the camera', async () => {
+  const c = await mount()
+  const before = c.$('.dc-world')!.style.transform
+  click(c.$$('.dc-item')[0]!)
+  await c.settle(400)
+  assert.equal(c.$('.dc-world')!.style.transform, before)
+  assert.ok(popoverNode(c), 'the comment still opens')
+})
+
+test('the New design modal says where it will send', async () => {
+  const c = await mount()
+  c.handle.startNew()
+  await c.settle(20)
+  assert.equal(c.$('[data-testid="design-canvas-target"]')!.textContent, 'New Claude in Playground')
 })
 
 test('an artboard whose page cannot be read shows the reason on the board', async () => {

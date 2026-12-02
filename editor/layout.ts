@@ -281,6 +281,24 @@ export function centerOn(view: View, rect: Rect, width: number, height: number):
   };
 }
 
+/**
+ * The view that brings `rect` (in world coordinates) into the visible area by the least movement,
+ * leaving `margin` px around it; the same view when it is already fully visible. A rect too big
+ * for the area lines up its top-left corner with the margin.
+ */
+export function revealRect(view: View, rect: Rect, width: number, height: number, margin = 48): View {
+  const left = view.x + rect.x * view.zoom;
+  const top = view.y + rect.y * view.zoom;
+  const w = rect.width * view.zoom;
+  const h = rect.height * view.zoom;
+  const shift = (start: number, size: number, room: number): number => {
+    if (start >= 0 && start + size <= room) return 0;
+    if (size + 2 * margin > room || start < 0) return margin - start;
+    return room - margin - (start + size);
+  };
+  return { zoom: view.zoom, x: view.x + shift(left, w, width), y: view.y + shift(top, h, height) };
+}
+
 /** Zoom steps for the + and − buttons, as in most design tools. */
 export const ZOOM_STEPS = [0.1, 0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 

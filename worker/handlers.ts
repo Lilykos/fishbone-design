@@ -1,11 +1,13 @@
 // Every dc.* request the editor and the home panel make. Inputs come from plugin frames; they are
 // validated here because this side writes files.
 import type { OrcaWorkerApi } from "orca/worker";
+import path from "node:path";
 import { z } from "../vendor/zod.js";
 import {
   anchorSchema,
   commentStatusSchema,
   editTextSchema,
+  MANIFEST_FILE,
   moveStyleSchema,
   slugSchema,
   textTargetSchema,
@@ -17,7 +19,7 @@ import { registerHome } from "./home";
 import { sliceChunk, UploadBuffer } from "./chunks";
 import { newDesignPrompt } from "../shared/prompts";
 import { designKindSchema } from "../shared/design";
-import { PathError } from "./paths";
+import { designDir, PathError } from "./paths";
 import * as store from "./store";
 import { summarizePaths, watchRoot } from "./watch";
 import { designHome, HostCodeError, listWorkspaceRows, resolveRoot, resolveWorkspace, type HostCaller } from "./workspace";
@@ -256,13 +258,20 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
   handle("dc.agents", ws.extend({ slug: slugSchema.optional() }), async ({ ws: workspaceId, slug }, root) => ({
     rows: (await agents.listAgents(host, workspaceId)).filter((row) => row.agent !== null && row.terminalId !== null),
     preferred: slug ? ((await store.readDesignAgents(root))[slug] ?? null) : null,
+    workspaceName: (await listWorkspaceRows(host)).find((row) => row.id === workspaceId)?.name ?? null,
   }));
+
+  handle("dc.openManifest", design, async ({ ws: workspaceId, slug }, root) => {
+    const { cwd } = await resolveWorkspace(host, workspaceId);
+    await host.call("editor.open", { workspaceId, path: path.relative(cwd, path.join(designDir(root, slug), MANIFEST_FILE)) });
+    return {};
+  });
 
   handle(
     "dc.send",
     ws.extend({
       slug: slugSchema.optional(),
-      kind: z.enum(["comments", "tweaks", "apply-tweaks", "new"]),
+      kind: z.enum(["comments", "tweaks", "apply-tweaks", "fix", "new"]),
       text: z.string().min(1).max(200_000),
       terminalId: z.string().min(1).optional(),
     }),
@@ -273,7 +282,7 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
   handle(
     "dc.launch",
     design.extend({
-      kind: z.enum(["comments", "tweaks", "apply-tweaks", "new"]),
+      kind: z.enum(["comments", "tweaks", "apply-tweaks", "fix", "new"]),
       text: z.string().min(1).max(200_000),
       agent: z.string().min(1).max(40),
     }),
