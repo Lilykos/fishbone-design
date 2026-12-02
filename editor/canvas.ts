@@ -154,6 +154,9 @@ type Popover =
     }
   | { kind: "existing"; id: string; boardId: string; viewport: { x: number; y: number; width: number; height: number }; editing: boolean };
 
+/** One collator for the design menu: building one per sort is slow with hundreds of designs. */
+const COLLATOR = new Intl.Collator(undefined, { sensitivity: "base" });
+
 /** Comments are capped at 4000 characters by the schema; the counter appears from 3500. */
 const COMMENT_LIMIT = 4000;
 
@@ -208,6 +211,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   const picker = el("button", "dc-picker");
   picker.type = "button";
   picker.setAttribute("aria-haspopup", "menu");
+  picker.setAttribute("aria-expanded", "false");
+  picker.setAttribute("aria-controls", "dc-design-menu");
   picker.setAttribute("aria-label", t("designPicker"));
   picker.dataset.testid = "design-canvas-picker";
   const pickerLabel = el("span", "dc-picker-label");
@@ -263,7 +268,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   const resolvedToggle = el("label", "dc-check");
   const resolvedBox = el("input");
   resolvedBox.type = "checkbox";
-  resolvedToggle.append(resolvedBox, doc.createTextNode(t("showResolved")));
+  const resolvedSwitch = el("span", "dc-switch dc-switch-sm");
+  resolvedSwitch.append(resolvedBox, el("span"));
+  resolvedToggle.append(resolvedSwitch, doc.createTextNode(t("showResolved")));
   sideHead.append(commentsTab, tweaksTab);
   const commentsPane = el("div", "dc-pane");
   const commentsBar = el("div", "dc-pane-bar");
@@ -364,12 +371,22 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   // ---- Small helpers -----------------------------------------------------------------------
 
-  function toast(message: string): void {
+  function toast(message: string, action?: { label: string; run: () => void }, ms = action ? 6000 : 3500): void {
     root.querySelector(".dc-toast")?.remove();
-    const node = el("div", "dc-toast", message);
+    const node = el("div", "dc-toast");
+    node.append(el("span", "", message));
+    if (action) {
+      const undo = el("button", "dc-toast-action", action.label);
+      undo.type = "button";
+      undo.addEventListener("click", () => {
+        node.remove();
+        action.run();
+      });
+      node.append(undo);
+    }
     root.append(node);
     if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => node.remove(), 3500);
+    toastTimer = setTimeout(() => node.remove(), ms);
   }
 
   function fail(error: unknown): void {
@@ -656,7 +673,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     return comments.filter((comment) => comment.status === "pending");
   }
 
+  /** Comments whose long body is shown in full in the side list. */
+  const expandedItems = new Set<string>();
+
   function renderSide(): void {
+    const scrollTop = sideList.scrollTop;
+    const focused = (doc.activeElement as HTMLElement | null)?.closest?.<HTMLElement>(".dc-item")?.dataset.comment;
+    const refocus = focused && sideList.contains(doc.activeElement) ? (doc.activeElement as HTMLElement).className : null;
     sideList.innerHTML = "";
     const sections: Array<[CommentStatus, string]> = [
       ["pending", t("sectionPending")],
@@ -674,24 +697,57 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         shown++;
         const item = el("div", "dc-item");
         item.dataset.comment = comment.id;
+        const hit = el("button", "dc-item-hit");
+        hit.type = "button";
+        const expanded = expandedItems.has(comment.id);
         if (popover?.state.kind === "existing" && popover.state.id === comment.id) item.classList.add("dc-on");
         if (flash.has(comment.id)) item.classList.add("dc-flash");
         const head = el("div", "dc-item-head");
         const artboard = design?.artboards.find((candidate) => candidate.id === comment.anchor.artboardId);
-        head.append(el("span", `dc-num ${comment.status}`, String(comment.number)), el("span", "", artboard?.title ?? comment.anchor.artboardId));
+        const num = el("span", `dc-num ${comment.status}`, String(comment.number));
+        num.append(el("span", "dc-sr", t(`status_${comment.status}`)));
+        const where = artboard?.title ?? comment.anchor.artboardId;
+        const whereNode = el("span", "dc-item-where", where);
+        whereNode.title = where;
+        head.append(num, whereNode);
         if (unseen.has(comment.id)) head.append(el("span", "dc-new", t("newBadge")));
-        const meta = el("div", "dc-item-meta", comment.anchor.text || comment.anchor.dcId || `<${comment.anchor.tag}>`);
-        item.append(head, el("div", "dc-item-body", comment.body), meta);
+        const metaText = comment.anchor.text || comment.anchor.dcId || `<${comment.anchor.tag}>`;
+        const meta = el("div", "dc-item-meta", metaText);
+        meta.title = metaText;
+        const bodyNode = el("div", "dc-item-body", comment.body);
+        hit.append(head, bodyNode, meta);
         if (comment.resolution) {
           const note = el("div", "dc-item-meta dc-resolved-note");
+          note.title = comment.resolution;
           note.append(el("span", "dc-check-mark", "✓"), doc.createTextNode(` ${comment.resolution}`));
-          item.append(note);
+          hit.append(note);
+        }
+        item.append(hit);
+        // Long bodies are clamped to three lines; the selected comment and "Show more" open them.
+        const long = comment.body.length > 160 || comment.body.split("\n").length > 3;
+        if (long) {
+          item.classList.toggle("dc-expanded", expanded);
+          const more = el("button", "dc-btn dc-mini dc-item-more", t(expanded ? "showLess" : "showMore"));
+          more.type = "button";
+          more.setAttribute("aria-expanded", String(expanded));
+          more.addEventListener("click", (event) => {
+            event.stopPropagation();
+            if (expandedItems.has(comment.id)) expandedItems.delete(comment.id);
+            else expandedItems.add(comment.id);
+            renderSide();
+          });
+          item.append(more);
         }
         item.addEventListener("click", () => revealComment(comment.id));
         sideList.append(item);
       }
     }
     flash.clear();
+    sideList.scrollTop = scrollTop;
+    if (focused && refocus) {
+      const same = [...sideList.querySelectorAll<HTMLElement>(".dc-item")].find((node) => node.dataset.comment === focused);
+      (same?.querySelector<HTMLElement>(`.${refocus.split(" ")[0]}`) ?? null)?.focus({ preventScroll: true });
+    }
     if (shown === 0) sideList.append(el("div", "dc-side-empty", t(mode === "comment" ? "noCommentsYetComment" : "noCommentsYet")));
     const count = pending().length;
     const running = agentStatus === "running" || agentStatus === "initializing";
@@ -727,6 +783,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   function revealComment(id: string): void {
     const comment = comments.find((candidate) => candidate.id === id);
     if (!comment) return;
+    if (!(popover?.state.kind === "existing" && popover.state.id === id) && guardDraft()) return;
     const board = boards.get(comment.anchor.artboardId);
     if (!board?.placed) return;
     const { width, height } = viewportSize();
@@ -763,30 +820,68 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const screen = toScreen(popover.state.boardId, popover.state.viewport);
     if (!screen) return;
     const { width, height } = viewportSize();
-    const boxWidth = 300;
+    const boxWidth = Math.min(300, width - 16);
     const boxHeight = popover.node.offsetHeight || 160;
     const left = Math.min(Math.max(8, screen.x), Math.max(8, width - boxWidth - 8));
     let top = screen.y + screen.height + 8;
     if (top + boxHeight > height - 8) top = Math.max(8, screen.y - boxHeight - 8);
     popover.node.style.left = `${left}px`;
     popover.node.style.top = `${top}px`;
+    popover.node.style.maxWidth = `${Math.max(0, width - 16)}px`;
   }
 
-  function composer(initial: string, submitLabel: string, onSubmit: (text: string) => Promise<void>, onCancel: () => void): HTMLElement {
+  /** A background click while a draft is open: flash the popover instead of throwing the text away. */
+  /** True while the open popover holds text that would be lost (a new draft, or an edit not saved yet). */
+  function draftAtRisk(): boolean {
+    if (!popover) return false;
+    const { state, node } = popover;
+    if (state.kind === "new") return state.draft.trim() !== "";
+    if (!state.editing) return false;
+    const comment = comments.find((candidate) => candidate.id === state.id);
+    const area = node.querySelector("textarea");
+    return !!comment && !!area && area.value.trim() !== "" && area.value !== comment.body;
+  }
+
+  /** Pulses the popover and returns true when something would be lost, so the caller leaves it open. */
+  function guardDraft(): boolean {
+    if (!draftAtRisk()) return false;
+    pulsePopover();
+    return true;
+  }
+
+  function pulsePopover(): void {
+    const node = popover?.node;
+    if (!node) return;
+    node.classList.remove("dc-pulse");
+    void node.offsetWidth;
+    node.classList.add("dc-pulse");
+    setTimeout(() => node.classList.remove("dc-pulse"), 160);
+    // After the click that caused this has finished, or it takes the focus straight back.
+    setTimeout(() => node.querySelector("textarea")?.focus(), 0);
+  }
+
+  function submitHint(): string {
+    return t(/mac|iphone|ipad/i.test(win?.navigator.platform ?? "") ? "submitHintMac" : "submitHintOther");
+  }
+  function composer(initial: string, submitLabel: string, pendingLabel: string, onSubmit: (text: string) => Promise<void>, onCancel: () => void): HTMLElement {
     const wrap = el("div");
     const area = el("textarea", "dc-textarea");
     area.value = initial;
     area.placeholder = t("commentPlaceholder");
     area.maxLength = COMMENT_LIMIT;
     const row = el("div", "dc-row");
-    const hint = el("span", "dc-hint", t("submitHint"));
+    const hint = el("span", "dc-hint", submitHint());
+    let armed = false;
     // Near the limit the hint shows the count, in the warning colour above 3900.
     const count = (): void => {
       const used = area.value.length;
       hint.style.color = used > 3900 ? "var(--dc-warning)" : "";
-      hint.textContent = used < 3500 ? t("submitHint") : `${digits(used)} / ${digits(COMMENT_LIMIT)}`;
+      hint.textContent = armed ? t("discardHint") : used < 3500 ? submitHint() : `${digits(used)} / ${digits(COMMENT_LIMIT)}`;
     };
-    area.addEventListener("input", count);
+    area.addEventListener("input", () => {
+      armed = false;
+      count();
+    });
     count();
     const cancel = button(t("cancel"), null, onCancel);
     const submit = button(submitLabel, null, () => void go(), "dc-btn dc-primary");
@@ -794,10 +889,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       const text = area.value.trim();
       if (!text || submit.disabled) return;
       submit.disabled = true;
+      submit.textContent = pendingLabel;
       try {
         await onSubmit(text);
       } catch (error) {
         submit.disabled = false;
+        submit.textContent = submitLabel;
         fail(error);
       }
     }
@@ -808,7 +905,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         void go();
       } else if (event.key === "Escape") {
         event.preventDefault();
-        onCancel();
+        // A typed change is not thrown away by one stray Escape: the first press asks, the second discards.
+        if (area.value.trim() && area.value !== initial && !armed) {
+          armed = true;
+          count();
+        } else onCancel();
       }
     });
     row.append(hint, cancel, submit);
@@ -824,7 +925,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (state.kind === "new") {
       const head = el("div", "dc-popover-head");
       const target = state.picked.dcId ? state.picked.dcId : `<${state.picked.tag}>`;
-      head.append(el("b", "", t("newComment")), el("span", "", target));
+      const boardTitle = design?.artboards.find((candidate) => candidate.id === state.boardId)?.title ?? state.boardId;
+      const where = el("span", "dc-popover-where", boardTitle);
+      where.title = boardTitle;
+      head.append(el("b", "", t("newComment")), where);
       // Orca: step to the parent (↑) or back to the child (↓), also with Alt+↑/↓ while typing.
       const board = boards.get(state.boardId);
       const step = (dir: "parent" | "child") => {
@@ -837,7 +941,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         button(t("pickParent"), "arrowUp", () => step("parent"), "dc-btn dc-icon dc-mini"),
         button(t("pickChild"), "arrowDown", () => step("child"), "dc-btn dc-icon dc-mini"),
       );
-      const box = composer(state.draft, t("addComment"), async (text) => {
+      const box = composer(state.draft, t("addComment"), t("adding"), async (text) => {
           if (!slug) return;
           const comment = await api.addComment(slug, text, { artboardId: state.boardId, ...state.picked });
           comments = [...comments, comment];
@@ -861,10 +965,14 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       const head = el("div", "dc-popover-head");
       head.append(el("span", `dc-num ${comment.status}`, String(comment.number)), el("b", "", t(`status_${comment.status}`)));
       head.append(el("span", "dc-spacer"), button(t("close"), "close", closePopover, "dc-btn dc-icon"));
-      node.append(head);
+      const boardTitle = design?.artboards.find((candidate) => candidate.id === comment.anchor.artboardId)?.title ?? comment.anchor.artboardId;
+      const targetText = comment.anchor.dcId || `<${comment.anchor.tag}>`;
+      const sub = el("div", "dc-popover-sub", t("commentOn", { artboard: boardTitle, target: targetText }));
+      sub.title = sub.textContent ?? "";
+      node.append(head, sub);
       if (state.editing) {
         node.append(
-          composer(comment.body, t("save"), async (text) => {
+          composer(comment.body, t("save"), t("saving"), async (text) => {
             if (!slug) return;
             // An edited comment the agent already saw goes out again with the next batch.
             const patch = comment.status === "sent" ? { body: text, status: "pending" as const } : { body: text };
@@ -878,8 +986,14 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
           }),
         );
       } else {
-        node.append(el("div", "dc-popover-body", comment.body));
-        if (comment.resolution) node.append(el("div", "dc-resolution", `✓ ${comment.resolution}`));
+        const bodyNode = el("div", "dc-popover-body", comment.body);
+        bodyNode.tabIndex = 0;
+        node.append(bodyNode);
+        if (comment.resolution) {
+          const note = el("div", "dc-resolution", `✓ ${comment.resolution}`);
+          note.tabIndex = 0;
+          node.append(note);
+        }
         const row = el("div", "dc-row");
         const change = async (patch: { status: CommentStatus }) => {
           if (!slug) return;
@@ -894,12 +1008,25 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         row.append(
           button(t("delete"), "trash", () => {
             if (!slug) return;
-            api.deleteComment(slug, comment.id).then(() => {
+            const deleted = slug;
+            api.deleteComment(deleted, comment.id).then(() => {
               comments = comments.filter((candidate) => candidate.id !== comment.id);
               closePopover();
               refreshComments();
+              toast(t("commentDeleted"), {
+                label: t("undo"),
+                run: () => {
+                  if (slug !== deleted) return;
+                  // The API takes a status but not a resolution note: a resolved comment comes back resolved, without its note.
+                  api.addComment(deleted, comment.body, comment.anchor).then(async (back) => {
+                    if (comment.status !== "pending") back = await api.updateComment(deleted, back.id, { status: comment.status });
+                    comments = [...comments, back];
+                    refreshComments();
+                  }).catch(fail);
+                },
+              });
             }, fail);
-          }, "dc-btn dc-icon"),
+          }, "dc-btn dc-icon dc-danger-hover"),
           el("span", "dc-spacer"),
         );
         if (comment.status !== "resolved") {
@@ -964,7 +1091,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     viewport.classList.toggle("dc-grab", panning);
     world.classList.toggle("dc-panning", panning);
     broadcast({ type: "mode", mode });
-    if (mode !== "comment" && popover?.state.kind === "new") closePopover();
+    if (mode !== "comment" && popover?.state.kind === "new" && !draftAtRisk()) closePopover();
     renderSide();
   }
 
@@ -1304,6 +1431,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     row.addEventListener("mouseleave", () => {
       if (!tweakDragging) showTweak(null);
     });
+    row.addEventListener("focusin", () => showTweak(tweak.var));
+    row.addEventListener("focusout", (event) => {
+      if (!tweakDragging && !row.contains(event.relatedTarget as Node | null)) showTweak(null);
+    });
     row.addEventListener("pointerdown", (event) => {
       if ((event.target as HTMLElement).closest("input")) tweakDragging = true;
     });
@@ -1492,7 +1623,18 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     banner?.remove();
     banner = null;
     if (!message) return;
-    banner = el("div", "dc-banner", message);
+    banner = el("div", "dc-banner");
+    banner.setAttribute("role", "alert");
+    const mark = el("span", "dc-banner-icon");
+    mark.innerHTML = icon("alert");
+    const text = el("span", "dc-banner-text", message);
+    text.title = message;
+    banner.append(
+      mark,
+      text,
+      button(t("retry"), null, () => void loadDesign(), "dc-btn dc-mini"),
+      button(t("close"), "close", () => showBanner(null), "dc-btn dc-icon dc-mini"),
+    );
     viewport.append(banner);
   }
 
@@ -1500,6 +1642,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const designs = list?.designs ?? [];
     const current = designs.find((summary) => summary.slug === slug);
     pickerLabel.textContent = current ? (current.error ? `${current.slug} ⚠` : current.title) : "";
+    picker.title = current ? (current.error ? `${current.slug}: ${t("designHasError")}` : current.title) : "";
     picker.hidden = designs.length === 0;
     if (menu) renderMenu();
   }
@@ -1514,6 +1657,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     menuAsking = null;
     menu = el("div", "dc-menu");
     menu.setAttribute("role", "menu");
+    menu.id = "dc-design-menu";
+    menuFilter = "";
+    menu.addEventListener("scroll", closeRowMenu);
     menu.dataset.testid = "design-canvas-menu";
     menu.addEventListener("pointerdown", (event) => event.stopPropagation());
     menu.addEventListener("keydown", menuKey);
@@ -1563,8 +1709,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       // Orca: the buttons sit on their own line, right-aligned, so the question is never squeezed.
       const actions = el("div", "dc-asking-actions");
       actions.append(no, yes);
-      item.append(mark, el("span", "dc-menu-title", t("deleteDesignTitle", { title: titleOf(summary) })), actions);
-      setTimeout(() => yes.focus(), 0);
+      const question = el("span", "dc-menu-title", t("deleteDesignTitle", { title: titleOf(summary) }));
+      question.title = titleOf(summary);
+      item.append(mark, question, actions);
+      setTimeout(() => no.focus(), 0);
       return item;
     }
 
@@ -1608,7 +1756,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     pick.type = "button";
     pick.setAttribute("role", "menuitemradio");
     pick.setAttribute("aria-checked", String(current));
-    pick.append(mark, el("span", "dc-menu-title", titleOf(summary)));
+    const label = el("span", "dc-menu-title", titleOf(summary));
+    label.title = titleOf(summary);
+    pick.append(mark, label);
+    if (summary.error) {
+      pick.title = t("designHasError");
+      pick.setAttribute("aria-label", `${titleOf(summary)}: ${t("designHasError")}`);
+    }
     pick.addEventListener("click", () => {
       closeMenu();
       void selectDesign(summary.slug);
@@ -1716,15 +1870,35 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     renderMenu();
   }
 
+  /** The filter text of the design menu (shown with more than 10 designs). */
+  let menuFilter = "";
+
   function renderMenu(): void {
     if (!menu) return;
-    menu.innerHTML = "";
+    // The filter input stays in place while the rows are rebuilt, so typing (and IME composition) is not interrupted.
+    const existing = menu.querySelector<HTMLInputElement>(".dc-menu-filter");
+    const all = [...(list?.designs ?? [])].sort((a, b) => COLLATOR.compare(titleOf(a), titleOf(b)));
+    const needFilter = all.length > 10;
+    for (const child of [...menu.children]) if (child !== existing || !needFilter) child.remove();
     // Orca: sorted by title, not by folder name. The current design is still checked.
-    const designs = [...(list?.designs ?? [])].sort((a, b) =>
-      titleOf(a).localeCompare(titleOf(b), undefined, { sensitivity: "base" }),
-    );
+    if (needFilter && !existing) {
+      const filter = el("input", "dc-menu-filter");
+      filter.type = "search";
+      filter.value = menuFilter;
+      filter.placeholder = t("filterDesigns");
+      filter.setAttribute("aria-label", t("filterDesigns"));
+      filter.addEventListener("input", () => {
+        menuFilter = filter.value;
+        renderMenu();
+      });
+      menu.prepend(filter);
+    }
+    const needle = all.length > 10 ? menuFilter.trim().toLowerCase() : "";
+    const designs = needle ? all.filter((summary) => titleOf(summary).toLowerCase().includes(needle)) : all;
     for (const summary of designs) menu.append(menuRow(summary));
-    menu.append(el("div", "dc-menu-sep"));
+    if (needle && designs.length === 0) menu.append(el("div", "dc-side-empty", t("noMatchingDesigns")));
+    const foot = el("div", "dc-menu-foot");
+    menu.append(foot);
     const add = el("button", "dc-menu-pick dc-menu-new");
     add.type = "button";
     add.setAttribute("role", "menuitem");
@@ -1750,7 +1924,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     for (const action of [add, load]) {
       const row = el("div", "dc-menu-item");
       row.append(action);
-      menu.append(row);
+      foot.append(row);
     }
   }
 
@@ -1791,7 +1965,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     try {
       const where = await api.deleteDesign(summary.slug);
       menuAsking = null;
-      toast(t("designDeleted", { title: titleOf(summary), path: where }));
+      toast(t("designDeleted", { title: titleOf(summary), path: where }), undefined, 6000);
       if (slug === summary.slug) await selectDesign(null);
       await loadList();
       renderMenu();
@@ -1801,15 +1975,44 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
   }
 
+  let menuTypeahead = "";
+  let menuTypeaheadTimer: ReturnType<typeof setTimeout> | null = null;
+
   function menuKey(event: KeyboardEvent): void {
     if (!menu) return;
     event.stopPropagation();
-    if (event.target instanceof win!.HTMLInputElement) return;
     const items = [...menu.querySelectorAll<HTMLElement>(".dc-menu-pick")];
+    if (event.target instanceof win!.HTMLInputElement) {
+      if (event.target.classList.contains("dc-menu-filter")) {
+        if (event.key === "ArrowDown") {
+          event.preventDefault();
+          items[0]?.focus();
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          closeMenu();
+          picker.focus();
+        }
+      }
+      return;
+    }
     const at = items.indexOf(doc.activeElement as HTMLElement);
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       items[(at + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+    } else if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      items[event.key === "Home" ? 0 : items.length - 1]?.focus();
+    } else if (event.key.length === 1 && event.key !== " " && !event.metaKey && !event.ctrlKey && !event.altKey && !menuAsking) {
+      // Typeahead: letters typed in a row jump to the design whose name starts with them.
+      menuTypeahead = (menuTypeahead + event.key).toLowerCase();
+      if (menuTypeaheadTimer) clearTimeout(menuTypeaheadTimer);
+      menuTypeaheadTimer = setTimeout(() => (menuTypeahead = ""), 600);
+      const ordered = [...items.slice(at + 1), ...items.slice(0, at + 1)];
+      const hit = ordered.find((item) => item.textContent?.trim().toLowerCase().startsWith(menuTypeahead));
+      if (hit) {
+        event.preventDefault();
+        hit.focus();
+      }
     } else if (event.key === "F2" && at >= 0) {
       const design = items[at]!.closest<HTMLElement>(".dc-menu-item")?.dataset.design;
       if (design) {
@@ -1910,8 +2113,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         void go();
       } else if (event.key === "Escape" && inModal) closeModal();
     });
-    if (inModal) row.append(el("span", "dc-hint", t("submitHint")), button(t("cancel"), null, closeModal), submit);
-    else row.append(el("span", "dc-hint", t("submitHint")), button(t("importDesign"), "upload", () => void importFromFile(), "dc-btn dc-ghost"), submit);
+    if (inModal) row.append(el("span", "dc-hint", submitHint()), button(t("cancel"), null, closeModal), submit);
+    else row.append(el("span", "dc-hint", submitHint()), button(t("importDesign"), "upload", () => void importFromFile(), "dc-btn dc-ghost"), submit);
     card.append(kinds.node, area, row);
     setTimeout(() => area.focus(), 0);
     return card;
@@ -2153,11 +2356,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
             current.crumbs = message.crumbs ?? [];
             renderPopover();
           } else {
-            openPopover({ kind: "new", boardId: board.view.id, picked: message.picked, viewport: message.viewport, crumbs: message.crumbs ?? [], draft: "" });
+            openPopover({ kind: "new", boardId: board.view.id, picked: message.picked, viewport: message.viewport, crumbs: message.crumbs ?? [], draft: popover?.state.kind === "new" ? popover.state.draft : "" });
           }
         }
         break;
       case "pin":
+        if (!(popover?.state.kind === "existing" && popover.state.id === message.id) && guardDraft()) break;
         openPopover({ kind: "existing", id: message.id, boardId: board.view.id, viewport: message.viewport, editing: false });
         break;
       case "wheel": {
@@ -2234,7 +2438,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const onBackground = event.target === viewport || event.target === world;
     if (!(onBackground || spaceHeld || mode === "hand" || event.button === 1)) return;
     if (event.button !== 0 && event.button !== 1) return;
-    if (popover && onBackground && !spaceHeld && mode !== "hand") closePopover();
+    if (popover && onBackground && !spaceHeld && mode !== "hand") {
+      if (!guardDraft()) closePopover();
+    }
     drag = { x: event.clientX, y: event.clientY, view, pointer: event.pointerId };
     viewport.setPointerCapture(event.pointerId);
     viewport.classList.add("dc-grabbing");
@@ -2270,6 +2476,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   root.addEventListener("keydown", (event) => {
     if (typing(event.target)) return;
+    // Space on a focused button or link activates it; it only pans from the canvas itself.
+    const control = event.target instanceof win!.HTMLElement && !!event.target.closest("button, a, summary");
+    if (event.key === " " && control) return;
     if (event.key === " " && !event.repeat) {
       spaceHeld = true;
       viewport.classList.add("dc-grab");
@@ -2306,6 +2515,14 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     showTweak(over ? over.tweak.var : null);
   };
   win.addEventListener("pointerup", endTweakDrag);
+  sideList.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const hits = [...sideList.querySelectorAll<HTMLElement>(".dc-item-hit")];
+    const at = hits.indexOf(doc.activeElement as HTMLElement);
+    if (at < 0) return;
+    event.preventDefault();
+    hits[Math.min(hits.length - 1, Math.max(0, at + (event.key === "ArrowDown" ? 1 : -1)))]?.focus();
+  });
   resolvedBox.addEventListener("change", () => {
     showResolved = resolvedBox.checked;
     refreshComments();
