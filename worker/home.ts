@@ -35,6 +35,7 @@ export async function listHome(host: HostCaller): Promise<{ designs: HomeDesign[
           artboards: summary.artboards,
           openComments: summary.openComments,
           updatedAt: await store.designUpdatedAt(root, slug),
+          error: summary.error,
         });
       }
     }),

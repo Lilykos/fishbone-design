@@ -16,7 +16,9 @@ test('Recent renders a card per design with its title and open comments', async 
   const home = await panel()
   const cards = home.$$('.list .design')
   assert.deepEqual(cards.map((card) => card.querySelector('b')!.textContent), ['Landing page', 'Checkout flow', 'Docs site'])
-  assert.match(cards[0]!.querySelector('.hint')!.textContent!, /^Shop · 3 hr\. ago · 2 open comments$/)
+  // The workspace and the time are on lines of their own, so two designs with one title can be told apart.
+  assert.equal(cards[0]!.querySelector('.ws')!.textContent, 'Shop · main')
+  assert.match(cards[0]!.querySelector('.when')!.textContent!, /^3 hr\. ago · 2 open comments$/)
   assert.equal(cards[1]!.getAttribute('aria-label'), 'Open Checkout flow')
   assert.equal(home.$('.head h2')!.textContent, 'Recent')
 })
@@ -53,23 +55,31 @@ test('Create is disabled until a workspace is chosen, and does nothing with an e
   const select = home.$('#f-ws') as HTMLSelectElement
   select.value = 'w1'
   fire(home, select, 'change')
-  assert.equal(create.disabled, false)
+  assert.equal(create.disabled, true, 'a workspace is chosen, but the brief is still empty')
   create.click()
   await home.dom.settle()
   assert.equal(home.requests.filter((r) => r.name === 'dc.start' || r.name === 'dc.send').length, 0)
 })
 
-// The workspace is chosen here; syncActions (panel/home.ts) looks only at the workspace and `starting`,
-// so Create stays enabled with an empty brief and a click does nothing, with no word to the person.
-skip('Create is disabled while the brief is empty (bug: it is enabled and a click is silently ignored)', async () => {
+test('Create is disabled while the brief is empty, and enabled as soon as it has text', async () => {
   const home = await panel()
+  const brief = home.$('textarea') as HTMLTextAreaElement
   assert.equal(createButton(home).disabled, true)
+  brief.value = '   '
+  fire(home, brief, 'input')
+  assert.equal(createButton(home).disabled, true, 'a brief of spaces is still empty')
+  brief.value = 'A pricing page'
+  fire(home, brief, 'input')
+  assert.equal(createButton(home).disabled, false)
+  brief.value = ''
+  fire(home, brief, 'input')
 })
 
 test('with a brief and a workspace, Create asks the worker to start the design', async () => {
   const home = await panel()
   const brief = home.$('textarea') as HTMLTextAreaElement
   brief.value = '  A pricing page  '
+  fire(home, brief, 'input')
   createButton(home).click()
   await home.dom.settle(20)
   const start = home.requests.find((r) => r.name === 'dc.start')!

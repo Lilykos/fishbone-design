@@ -1,5 +1,5 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { utimesSync } from 'node:fs'
+import { utimesSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { makeRoot, workspaces } from '../tests/helpers.ts'
 import * as main from './index.ts'
@@ -27,6 +27,17 @@ test('dc.home lists designs from every workspace that uses the canvas, newest fi
   const home = await worker.request('dc.home', {})
   assert.deepEqual(home.designs.map((d) => `${d.ws}/${d.slug}`), ['wb/sample-alternatives', 'wa/minimal'])
   assert.equal(home.workspaces.length, 3)
+  await worker.deactivate()
+})
+
+test('dc.home says why a design cannot be read', async () => {
+  const a = makeRoot(['minimal'])
+  await initCanvas(a)
+  writeFileSync(path.join(a, 'design/minimal/design.json'), '{"version":')
+  const { worker } = await boot({ wa: a })
+  const home = await worker.request('dc.home', {})
+  assert.equal(home.designs.length, 1)
+  assert.match(home.designs[0].error ?? '', /minimal\/design\.json is not valid JSON/)
   await worker.deactivate()
 })
 

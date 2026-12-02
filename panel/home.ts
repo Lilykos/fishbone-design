@@ -14,7 +14,8 @@ const request = (name: string, input: unknown, options?: { timeoutMs: number }) 
 
 const css = `
 :root { color-scheme: light dark; }
-body { margin: 0; padding: 12px; font: 13px/1.45 var(--orca-font-sans, system-ui); color: var(--orca-foreground); background: var(--orca-background); }
+/* 56px at the bottom and right keep Orca's floating button in the bottom-right corner clear of the cards (as the editor's side panel does). */
+body { margin: 0; padding: 12px 12px 56px; font: 13px/1.45 var(--orca-font-sans, system-ui); color: var(--orca-foreground); background: var(--orca-background); }
 h2 { margin: 16px 0 8px; font-size: 12px; font-weight: 600; color: var(--orca-muted-foreground); text-transform: uppercase; letter-spacing: .04em; }
 .card { border: 1px solid var(--orca-border); border-radius: var(--orca-radius, 8px); background: var(--orca-card); padding: 10px; }
 .seg { display: flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--orca-muted); margin-bottom: 8px; }
@@ -52,8 +53,15 @@ select { min-width: 0; width: 100%; height: 28px; border: 1px solid var(--orca-i
 .views button[aria-pressed="true"] { background: var(--orca-muted); color: var(--orca-foreground); border-color: var(--orca-border); }
 .views button:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 1px; }
 .views svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+/* The right gutter: the body's 12px and these 44px make the 56px that keeps the last column clear of Orca's floating button. */
+.list { padding-right: 44px; }
 .list.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); gap: 10px; }
+/* A narrow panel gets two columns. */
+@media (max-width: 419px) { .list.grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .list.rows { display: block; }
+.ws-heading { margin: 0 0 8px; font-weight: 600; color: var(--orca-muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.others { margin-top: 12px; }
+.others > summary { margin-bottom: 8px; color: var(--orca-muted-foreground); font-size: 12px; font-weight: 600; cursor: pointer; }
 .design { display: block; width: 100%; text-align: left; padding: 0; border: 1px solid var(--orca-border); border-radius: var(--orca-radius, 8px); overflow: hidden;
   background: var(--orca-card); color: inherit; font: inherit; cursor: pointer; transition: border-color 120ms, background-color 120ms; }
 .grid .design:active { transform: scale(.985); transition: transform 120ms cubic-bezier(.23,1,.32,1); }
@@ -74,9 +82,16 @@ select { min-width: 0; width: 100%; height: 28px; border: 1px solid var(--orca-i
 .rows .thumb { flex: none; width: 72px; height: 46px; border-radius: 4px; }
 .rows .meta { flex: 1; min-width: 0; padding: 0; }
 .rows .meta b, .rows .meta .hint { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rows .meta .sub > span + span::before { content: " · "; }
 .thumb iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; }
+/* A design that can't be read: a warning mark in place of the thumbnail. */
+.thumb .warn { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+.thumb .warn svg { width: 22px; height: 22px; fill: none; stroke: var(--orca-destructive); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .meta { padding: 8px 10px; }
 .meta b, .meta .hint { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Grid cards: the title may take two lines, and the workspace and the time each have their own. */
+.grid .meta b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
+.grid .meta .sub > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rows .more { display: none; }
 .drop { outline: 2px dashed var(--orca-ring); outline-offset: -6px; }
 `;
@@ -191,10 +206,11 @@ async function loadAgents(): Promise<void> {
   renderAgents();
 }
 
-// No workspace is ever picked for the person, unless it is the only one. Until one is chosen, Create and Import stay disabled.
+// No workspace is ever picked for the person, unless it is the only one. Until one is chosen, Create and Import stay disabled;
+// Create also waits for a brief with text in it.
 let starting = false;
 function syncActions(): void {
-  create.disabled = starting || !wsSelect.value;
+  create.disabled = starting || !wsSelect.value || !brief.value.trim();
   importButton.disabled = !wsSelect.value;
   create.setAttribute("aria-busy", String(starting));
   wsHint.textContent = workspaces.length === 0 ? t("panelNoWorkspace") : !wsSelect.value ? t("panelChooseWorkspace") : "";
@@ -227,13 +243,48 @@ function renderWorkspaces(): void {
   // The agents are listed again only when the chosen workspace is not the one they were listed for.
   if (wsSelect.value !== agentsFor) void loadAgents();
 }
-wsSelect.addEventListener("change", () => {
+// Shows workspace `ws` in the picker, with its designs first in Recent, and lists its agents.
+function choose(ws: string): void {
+  wsSelect.value = ws;
   chosenWs = wsSelect.value || null;
   wsSelect.title = wsSelect.selectedOptions[0]?.text ?? "";
+  wsText.textContent = wsSelect.title;
+  wsText.title = wsSelect.title;
   syncActions();
   if (drawingFor && drawingFor.ws !== wsSelect.value) hideDrawing();
+  renderList();
   void loadAgents();
+}
+// A pick by hand holds against the next change of the focused workspace (see onWorkspaceChanged).
+let pickedByHand = false;
+wsSelect.addEventListener("change", () => {
+  pickedByHand = true;
+  choose(wsSelect.value);
 });
+
+/** The picker shows the focused workspace, when it is one of the listed workspaces. */
+async function followFocus(): Promise<void> {
+  let ws: string | null = null;
+  try {
+    ({ ws } = await request("dc.focused", {}));
+  } catch {
+    return;
+  }
+  if (!ws || ws === wsSelect.value || !workspaces.some((row) => row.ws === ws)) return;
+  choose(ws);
+}
+
+// The active workspace changed: the picker follows it, unless the person picked one by hand since the last change.
+async function onWorkspaceChanged(): Promise<void> {
+  const held = pickedByHand;
+  pickedByHand = false;
+  if (!held) await followFocus();
+}
+
+// The panel is shown again (Orca hid it, or the window was away): the picker catches up unless the person picked one.
+function onBecameVisible(): void {
+  if (!pickedByHand) void followFocus();
+}
 
 // The slugs a workspace had when a design was started: the hint goes when a new one appears.
 let drawingFor: { ws: string; known: Set<string> } | null = null;
@@ -291,6 +342,7 @@ async function startDesign(): Promise<void> {
   }
 }
 create.addEventListener("click", () => void startDesign());
+brief.addEventListener("input", syncActions);
 brief.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
     event.preventDefault();
@@ -351,7 +403,14 @@ actionsRow.children[1]!.setAttribute("style", "flex:1");
 startCard.append(kinds.node, brief, optionsRow, wsHint, actionsRow, drawing, message, importNote, picker);
 
 // ---- Recent designs ----
+// Recent: the chosen workspace's designs under its name, then the other workspaces' in a disclosure (closed until opened).
 const list = el("div", "list");
+const wsHeading = el("div", "ws-heading");
+const othersList = el("div", "list");
+const othersSummary = el("summary");
+const othersBox = el("details", "others");
+othersBox.append(othersSummary, othersList);
+let othersOpen = false;
 const loadNote = el("div", "error");
 loadNote.hidden = true;
 // First run: no design in any workspace. A real empty state, with the way in as a button.
@@ -387,6 +446,30 @@ async function writeView(next: View): Promise<void> {
   }
 }
 
+// Whether the other workspaces' disclosure is open, remembered in plugin storage. Closed when unknown.
+async function readOthersOpen(): Promise<boolean> {
+  try {
+    return (await orca.storage.get("home:othersOpen")) === true;
+  } catch {
+    return false;
+  }
+}
+
+async function writeOthersOpen(open: boolean): Promise<void> {
+  try {
+    await orca.storage.set("home:othersOpen", open);
+  } catch {
+    // The choice just isn't remembered next time.
+  }
+}
+
+othersBox.addEventListener("toggle", () => {
+  // A filter opens the disclosure for its matches without changing the remembered choice.
+  if (filterText.trim() || othersBox.open === othersOpen) return;
+  othersOpen = othersBox.open;
+  void writeOthersOpen(othersOpen);
+});
+
 const VIEW_ICONS: Record<View, string> = {
   grid: '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>',
   list: '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2 4h12M2 8h12M2 12h12"/></svg>',
@@ -414,12 +497,18 @@ function syncViews(): void {
   for (const button of viewButtons) button.setAttribute("aria-pressed", String(button.dataset.view === view));
 }
 
-// The cards are reused: a view switch only changes the list's class.
+function syncListClass(): void {
+  const kind = view === "list" ? "rows" : "grid";
+  list.className = `list ${kind}`;
+  othersList.className = `list ${kind}`;
+}
+
+// The cards are reused: a view switch only changes the lists' class.
 function setView(next: View): void {
   if (next === view) return;
   view = next;
   syncViews();
-  list.className = `list ${view === "list" ? "rows" : "grid"}`;
+  syncListClass();
   void writeView(next);
 }
 
@@ -487,13 +576,14 @@ const resizes = new ResizeObserver(() => {
   if (placing !== null) return;
   placing = requestAnimationFrame(() => {
     placing = null;
-    for (const frame of list.querySelectorAll<HTMLIFrameElement>(".thumb > iframe")) placeFrame(frame, frame.parentElement as HTMLElement);
+    for (const frame of document.querySelectorAll<HTMLIFrameElement>(".thumb > iframe")) placeFrame(frame, frame.parentElement as HTMLElement);
   });
 });
 
 async function loadCover(thumb: HTMLElement, retried = false): Promise<void> {
   const { ws, slug, key } = thumb.dataset;
-  if (!ws || !slug || !key || thumb.dataset.loading) return;
+  // A design that can't be read has no cover: its thumbnail is the warning mark.
+  if (!ws || !slug || !key || thumb.dataset.loading || thumb.dataset.broken) return;
   if (thumb.clientWidth === 0) return;
   thumb.dataset.loading = "1";
   try {
@@ -544,10 +634,24 @@ function buildCard(design: HomeDesign): CardParts {
   return { card, thumb, meta, note };
 }
 
+/** A workspace's name as the picker shows it: its project first, when the project has a name of its own. */
+const workspaceLabel = (project: string | null, name: string): string => (project && project !== name ? `${project} · ${name}` : name);
+
+const WARN_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 2.5 14 13H2z"/><path d="M8 6.5v3M8 11.2v.1"/></svg>';
+function warnMark(reason: string): HTMLElement {
+  const mark = el("span", "warn");
+  mark.innerHTML = WARN_ICON;
+  mark.setAttribute("role", "img");
+  mark.setAttribute("aria-label", t("designUnreadable"));
+  mark.title = reason;
+  return mark;
+}
+
 function updateCard(parts: CardParts, design: HomeDesign): void {
   const { card, thumb, meta, note } = parts;
   (card as unknown as { design: HomeDesign }).design = design;
   const key = coverKey(design);
+  thumb.dataset.broken = design.error ? "1" : "";
   if (thumb.dataset.key !== key) {
     // The design changed since the frame was built: the next time it is in view it loads the new cover.
     thumb.querySelector("iframe")?.remove();
@@ -556,20 +660,28 @@ function updateCard(parts: CardParts, design: HomeDesign): void {
     thumb.dataset.key = key;
     if (thumb.dataset.in === "1") void loadCover(thumb);
   }
-  const where = design.project ?? design.workspaceName;
-  const line = el("span", "hint");
-  line.append(`${where} · ${ago(design.updatedAt)}`);
-  if (design.openComments) {
-    line.append(` · ${design.openComments} open`);
-    line.append(el("span", "more", ` comment${design.openComments === 1 ? "" : "s"}`));
+  // A design that can't be read shows a warning mark, with the reason as its tooltip, in place of a blank thumbnail.
+  thumb.querySelector(".warn")?.remove();
+  if (design.error) {
+    thumb.querySelector("iframe")?.remove();
+    thumb.append(warnMark(design.error));
   }
-  line.title = line.textContent ?? "";
-  meta.replaceChildren(el("b", "", design.title), line, note);
-  card.title = `${design.workspaceName}/design/${design.slug}`;
-  card.setAttribute("aria-label", `Open ${design.title}${design.openComments ? `, ${design.openComments} open comment${design.openComments === 1 ? "" : "s"}` : ""}`);
+  // The workspace and the time each get a line of their own, so two designs with one title can be told apart.
+  const where = el("span", "ws", workspaceLabel(design.project, design.workspaceName));
+  const when = el("span", "when", ago(design.updatedAt));
+  if (design.openComments) {
+    when.append(` · ${design.openComments} open`, el("span", "more", ` comment${design.openComments === 1 ? "" : "s"}`));
+  }
+  const sub = el("div", "hint sub");
+  sub.append(where, when);
+  sub.title = `${where.textContent} · ${when.textContent}`;
+  meta.replaceChildren(el("b", "", design.title), sub, note);
+  card.title = design.error ?? `${design.workspaceName}/design/${design.slug}`;
+  const openText = design.openComments ? `${design.openComments} open comment${design.openComments === 1 ? "" : "s"}` : "";
+  card.setAttribute("aria-label", [`Open ${design.title}`, design.error ? t("designUnreadable") : "", openText].filter(Boolean).join(", "));
 }
 
-// Recent shows the first SHOWN designs; "Show all N" and, past that, a filter reach the rest.
+// Recent shows the first SHOWN designs of each group; "Show all N" and, past that, a filter reach the rest.
 const SHOWN = 12;
 let showAll = false;
 let filterText = "";
@@ -590,15 +702,21 @@ moreButton.addEventListener("click", () => {
 });
 
 function renderList(): void {
-  list.className = `list ${view === "list" ? "rows" : "grid"}`;
+  syncListClass();
   // Covers of designs that are gone or have changed since are dropped.
   const live = new Set(designs.map(coverKey));
   for (const key of covers.keys()) if (!live.has(key)) covers.delete(key);
   head.hidden = designs.length === 0;
   filterInput.hidden = designs.length <= SHOWN;
   const needle = filterText.trim().toLocaleLowerCase();
-  const matches = needle ? designs.filter((d) => [d.title, d.workspaceName, d.project ?? ""].some((v) => v.toLocaleLowerCase().includes(needle))) : designs;
-  const shown = needle || showAll ? matches : matches.slice(0, SHOWN);
+  const fits = (d: HomeDesign) => !needle || [d.title, d.workspaceName, d.project ?? ""].some((v) => v.toLocaleLowerCase().includes(needle));
+  // With no workspace chosen every design is "current", so the list is flat.
+  const isCurrent = (d: HomeDesign) => !chosenWs || d.ws === chosenWs;
+  const current = designs.filter(isCurrent);
+  const others = designs.filter((d) => !isCurrent(d));
+  const matchCurrent = current.filter(fits);
+  const matchOthers = others.filter(fits);
+  const cap = needle || showAll ? Infinity : SHOWN;
   const ids = new Set(designs.map(designId));
   for (const [id, parts] of cards) {
     if (!ids.has(id)) {
@@ -606,26 +724,39 @@ function renderList(): void {
       cards.delete(id);
     }
   }
-  const nodes: HTMLElement[] = [];
   const first = seen === null;
-  for (const design of shown) {
-    const id = designId(design);
-    let parts = cards.get(id);
-    if (!parts) {
-      parts = buildCard(design);
-      cards.set(id, parts);
-      // Cards new since the last render fade in; the first render does not.
-      if (!first && !seen!.has(id)) parts.card.classList.add("fresh");
-    }
-    updateCard(parts, design);
-    nodes.push(parts.card);
-  }
+  const cardsFor = (group: HomeDesign[]): HTMLElement[] =>
+    group.map((design) => {
+      const id = designId(design);
+      let parts = cards.get(id);
+      if (!parts) {
+        parts = buildCard(design);
+        cards.set(id, parts);
+        // Cards new since the last render fade in; the first render does not.
+        if (!first && !seen!.has(id)) parts.card.classList.add("fresh");
+      }
+      updateCard(parts, design);
+      return parts.card;
+    });
+  const currentNodes = cardsFor(matchCurrent.slice(0, cap));
+  const otherNodes = cardsFor(matchOthers.slice(0, cap));
   seen = ids;
-  if (designs.length === 0) nodes.push(empty);
-  else if (matches.length === 0) nodes.push(el("div", "hint", t("noMatchingDesigns")));
-  list.replaceChildren(...nodes);
+
+  const chosen = workspaces.find((row) => row.ws === chosenWs);
+  wsHeading.hidden = !chosen || designs.length === 0;
+  wsHeading.textContent = chosen ? workspaceLabel(chosen.project, chosen.name) : "";
+  wsHeading.title = wsHeading.textContent;
+  if (designs.length === 0) list.replaceChildren(empty);
+  else if (needle && matchCurrent.length + matchOthers.length === 0) list.replaceChildren(el("div", "hint", t("noMatchingDesigns")));
+  else if (!needle && current.length === 0) list.replaceChildren(el("div", "hint", t("noDesignsInWorkspace")));
+  else list.replaceChildren(...currentNodes);
+  othersList.replaceChildren(...otherNodes);
+  othersBox.hidden = others.length === 0;
+  othersSummary.textContent = t("otherWorkspaces", { count: String(others.length) });
+  // A filter opens the disclosure so its matches show; the remembered choice is left as it is.
+  othersBox.open = othersOpen || Boolean(needle);
   moreButton.textContent = t("showAll", { count: String(designs.length) });
-  moreButton.hidden = Boolean(needle) || showAll || designs.length <= SHOWN;
+  moreButton.hidden = Boolean(needle) || showAll || (current.length <= SHOWN && others.length <= SHOWN);
 }
 
 // A refresh asked for while one runs queues exactly one more, so no change is dropped.
@@ -687,9 +818,11 @@ async function initialWorkspace(): Promise<string | null> {
 
 // The saved view is read before the first render, so the list never flashes the other layout.
 view = await readView();
+othersOpen = await readOthersOpen();
 syncViews();
-document.body.append(startCard, head, loadNote, filterInput, list, moreButton);
+document.body.append(startCard, head, loadNote, filterInput, wsHeading, list, othersBox, moreButton);
 resizes.observe(list);
+resizes.observe(othersList);
 renderAgents();
 syncActions();
 chosenWs = await initialWorkspace();
@@ -699,3 +832,11 @@ if (designs.length === 0) brief.focus();
 orca.plugin.on("dc.changed", () => void refresh());
 orca.on("workspace.created", () => void refresh());
 orca.on("workspace.removed", () => void refresh());
+orca.on("workspace.changed", () => void onWorkspaceChanged());
+// Orca can show the panel again without a new workspace: a visibility change, or the panel's box coming back on screen.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") onBecameVisible();
+});
+new IntersectionObserver((entries) => {
+  if (entries.some((entry) => entry.isIntersecting)) onBecameVisible();
+}).observe(document.body);
