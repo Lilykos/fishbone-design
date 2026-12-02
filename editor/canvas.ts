@@ -364,14 +364,15 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   const tweaksPane = el("div", "dc-pane");
   tweaksPane.dataset.testid = "design-canvas-tweaks";
   const tweakList = el("div", "dc-side-list dc-tweaks");
-  const tweakFoot = el("div", "dc-side-foot");
+  const tweakFoot = el("div", "dc-side-foot dc-tweak-foot");
+  // One primary action in the first slot (Apply once a value changed, else asking for tweaks); the rest are text buttons below it.
   const tweakActions = el("div", "dc-row dc-tweak-actions");
+  const tweakQuiet = el("div", "dc-tweak-quiet");
   const resetButton = button(t("resetTweaks"), "reopen", () => void resetTweaks(), "dc-btn dc-ghost");
   const applyButton = button(t("applyTweaks"), "sparkles", () => void applyTweaks(), "dc-btn dc-primary");
-  tweakActions.append(resetButton, applyButton);
   const suggestButton = button(t("suggestTweaks"), "sparkles", () => void suggestTweaks(), "dc-btn dc-primary");
   const tweakHint = el("span", "dc-hint");
-  tweakFoot.append(tweakActions, suggestButton, tweakHint);
+  tweakFoot.append(tweakActions, tweakQuiet, tweakHint);
   tweaksPane.append(tweakList, tweakFoot);
   const sideInner = el("div", "dc-side-inner");
   sideInner.append(sideHead, commentsPane, tweaksPane);
@@ -2102,14 +2103,21 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const tweaks = declaredTweaks();
     const changed = Object.keys(prune(tweaks, tweakValues)).length > 0;
     const running = agentStatus === "running" || agentStatus === "initializing";
-    // Changed values: writing them in is the main action; untouched: asking for tweaks is.
-    tweakActions.hidden = tweaks.length === 0 || !changed;
+    // Changed values: writing them in is the one primary action, with Reset and asking as text buttons; untouched: asking is the primary one.
+    placeChildren(tweakActions, [changed ? applyButton : suggestButton]);
+    placeChildren(tweakQuiet, changed ? [resetButton, suggestButton] : []);
     applyButton.disabled = !changed;
     suggestButton.classList.toggle("dc-primary", !changed);
     suggestButton.classList.toggle("dc-ghost", changed);
     suggestButton.disabled = !slug || !design?.manifest;
     tweakHint.textContent = running ? t("agentBusyHint", { agent: agentName() }) : tweaks.length ? t("tweaksHint") : "";
     tweaksTab.textContent = tweaks.length ? `${t("tweaks")} · ${tweaks.length}` : t("tweaks");
+  }
+
+  /** Sets a slot's buttons, moving nothing when they are already there (so a focused button keeps its focus). */
+  function placeChildren(slot: HTMLElement, nodes: HTMLElement[]): void {
+    if (slot.children.length === nodes.length && nodes.every((node, i) => slot.children[i] === node)) return;
+    slot.replaceChildren(...nodes);
   }
 
   /** Rebuilds the panel when the tweaks or their values changed; a control being dragged is left alone. */

@@ -550,9 +550,28 @@ test('an unreadable design says so in the side panel and blanks the zoom readout
   assert.equal(c.$('.dc-side-foot .dc-btn')!.textContent!.trim(), "Can't send while the design can't be read")
 })
 
-test('the tweak footer offers "Apply to design files…"', async () => {
+test('the tweak footer has one primary action: asking for tweaks, then Apply once a value changes (R7)', async () => {
   const c = await mount({ comments: [], tweaks: TWEAKS })
-  assert.ok(c.$$('.dc-tweak-actions button').some((b) => b.textContent!.trim() === 'Apply to design files…'))
+  click(c.byName('Tweaks · 3'))
+  const foot = c.$('.dc-tweak-foot')!
+  const primary = () => [...foot.querySelectorAll('.dc-btn.dc-primary')].map((b) => b.textContent!.trim())
+  const quiet = () => [...foot.querySelectorAll('.dc-tweak-quiet button')].map((b) => b.textContent!.trim())
+  assert.deepEqual(primary(), ['Ask the agent for tweaks'])
+  assert.deepEqual(quiet(), [])
+  // Changing the badge switch: Apply becomes the one primary action; Reset and asking drop to text buttons.
+  const toggle = c.$$('.dc-tweak')[2]!.querySelector('input[type="checkbox"]') as HTMLInputElement
+  toggle.checked = false
+  toggle.dispatchEvent(new c.dom.win.Event('change', { bubbles: true }) as unknown as Event)
+  assert.deepEqual(primary(), ['Apply to design files…'])
+  assert.deepEqual(quiet(), ['Reset', 'Ask the agent for tweaks'])
+  assert.ok(c.$$('.dc-tweak-quiet .dc-btn').every((b) => b.classList.contains('dc-ghost')), 'the text buttons are quiet')
+  // Reset puts the one primary action back.
+  click(c.byName('Reset'))
+  assert.deepEqual(primary(), ['Ask the agent for tweaks'])
+  assert.deepEqual(quiet(), [])
+  // The footer's text starts on the same left edge as the tweak rows' text.
+  const win = c.dom.win as unknown as { getComputedStyle(node: Element): { paddingLeft: string } }
+  assert.equal(win.getComputedStyle(foot).paddingLeft, win.getComputedStyle(c.$('.dc-tweaks')!).paddingLeft)
 })
 
 const spots = (c: Mounted) => c.$$('.dc-board').map((b) => `${b.style.left},${b.style.top}`)

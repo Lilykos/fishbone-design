@@ -5,7 +5,7 @@ import type { HomeDesign, HomeWorkspace } from "../shared/protocol";
 import { CHUNK } from "../shared/protocol";
 import { buildSrcdoc } from "../editor/runtime";
 import { readChunks } from "../editor/api";
-import { describeFailure } from "../editor/errors";
+import { describeDesignError, describeFailure } from "../editor/errors";
 import { t } from "../editor/i18n";
 import { newDesignPrompt } from "../shared/prompts";
 import { createKindControl, DEFAULT_KIND, KIND_PLACEHOLDER_KEY, promptKind, type StartKind } from "../shared/kinds";
@@ -95,6 +95,9 @@ select { min-width: 0; width: 100%; height: 28px; border: 1px solid var(--orca-i
 /* Grid cards: the title may take two lines, and the workspace and the time each have their own. */
 .grid .meta b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
 .grid .meta .sub > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A design that can't be read says why under its title: one short line (two in a grid card). */
+.meta .unread { margin-top: 2px; font-size: 12px; color: var(--orca-destructive); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grid .meta .unread { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .rows .more { display: none; }
 .drop { outline: 2px dashed var(--orca-ring); outline-offset: -6px; }
 `;
@@ -416,8 +419,15 @@ othersBox.append(othersSummary, othersList);
 let othersOpen = false;
 const loadNote = el("div", "error");
 loadNote.hidden = true;
+// A message in the list spans the grid's full width, not one card's column, so it does not wrap in a narrow column (R9).
+function listMessage(text: string): HTMLElement {
+  const node = el("div", "hint", text);
+  node.style.gridColumn = "1 / -1";
+  return node;
+}
+
 // First run: no design in any workspace. A real empty state, with the way in as a button.
-const empty = el("div", "hint");
+const empty = listMessage("");
 {
   const openCanvas = el("button", "link", t("panelOpenCanvas"));
   openCanvas.type = "button";
@@ -653,7 +663,8 @@ function warnMark(reason: string): HTMLElement {
   return mark;
 }
 
-function updateCard(parts: CardParts, design: HomeDesign): void {
+/** `showWorkspace`: false where the heading already names the workspace, so a card shows only its age. */
+function updateCard(parts: CardParts, design: HomeDesign, showWorkspace: boolean): void {
   const { card, thumb, meta, note } = parts;
   (card as unknown as { design: HomeDesign }).design = design;
   const key = coverKey(design);
@@ -680,9 +691,10 @@ function updateCard(parts: CardParts, design: HomeDesign): void {
     when.append(` · ${design.openComments} open`, el("span", "more", ` comment${design.openComments === 1 ? "" : "s"}`));
   }
   const sub = el("div", "hint sub");
-  sub.append(where, when);
-  sub.title = `${where.textContent} · ${when.textContent}`;
-  meta.replaceChildren(el("b", "", design.title), sub, note);
+  sub.append(...(showWorkspace ? [where] : []), when);
+  sub.title = [showWorkspace ? where.textContent : "", when.textContent].filter(Boolean).join(" · ");
+  const why = design.error ? el("div", "unread", t("panelUnreadable", { reason: describeDesignError(design.error) })) : null;
+  meta.replaceChildren(el("b", "", design.title), ...(why ? [why] : []), sub, note);
   card.title = design.error ?? `${design.workspaceName}/design/${design.slug}`;
   const openText = design.openComments ? `${design.openComments} open comment${design.openComments === 1 ? "" : "s"}` : "";
   card.setAttribute("aria-label", [`Open ${design.title}`, design.error ? t("designUnreadable") : "", openText].filter(Boolean).join(", "));
@@ -732,7 +744,8 @@ function renderList(): void {
     }
   }
   const first = seen === null;
-  const cardsFor = (group: HomeDesign[]): HTMLElement[] =>
+  const chosen = workspaces.find((row) => row.ws === chosenWs);
+  const cardsFor = (group: HomeDesign[], showWorkspace: boolean): HTMLElement[] =>
     group.map((design) => {
       const id = designId(design);
       let parts = cards.get(id);
@@ -742,20 +755,20 @@ function renderList(): void {
         // Cards new since the last render fade in; the first render does not.
         if (!first && !seen!.has(id)) parts.card.classList.add("fresh");
       }
-      updateCard(parts, design);
+      updateCard(parts, design, showWorkspace);
       return parts.card;
     });
-  const currentNodes = cardsFor(matchCurrent.slice(0, cap));
-  const otherNodes = cardsFor(matchOthers.slice(0, cap));
+  // The chosen workspace's heading names it, so its cards leave it out; the flat list and the other workspaces keep it.
+  const currentNodes = cardsFor(matchCurrent.slice(0, cap), !chosen);
+  const otherNodes = cardsFor(matchOthers.slice(0, cap), true);
   seen = ids;
 
-  const chosen = workspaces.find((row) => row.ws === chosenWs);
   wsHeading.hidden = !chosen || designs.length === 0;
   wsHeading.textContent = chosen ? workspaceLabel(chosen.project, chosen.name) : "";
   wsHeading.title = wsHeading.textContent;
   if (designs.length === 0) list.replaceChildren(empty);
-  else if (needle && matchCurrent.length + matchOthers.length === 0) list.replaceChildren(el("div", "hint", t("noMatchingDesigns")));
-  else if (!needle && current.length === 0) list.replaceChildren(el("div", "hint", t("noDesignsInWorkspace")));
+  else if (needle && matchCurrent.length + matchOthers.length === 0) list.replaceChildren(listMessage(t("noMatchingDesigns")));
+  else if (!needle && current.length === 0) list.replaceChildren(listMessage(t("noDesignsInWorkspace")));
   else list.replaceChildren(...currentNodes);
   othersList.replaceChildren(...otherNodes);
   othersBox.hidden = others.length === 0;

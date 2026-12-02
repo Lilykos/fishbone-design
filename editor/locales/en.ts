@@ -211,6 +211,7 @@ const en = {
   "otherWorkspaces": "Other workspaces ({{count}})",
   "noDesignsInWorkspace": "No designs in this workspace yet.",
   "designUnreadable": "This design can't be read",
+  "panelUnreadable": "Can't be read. {{reason}}",
   "errNoAgent": "No agent is running here. Start one from the Send sheet, or open an agent's terminal in this workspace.",
   "errChooseAgent": "More than one agent is running here. Pick which one should get this.",
   "errTerminalNotAgent": "That terminal isn't running an agent. Pick another one.",
