@@ -28,3 +28,25 @@ export const PIN_POSITION_SRC = String.raw`function pinPosition(rect, pageWidth,
   var y = rect.y - half;
   return { x: Math.min(Math.max(x, half), pageWidth - half), y: Math.max(y, half) };
 }`;
+
+/**
+ * Spreads pins that would sit on top of each other. `spots` are pin centres in page px, in number
+ * order; a pin within 12 screen px of an earlier one moves right 14 screen px per collision,
+ * starting a new row (14 screen px lower) after 3. `scale` is page px per screen px.
+ */
+export const FAN_OUT_PINS_SRC = String.raw`function fanOutPins(spots, scale) {
+  var placed = [];
+  return spots.map(function (spot) {
+    var at = spot;
+    for (var n = 0; n < 40; n++) {
+      var hit = false;
+      for (var i = 0; i < placed.length; i++) {
+        if (Math.abs(placed[i].x - at.x) < 12 * scale && Math.abs(placed[i].y - at.y) < 12 * scale) { hit = true; break; }
+      }
+      if (!hit) break;
+      at = { x: spot.x + ((n + 1) % 3) * 14 * scale, y: spot.y + Math.floor((n + 1) / 3) * 14 * scale };
+    }
+    placed.push(at);
+    return at;
+  });
+}`;
