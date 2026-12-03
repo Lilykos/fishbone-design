@@ -235,6 +235,8 @@ export interface WorkspaceStatus {
     working: number;
   };
   banner: Banner;
+  /** The agent that last drew or revised a design here ("Claude"), from the recorded request; "" when unknown. Names it when none is running. */
+  drewBy?: string;
   /** Every design's state, so a panel can re-sort its sections on a `dc.status` push without asking for the list again. */
   designs: { slug: string; state: DesignState }[];
 }
