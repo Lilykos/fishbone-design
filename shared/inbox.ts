@@ -86,6 +86,11 @@ export interface DrawingProgress {
   /** Creating: the 1-based place of the artboard in progress ("artboard 3 of 4"), or the number done when none is. Revising: how many are changed. */
   position: number;
   total: number;
+  /**
+   * Revising: how many of the comments in the current round (the batch sent last) the agent has resolved so far, of how
+   * many were sent. null when creating, or when no comments have been sent.
+   */
+  comments: { done: number; total: number } | null;
 }
 
 /** Which artboards of a design are drawn, from the page each has and whether it is still the placeholder. */
@@ -103,7 +108,7 @@ export function progressOf(
     state: (creating ? (at === active ? "active" : board.placeholder ? "pending" : "done") : board.changed ? "done" : "pending") as ArtboardProgressState,
   }));
   const done = artboards.filter((board) => board.state === "done").length;
-  return { slug, title, mode: creating ? "creating" : "revising", artboards, position: creating && active >= 0 ? active + 1 : done, total: boards.length };
+  return { slug, title, mode: creating ? "creating" : "revising", artboards, position: creating && active >= 0 ? active + 1 : done, total: boards.length, comments: null };
 }
 
 // ---- Design state -------------------------------------------------------------------------------
@@ -152,6 +157,8 @@ export interface Banner {
   short: string;
   /** The design the sentence is about, when it is about one. */
   slug: string | null;
+  /** That design's current round (the batch of comments sent last, as in `CommentRounds`); null when it has none or the sentence isn't about a design. */
+  round: number | null;
 }
 
 export interface BannerInput {
@@ -173,19 +180,19 @@ export function bannerFor(input: BannerInput, say: Say): Banner {
     .sort((a, b) => b.updatedAt - a.updatedAt);
 
   if (agent.state === "needs-answer") {
-    return { kind: "needs-answer", tone: "needs", text: say("bannerNeedsAnswer", { agent: name }), short: say("bannerNeedsAnswer", { agent: name }), slug: drawing?.slug ?? null };
+    return { kind: "needs-answer", tone: "needs", text: say("bannerNeedsAnswer", { agent: name }), short: say("bannerNeedsAnswer", { agent: name }), slug: drawing?.slug ?? null, round: null };
   }
   if (agent.state === "working") {
     if (drawing?.mode === "creating") {
       const values = { agent: name, design: drawing.title, position: String(drawing.position), total: String(drawing.total) };
-      return { kind: "drawing", tone: "live", text: say("bannerDrawing", values), short: say("bannerShortDrawing", values), slug: drawing.slug };
+      return { kind: "drawing", tone: "live", text: say("bannerDrawing", values), short: say("bannerShortDrawing", values), slug: drawing.slug, round: null };
     }
     if (drawing) {
       const done = drawing.artboards.filter((board) => board.state === "done").length;
       const values = { agent: name, design: drawing.title, done: String(done), total: String(drawing.total) };
-      return { kind: "revising", tone: "live", text: say(done > 0 ? "bannerRevisingCount" : "bannerRevising", values), short: say("bannerShortRevising", values), slug: drawing.slug };
+      return { kind: "revising", tone: "live", text: say(done > 0 ? "bannerRevisingCount" : "bannerRevising", values), short: say("bannerShortRevising", values), slug: drawing.slug, round: null };
     }
-    return { kind: "working", tone: "live", text: say("bannerWorking", { agent: name }), short: say("bannerShortWorking", { agent: name }), slug: null };
+    return { kind: "working", tone: "live", text: say("bannerWorking", { agent: name }), short: say("bannerShortWorking", { agent: name }), slug: null, round: null };
   }
   if (review.length > 0) {
     const first = review[0]!;
@@ -201,12 +208,12 @@ export function bannerFor(input: BannerInput, say: Say): Banner {
             : isNew
               ? "bannerDrew"
               : "bannerRevised";
-    return { kind: "review", tone: "needs", text: say(key, values), short: say("bannerShortReview", { count: String(review.length) }), slug: review.length === 1 ? first.slug : null };
+    return { kind: "review", tone: "needs", text: say(key, values), short: say("bannerShortReview", { count: String(review.length) }), slug: review.length === 1 ? first.slug : null, round: null };
   }
   const parts = [designs.length === 0 ? say("bannerNoDesigns") : say(designs.length === 1 ? "bannerDesigns_one" : "bannerDesigns_other", { count: String(designs.length) })];
   if (toSend > 0) parts.push(say("bannerToSend", { count: String(toSend) }));
   parts.push(agent.state === "none" ? say("bannerNoAgent") : say(agent.state === "done" ? "bannerAgentDone" : "bannerAgentIdle", { agent: name }));
-  return { kind: "facts", tone: "neutral", text: parts.join(" · "), short: toSend > 0 ? say("bannerToSend", { count: String(toSend) }) : say("bannerShortIdle"), slug: null };
+  return { kind: "facts", tone: "neutral", text: parts.join(" · "), short: toSend > 0 ? say("bannerToSend", { count: String(toSend) }) : say("bannerShortIdle"), slug: null, round: null };
 }
 
 /** The title of the desktop notifications the worker shows (the sentence is the body). */
@@ -228,6 +235,8 @@ export interface WorkspaceStatus {
     working: number;
   };
   banner: Banner;
+  /** Every design's state, so a panel can re-sort its sections on a `dc.status` push without asking for the list again. */
+  designs: { slug: string; state: DesignState }[];
 }
 
 // ---- Comment rounds -----------------------------------------------------------------------------

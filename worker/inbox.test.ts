@@ -4,6 +4,7 @@ import path from 'node:path'
 import { makeRoot, workspaces } from '../tests/helpers.ts'
 import * as main from './index.ts'
 import { initCanvas } from './store.ts'
+import { MIN_REFRESH_MS, nextRefreshDelay } from './inbox.ts'
 import { resetWorkspaceCache } from './workspace.ts'
 import '../shared/protocol.ts'
 
@@ -333,5 +334,155 @@ test('with no agent running, the banner names the agent the canvas recorded for 
   writeFileSync(path.join(root, 'design/canvas.design.json'), JSON.stringify({ version: 1, agents: { pricing: 'claude:sess-1' } }))
   const { worker } = await boot(root, { storage: seenAMinuteAgo })
   assert.equal((await worker.request('dc.status', { ws: 'w1' })).banner.text, 'Claude revised Pricing page and resolved 1 of your comments.')
+  await worker.deactivate()
+})
+
+const stampOf = (at: number) => new Date(at).toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')
+const until = async (check: () => boolean, ms = 8_000) => {
+  const end = Date.now() + ms
+  while (!check() && Date.now() < end) await new Promise((r) => setTimeout(r, 25))
+}
+const age = (root: string, slug: string, ...names: string[]) => {
+  const old = new Date(Date.now() - 3_600_000)
+  for (const name of names) utimesSync(path.join(root, 'design', slug, name), old, old)
+}
+
+test('an agent event refreshes by workspaceListId, and uses workspaceId only when it is absent', async () => {
+  const root = makeRoot(['minimal'])
+  await initCanvas(root)
+  // Focus is elsewhere, so the current-workspace refresh Orca gives a new subscriber doesn't ask about w1.
+  const { host, worker } = await boot(root, { agents: [agentRow('working')], focused: 'elsewhere' })
+  const asked = () => (host.callsOf('agents.list') as any[]).map((c) => c.workspaceId)
+  const before = asked().length
+  await worker.emit('agent.status.changed', { ...event('working'), workspaceId: 'some-other-form' })
+  assert.deepEqual(asked().slice(before), ['w1'])
+  assert.equal(worker.posts.filter((p) => p.event === 'dc.status').length, 1)
+  const { workspaceListId: _gone, ...onlyId } = event('working')
+  await worker.emit('agent.status.changed', { ...onlyId, state: 'waiting' })
+  assert.equal((host.callsOf('agents.list') as any[]).at(-1).workspaceId, 'w1')
+  await worker.deactivate()
+})
+
+test('one finish makes one status push and one notification', async () => {
+  const { host, worker } = await finishedWithReview()
+  assert.equal(host.callsOf('notifications.show').length, 1)
+  assert.equal(worker.posts.filter((p) => p.event === 'dc.status').length, 2)
+  await worker.deactivate()
+})
+
+test('a design the agent is drawing is Working in opened() and designState(), not Needs you', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'onboarding', 'Onboarding flow', [true, false, false], file(comment(1)))
+  const { worker } = await boot(root, { agents: [agentRow('working', Date.now() - 20_000)], storage: seenAMinuteAgo })
+  const state = await worker.request('dc.designState', { ws: 'w1', slug: 'onboarding' })
+  assert.equal(state.state, 'working')
+  assert.equal(state.reasons.unsent, 1)
+  assert.equal((await worker.request('dc.opened', { ws: 'w1', slug: 'onboarding' })).state, 'working')
+  await worker.deactivate()
+})
+
+test('the status carries every design\'s state, for re-sorting without dc.home', async () => {
+  const root = makeRoot(['minimal'])
+  await initCanvas(root)
+  writeFileSync(path.join(root, 'design/minimal/comments.json'), JSON.stringify(file(comment(1))))
+  const { worker } = await boot(root)
+  const status = await worker.request('dc.status', { ws: 'w1' })
+  assert.deepEqual(status.designs.map((d) => [d.slug, d.state.state]), [['minimal', 'needs-you']])
+  assert.equal(status.designs[0]!.state.reasons.unsent, 1)
+  await worker.deactivate()
+})
+
+test('the person\'s own writes to design.json do not make a design "being revised"', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'pricing', 'Pricing page', [true, true])
+  age(root, 'pricing', 'design.json', 'b1.html', 'b2.html')
+  const { worker } = await boot(root, { agents: [agentRow('working', Date.now() - 20_000)], storage: seenAMinuteAgo })
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).drawing, null)
+  await worker.request('dc.moveArtboard', { ws: 'w1', slug: 'pricing', artboardId: 'b1', position: { x: 10, y: 10 } })
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).drawing, null)
+  await worker.request('dc.rename', { ws: 'w1', slug: 'pricing', title: 'Pricing' })
+  const status = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(status.drawing, null)
+  assert.equal(status.banner.text, 'Claude is working')
+  // The agent writing a page afterwards is.
+  await new Promise((r) => setTimeout(r, 20))
+  writeFileSync(path.join(root, 'design/pricing/b2.html'), '<html><body><main data-dc-id="m">New</main></body></html>')
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).drawing?.mode, 'revising')
+  await worker.deactivate()
+})
+
+test('a comment the person resolves is not counted as resolved by the agent', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'pricing', 'Pricing', [true], file(comment(1, { status: 'sent', sentAt: Date.now() - 30_000 }), comment(2, { status: 'sent', sentAt: Date.now() - 30_000 })))
+  const { worker } = await boot(root, { storage: { 'inbox:w1': { baseline: Date.now() - 60_000, designs: { pricing: { openedAt: Date.now() - 60_000 } } } } })
+  await worker.request('dc.comment.update', { ws: 'w1', slug: 'pricing', id: 'c-aaa1', status: 'resolved' })
+  await worker.request('dc.comment.update', { ws: 'w1', slug: 'pricing', id: 'c-aaa2', status: 'sent' })
+  assert.equal((await worker.request('dc.designState', { ws: 'w1', slug: 'pricing' })).reasons.resolved, 0)
+  await worker.deactivate()
+})
+
+test('revising reports how many of the current round\'s comments are resolved, and the banner carries the round', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  const sentAt = Date.now() - 30_000
+  drawDesign(root, 'pricing', 'Pricing page', [true, true], file(comment(1, { status: 'resolved', sentAt, resolvedAt: Date.now() - 5_000 }), comment(2, { status: 'sent', sentAt }), comment(3)))
+  mkdirSync(path.join(root, 'design/pricing/.requests'))
+  writeFileSync(path.join(root, 'design/pricing/.requests', `${stampOf(sentAt - 500)}-comments.md`), 'x')
+  const { worker } = await boot(root, { agents: [agentRow('working', Date.now() - 20_000)], storage: seenAMinuteAgo })
+  const status = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(status.drawing?.mode, 'revising')
+  assert.deepEqual(status.drawing?.comments, { done: 1, total: 2 })
+  assert.equal(status.banner.round, 1)
+  assert.equal(status.banner.slug, 'pricing')
+  await worker.deactivate()
+})
+
+test('a banner about a design with no sent comments has no round, and creating has no comment progress', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'onboarding', 'Onboarding flow', [true, false])
+  const { worker } = await boot(root, { agents: [agentRow('working', Date.now() - 20_000)], storage: seenAMinuteAgo })
+  const status = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(status.drawing?.comments, null)
+  assert.equal(status.banner.round, null)
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).banner.round, null)
+  await worker.deactivate()
+})
+
+test('file refreshes while the agent works are spaced by the minimum interval', () => {
+  assert.equal(nextRefreshDelay(undefined, 1000), 0)
+  assert.equal(nextRefreshDelay(1000, 1000 + MIN_REFRESH_MS + 1), 0)
+  assert.equal(nextRefreshDelay(1000, 1200), MIN_REFRESH_MS - 200)
+  assert.ok(MIN_REFRESH_MS >= 700 && MIN_REFRESH_MS <= 800)
+})
+
+test('while the agent draws, a page it writes moves the progress on without any agent event', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'onboarding', 'Onboarding flow', [true, false, false])
+  const { worker } = await boot(root, { agents: [agentRow('working', Date.now() - 20_000)], storage: seenAMinuteAgo })
+  await worker.emit('agent.status.changed', event('working'))
+  const positions = () => worker.posts.filter((p) => p.event === 'dc.status').map((p) => (p.payload as any).status.drawing?.position)
+  assert.deepEqual(positions(), [2])
+  await new Promise((r) => setTimeout(r, 700))
+  writeFileSync(path.join(root, 'design/onboarding/b2.html'), '<html><body><main data-dc-id="m">Two</main></body></html>')
+  await until(() => positions().includes(3))
+  assert.ok(positions().includes(3), `positions: ${positions()}`)
+  await worker.deactivate()
+})
+
+test('dc.home does not ask for agents in workspaces without a canvas', async () => {
+  const used = makeRoot(['minimal'])
+  await initCanvas(used)
+  const plain = makeRoot([])
+  resetWorkspaceCache()
+  const host = mockHost({ results: { ...workspaces({ w1: used, w2: plain }), 'agents.list': { agents: [] }, 'statusBar.update': {} } })
+  const worker = await mountWorker(main, { host })
+  const home = await worker.request('dc.home', {})
+  assert.deepEqual((host.callsOf('agents.list') as any[]).map((c) => c.workspaceId), ['w1'])
+  assert.equal(home.workspaces.find((w) => w.ws === 'w2')!.status.agent.state, 'none')
   await worker.deactivate()
 })

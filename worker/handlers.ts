@@ -175,7 +175,12 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
   handle(
     "dc.comment.update",
     design.extend({ id: z.string(), body: z.string().trim().min(1).max(4000).optional(), status: commentStatusSchema.optional() }),
-    async ({ slug, id, body, status }, root) => ({ comment: await store.editComment(root, slug, id, { body, status }, deps.now()) }),
+    async ({ ws: workspaceId, slug, id, body, status }, root) => {
+      const comment = await store.editComment(root, slug, id, { body, status }, deps.now());
+      // A comment the person resolves themselves isn't one the agent resolved.
+      if (status === "resolved") await inbox.ownResolved(workspaceId, slug, id).catch(() => {});
+      return { comment };
+    },
   );
 
   handle("dc.comment.delete", design.extend({ id: z.string() }), async ({ slug, id }, root) => {
@@ -211,19 +216,24 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
   handle(
     "dc.moveArtboard",
     design.extend({ artboardId: slugSchema, position: z.object({ x: z.number().int(), y: z.number().int() }).nullable() }),
-    async ({ slug, artboardId, position }, root) => {
+    async ({ ws: workspaceId, slug, artboardId, position }, root) => {
       await store.moveArtboard(root, slug, artboardId, position);
+      await inbox.ownWrite(workspaceId, root, slug, "design.json").catch(() => {});
       return {};
     },
   );
 
-  handle("dc.saveTweaks", design.extend({ values: z.record(z.string(), tweakValueSchema) }), async ({ slug, values }, root) =>
-    store.saveTweaks(root, slug, values),
-  );
+  handle("dc.saveTweaks", design.extend({ values: z.record(z.string(), tweakValueSchema) }), async ({ ws: workspaceId, slug, values }, root) => {
+    const saved = await store.saveTweaks(root, slug, values);
+    await inbox.ownWrite(workspaceId, root, slug, "tweaks").catch(() => {});
+    return saved;
+  });
 
-  handle("dc.rename", design.extend({ title: z.string().trim().min(1).max(200) }), async ({ slug, title }, root) =>
-    store.renameDesign(root, slug, title),
-  );
+  handle("dc.rename", design.extend({ title: z.string().trim().min(1).max(200) }), async ({ ws: workspaceId, slug, title }, root) => {
+    const renamed = await store.renameDesign(root, slug, title);
+    await inbox.ownWrite(workspaceId, root, slug, "design.json").catch(() => {});
+    return renamed;
+  });
 
   handle("dc.trash", design, async ({ slug }, root) => store.trashDesign(root, slug, deps.now()));
 
