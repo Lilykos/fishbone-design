@@ -951,12 +951,26 @@ test('a Changed tag goes when the person presses that board, and the pill says w
   await c.settle(1600)
   const pill = c.$('.dc-toolbar .dc-pill:not(.dc-chip)') as HTMLElement
   assert.equal(pill.textContent, 'The agent resolved 2 · review')
-  assert.equal(pill.dataset.tone, 'done')
+  assert.equal(pill.dataset.tone, 'needs')
   c.handle.setWorkspaceStatus(status({ agent: { state: 'idle', agent: 'claude', name: 'Claude', terminalId: 't', since: 1 } }))
   assert.equal(pill.textContent, 'Claude resolved 2 · review')
   fromPage(c, 'pricing', { type: 'board-press' })
   assert.equal((c.$('[data-board="pricing"] .dc-changed') as HTMLElement).hidden, true)
   assert.equal((c.$('[data-board="home"] .dc-changed') as HTMLElement).hidden, false)
+})
+
+test('a design never opened is new: no Changed tags and no pill', async () => {
+  const c = await mount({ openedState: reasons({ changedArtboards: ['pricing', 'home'], isNew: true }) })
+  await c.settle(1600)
+  assert.equal(c.$$('.dc-changed').filter((node) => !node.hidden).length, 0)
+  assert.ok(!/changed|resolved/.test((c.$('.dc-toolbar .dc-pill:not(.dc-chip)') as HTMLElement).textContent!))
+})
+
+test('the pill names the agent that drew the design when none is running', async () => {
+  const c = await mount({ openedState: reasons({ resolved: 2 }) })
+  await c.settle(1600)
+  c.handle.setWorkspaceStatus(status({ agent: { state: 'none', agent: null, name: '', terminalId: null, since: null }, drewBy: 'Codex' }))
+  assert.equal((c.$('.dc-toolbar .dc-pill:not(.dc-chip)') as HTMLElement).textContent, 'Codex resolved 2 · review')
 })
 
 test('the pill follows dc.status: revising with the comments done, then the unsent count, then nothing', async () => {
@@ -992,7 +1006,7 @@ test('the Review tab is a thread: not sent yet first, then each round with the a
   assert.ok(cards[0]!.classList.contains('dc-draft'))
   assert.ok(cards[1]!.classList.contains('dc-dim'), 'resolved is dimmed')
   assert.ok(cards[1]!.querySelector('.dc-item-done'), 'with a check')
-  assert.equal(cards[1]!.querySelector('.dc-resolved-note')!.textContent, '✓The agent: Cut it down.')
+  assert.equal(cards[1]!.querySelector('.dc-resolved-note')!.textContent, '✓ The agent: Cut it down.')
   assert.ok(!cards[2]!.classList.contains('dc-dim'))
 })
 

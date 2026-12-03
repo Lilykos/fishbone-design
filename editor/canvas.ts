@@ -1305,7 +1305,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   // ---- Pins and comments -------------------------------------------------------------------
 
   function visibleComments(): Comment[] {
-    return comments.filter((comment) => showResolved || isOpen(comment));
+    // Resolved pins stay on the boards for the latest round (where the agent acted), as well as under "Show resolved".
+    const latest = rounds && rounds.slug === slug ? rounds.data.rounds[rounds.data.rounds.length - 1] : undefined;
+    const recent = new Set(latest ? latest.comments.map((comment) => comment.id) : []);
+    return comments.filter((comment) => showResolved || isOpen(comment) || unseen.has(comment.id) || recent.has(comment.id));
   }
 
   function sendPins(): void {
@@ -1371,7 +1374,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (comment.resolution) {
       const note = el("div", "dc-item-meta dc-resolved-note");
       note.title = comment.resolution;
-      note.append(el("span", "dc-check-mark", "✓"), el("b", "", `${speaker()}:`), doc.createTextNode(` ${comment.resolution}`));
+      note.append(el("span", "dc-check-mark", "✓"), doc.createTextNode(" "), el("b", "", `${speaker()}:`), doc.createTextNode(` ${comment.resolution}`));
+      if (comment.resolvedAt) note.title = `${speaker()} · ${ago(comment.resolvedAt)}: ${comment.resolution}`;
       text.append(note);
     }
     item.append(hit);
@@ -1778,7 +1782,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         bodyNode.tabIndex = 0;
         node.append(bodyNode);
         if (comment.resolution) {
-          const note = el("div", "dc-resolution", `✓ ${comment.resolution}`);
+          const note = el("div", "dc-resolution", `✓ ${speaker()}: ${comment.resolution}`);
           note.tabIndex = 0;
           node.append(note);
         }
@@ -2759,6 +2763,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** What `dc.opened` said had changed since the person last looked: tags for ten minutes, or until they touch the board. */
   function keepNews(state: DesignState): void {
+    // A design the agent drew and the person never opened is new, not "changed": no tags, no pill.
+    if (state.reasons.isNew) {
+      renderPill();
+      return;
+    }
     for (const id of state.reasons.changedArtboards) {
       const was = changedBoards.get(id);
       if (was !== undefined) clearTimeout(was);
@@ -2867,11 +2876,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       return;
     }
     if (resolvedNews > 0) {
-      setStatePill(t(resolvedNews === 1 ? "pillResolved_one" : "pillResolved_other", { agent, count: String(resolvedNews) }), "done");
+      setStatePill(t(resolvedNews === 1 ? "pillResolved_one" : "pillResolved_other", { agent, count: String(resolvedNews) }), "needs");
       return;
     }
     if (changedBoards.size > 0) {
-      setStatePill(t(changedBoards.size === 1 ? "pillChanged_one" : "pillChanged_other", { agent, count: String(changedBoards.size) }), "done");
+      setStatePill(t(changedBoards.size === 1 ? "pillChanged_one" : "pillChanged_other", { agent, count: String(changedBoards.size) }), "needs");
       return;
     }
     const unsent = pending().length;
@@ -2880,7 +2889,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** Who to name in a sentence that starts with the agent: "Claude", else its terminal's name, else "The agent". */
   function speaker(): string {
-    return wsStatus?.agent.name || agentTitle || t("bannerAgentFallback");
+    return wsStatus?.agent.name || wsStatus?.drewBy || agentTitle || t("bannerAgentFallback");
   }
 
   function applyPinColor(): void {
