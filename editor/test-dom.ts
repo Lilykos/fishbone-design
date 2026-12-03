@@ -2,6 +2,7 @@
 // CanvasApi serving an in-memory design while it records what the UI asks of it.
 import type { Window } from 'happy-dom'
 import type { Comment, DesignKind } from '../shared/design.ts'
+import type { CommentRounds, DesignState } from '../shared/inbox.ts'
 import type { Tweak } from '../shared/tweaks.ts'
 import type { ArtboardView, DesignList, DesignView } from '../shared/views.ts'
 import type { CanvasApi, CanvasHandle } from './canvas.ts'
@@ -114,6 +115,12 @@ export interface FakeState {
   error: string | null
   designs: DesignList['designs']
   version: number
+  /** What `opened` answers (the state just before the design was opened); nothing changed when not set. */
+  openedState?: DesignState['reasons']
+  /** What `rounds` answers; without it the request fails, as where the worker cannot say. */
+  rounds?: CommentRounds
+  /** `rounds` waits for this before answering. */
+  roundsHold?: Promise<void>
 }
 
 export interface Call {
@@ -208,6 +215,17 @@ export function makeFake(overrides: Partial<FakeState> = {}): Fake {
       state.comments = state.comments.filter((c) => c.id !== id)
     },
     markSent: async (slug, ids) => record('markSent', slug, ids),
+    opened: async (slug) => {
+      await record('opened', slug)
+      const reasons = state.openedState ?? { unsent: 0, resolved: 0, changedArtboards: [], isNew: false }
+      return { state: 'needs-you', reasons, lastOpenedAt: null }
+    },
+    rounds: async (slug) => {
+      await record('rounds', slug)
+      if (state.roundsHold) await state.roundsHold
+      if (!state.rounds) throw new Error('rounds are not faked')
+      return state.rounds
+    },
     moveElement: async (...args) => (await record('moveElement', ...args), { source: 's', version: 'v' }),
     editText: async (...args) => (await record('editText', ...args), { source: 's', version: 'v' }),
     saveTweaks: async (slug, values) => {
@@ -262,7 +280,7 @@ export interface Mounted {
 }
 
 /** Mounts the real canvas in a fresh DOM over a fake API and waits for the first load. */
-export async function mountFake(WindowCtor: WindowClass, overrides: Partial<FakeState> = {}, options: { width?: number; height?: number; initialSide?: boolean | null; onSideChange?: (open: boolean) => void; startKind?: 'wireframe' | 'prototype' | 'other' } = {}): Promise<Mounted> {
+export async function mountFake(WindowCtor: WindowClass, overrides: Partial<FakeState> = {}, options: { width?: number; height?: number; pinColor?: string; initialSide?: boolean | null; onSideChange?: (open: boolean) => void; startKind?: 'wireframe' | 'prototype' | 'other' } = {}): Promise<Mounted> {
   const dom = installDom(WindowCtor, { width: options.width ?? 1200, height: options.height ?? 800 })
   const fake = makeFake(overrides)
   const slugs: Array<string | null> = []
@@ -272,6 +290,7 @@ export async function mountFake(WindowCtor: WindowClass, overrides: Partial<Fake
     initialSide: options.initialSide ?? null, ...(options.onSideChange ? { onSideChange: options.onSideChange } : {}),
     notify: (title, body) => void notices.push([title, body]), pollMs: 3_600_000,
     ...(options.startKind ? { startKind: options.startKind } : {}),
+    ...(options.pinColor ? { pinColor: options.pinColor } : {}),
   })
   await dom.settle(20)
   const root = dom.host.querySelector('.dc-root') as HTMLElement

@@ -33,7 +33,7 @@ export type Pin = z.infer<typeof pinSchema>;
 
 export type ToRuntime =
   | { mark: typeof PROTOCOL_MARK; type: "mode"; mode: CanvasMode }
-  | { mark: typeof PROTOCOL_MARK; type: "pins"; pins: Pin[]; selectedId: string | null }
+  | { mark: typeof PROTOCOL_MARK; type: "pins"; pins: Pin[]; selectedId: string | null; /** The Pin colour setting, for unsent comments. */ pendingColor?: string }
   | { mark: typeof PROTOCOL_MARK; type: "guides"; on: boolean }
   /** The canvas zoom, so pins and outlines keep their size on screen. */
   | { mark: typeof PROTOCOL_MARK; type: "zoom"; zoom: number; whole?: boolean; open?: boolean }
