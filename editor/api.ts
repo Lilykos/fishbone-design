@@ -1,7 +1,7 @@
 // CanvasApi (UP canvas.ts) over the worker's dc.* requests. Pages and exports arrive in chunks
 // because one answer is capped at 1 MiB.
 import type { Anchor, CommentStatus, DesignKind, MoveStyle, TextTarget } from "../shared/design";
-import { CHUNK, type RequestKind } from "../shared/protocol";
+import { CHUNK, type AgentRow, type RequestKind } from "../shared/protocol";
 import type { TweakValues } from "../shared/tweaks";
 import type { ArtboardView, DesignView } from "../shared/views";
 import type { CanvasApi } from "./canvas";
@@ -20,6 +20,8 @@ export interface SendRequest {
   designKind?: DesignKind;
   /** What the send sheet shows in place of `text`, in the person's words. */
   summary?: string;
+  /** The agent the person picked beside the Send button; the sheet opens with it chosen. */
+  terminalId?: string;
 }
 
 /** The person closed the send sheet: nothing was sent, and nothing should be marked sent. */
@@ -37,6 +39,8 @@ export interface ApiHooks {
   confirm?(request: SendRequest, onConfirm?: () => void): Promise<boolean>;
   /** Where a new design would go ("New Claude in <workspace>"), by the same agent choice as the send sheet. */
   target?(): Promise<string | null>;
+  /** The agents a request could go to, as the send sheet lists them (for the Send button's menu). */
+  agents?(): Promise<{ rows: AgentRow[]; preferred: string | null }>;
   /** Saves a file the person exported. */
   saveFile?(fileName: string, bytes: Uint8Array): Promise<void>;
   pickZip?(): Promise<Blob | null>;
@@ -107,8 +111,8 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = { cu
     await call("dc.send", { ...(request.slug ? { slug: request.slug } : {}), kind: request.kind, text: request.text });
   }
 
-  async function sendToAgent(text: string, kind: RequestKind = "comments", onConfirm?: () => void, summary?: string): Promise<void> {
-    await deliver({ text, kind, slug: kind === "new" ? null : hooks.currentSlug(), ...(summary ? { summary } : {}) }, onConfirm);
+  async function sendToAgent(text: string, kind: RequestKind = "comments", onConfirm?: () => void, summary?: string, terminalId?: string): Promise<void> {
+    await deliver({ text, kind, slug: kind === "new" ? null : hooks.currentSlug(), ...(summary ? { summary } : {}), ...(terminalId ? { terminalId } : {}) }, onConfirm);
   }
 
   return {
@@ -147,6 +151,7 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = { cu
       await call("dc.moveArtboard", { slug, artboardId, position });
     },
     sendToAgent,
+    sendAgents: () => (hooks.agents ? hooks.agents() : Promise.resolve(null)),
     sendTarget: () => (hooks.target ? hooks.target() : Promise.resolve(null)),
     async openManifest(slug) {
       await call("dc.openManifest", { slug });

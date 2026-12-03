@@ -96,6 +96,10 @@ async function boot(): Promise<void> {
       const { rows, workspaceName } = (await request("dc.agents", { ws })) as { rows: AgentRow[]; workspaceName?: string | null };
       return newDesignTarget(rows, workspaceName ?? null);
     },
+    async agents() {
+      const { rows, preferred } = (await request("dc.agents", { ws, ...(currentSlug ? { slug: currentSlug } : {}) })) as { rows: AgentRow[]; preferred: string | null };
+      return { rows, preferred };
+    },
     async confirm(req: SendRequest, onConfirm?: () => void) {
       const { rows, preferred } = (await request("dc.agents", { ws, ...(req.slug ? { slug: req.slug } : {}) })) as {
         rows: AgentRow[];
@@ -109,6 +113,7 @@ async function boot(): Promise<void> {
         ...(req.summary ? { summary: req.summary } : {}),
         rows,
         preferred,
+        ...(req.terminalId ? { choose: req.terminalId } : {}),
         async onSend(terminalId) {
           // RESUME: no terminal, so the worker resumes the design's recorded session first.
           const target = terminalId === RESUME ? {} : { terminalId };

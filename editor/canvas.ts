@@ -1,8 +1,8 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
 import { type Anchor, type Comment, type CommentStatus, type DesignKind, isOpen, type MoveStyle, type Rect, type TextTarget } from "../shared/design";
 import { applyTweaksPrompt, commentsPrompt, fixDesignPrompt, tweaksPrompt } from "../shared/prompts";
-import { commentsSummary } from "./send-sheet";
-import type { RequestKind } from "../shared/protocol";
+import { commentsSummary, pickedName, sheetModel } from "./send-sheet";
+import type { AgentRow, RequestKind } from "../shared/protocol";
 import { createKindControl, DEFAULT_KIND, KIND_PLACEHOLDER_KEY, promptKind, type StartKind } from "../shared/kinds";
 import type { ArtboardView, DesignList, DesignSummary, DesignView } from "../shared/views";
 import {
@@ -27,7 +27,7 @@ import {
 } from "../shared/tweaks";
 import { describeDesignError, describeFailure } from "./errors";
 import { fileToBase64 } from "./files";
-import { icon, type IconName } from "./icons";
+import { icon, type IconName, PLUGIN_ICON_SVG } from "./icons";
 import {
   type BoardSize,
   bounds,
@@ -83,7 +83,9 @@ export interface CanvasApi {
   /** Pins an artboard on the canvas, or with null returns it to the automatic layout. */
   moveArtboard(slug: string, artboardId: string, position: { x: number; y: number } | null): Promise<void>;
   /** Sends a message to the design's agent (Orca: a request file and one line in its terminal). */
-  sendToAgent(text: string, kind?: RequestKind, onConfirm?: () => void, summary?: string): Promise<void>;
+  sendToAgent(text: string, kind?: RequestKind, onConfirm?: () => void, summary?: string, terminalId?: string): Promise<void>;
+  /** The agents the Send button's menu offers (the send sheet's own list); null where the host cannot say. */
+  sendAgents?(): Promise<{ rows: AgentRow[]; preferred: string | null } | null>;
   /** Where a new design would go, for the New design card; null when it is not known. */
   sendTarget?(): Promise<string | null>;
   /** Opens the design's design.json in an editor tab; absent where the host cannot. */
@@ -123,6 +125,8 @@ export interface CanvasHandle {
   setTheme(colors: ThemeColors): void;
   /** `title` is the agent's name (its terminal's title), for the status chip. */
   setAgentStatus(status: AgentStatus, title?: string): void;
+  /** The pill beside the design title (for example "Claude resolved 2 · review"); null clears it. */
+  setStatePill(text: string | null, tone?: "needs" | "live" | "done" | "quiet"): void;
   /** Orca: opens the new-design card (the "Orcanvas: New design…" command). */
   startNew(): void;
   /** Files changed on disk (Orca pushes this): re-read the list and/or the shown design now. */
@@ -220,6 +224,8 @@ const BADGE_SPACE = 25;
 const GRIP_SPACE = 14;
 /** The label's horizontal padding on each side, in screen px (its hover pill). */
 const LABEL_PAD = 8;
+/** Fit and the jumps to a board leave 72 px at the bottom for the dock: the 48 px margin plus this. */
+const DOCK_RESERVE = 24;
 
 /** The string each element tag is called by, for a designer; a tag not listed is "Element". */
 const ELEMENT_NAMES: Record<string, string> = {
@@ -335,61 +341,72 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     ["preview", button(`${t("toolPreview")} (P)`, "play", () => setMode("preview"), "dc-btn dc-icon")],
   ];
   for (const [name, node] of tools) node.dataset.tool = name;
+  // The unsent-comment count rides on the Comment tool, as the side button's badge does.
+  const commentBadge = el("span", "dc-badge");
+  tools[2]![1].append(commentBadge);
   const zoomOut = button(t("zoomOut"), "minus", () => zoomStep(-1), "dc-btn dc-icon");
   const zoomLabel = button(t("zoom100"), null, () => zoomTo100(), "dc-btn dc-icon dc-zoom");
   zoomLabel.textContent = "100%";
   const zoomIn = button(t("zoomIn"), "plus", () => zoomStep(1), "dc-btn dc-icon");
   const fitButton = button(t("fit"), "fit", () => fitGlide(), "dc-btn dc-icon");
-  const guidesButton = button(t("guides"), "grid", () => setGuides(!guides), "dc-btn dc-icon");
+  const guidesButton = button(t("guides"), "grid", () => setGuides(!guides), "dc-btn dc-icon dc-guides");
   const status = el("span", "dc-status");
-  const newButton = button("", "sparkles", () => openNewDesign(), "dc-btn dc-collapsible");
-  newButton.append(el("span", "dc-label", t("newDesign")));
-  newButton.dataset.tip = t("newDesign");
-  newButton.setAttribute("aria-label", t("newDesign"));
-  newButton.dataset.keep = "1";
+  // The design's state ("Claude resolved 2 · review"): a later batch fills it through setStatePill; empty it takes no room.
+  const statePill = el("span", "dc-pill");
+  statePill.hidden = true;
+  const chip = el("span", "dc-pill dc-chip");
+  chip.hidden = true;
+  const historyButton = button(t("historySoon"), "history", () => {}, "dc-btn dc-icon");
+  historyButton.disabled = true;
+  const moreButton = button(t("more"), "more", () => toggleMore(), "dc-btn dc-icon");
+  moreButton.setAttribute("aria-haspopup", "menu");
+  moreButton.setAttribute("aria-expanded", "false");
   const sideButton = button(t("sidePanel"), "panel", () => userSide(sideOpen() ? null : tabWithItems(sideTab)), "dc-btn dc-icon");
   const sideBadge = el("span", "dc-badge");
   sideButton.append(sideBadge);
   sideButton.setAttribute("aria-expanded", "false");
   guidesButton.setAttribute("aria-pressed", "false");
-  toolbar.append(
-    picker,
-    el("span", "dc-sep"),
+  toolbar.append(picker, statePill, chip, el("span", "dc-spacer"), status, historyButton, moreButton, sideButton);
+  const dock = el("div", "dc-dock");
+  dock.setAttribute("role", "toolbar");
+  dock.setAttribute("aria-label", t("tools"));
+  dock.append(
     ...tools.map(([, node]) => node),
     el("span", "dc-sep"),
     zoomOut,
     zoomLabel,
     zoomIn,
     fitButton,
+    el("span", "dc-sep dc-guides-sep"),
     guidesButton,
-    el("span", "dc-spacer"),
-    status,
-    newButton,
-    sideButton,
   );
-  // Warm tooltips: once one has shown, the next toolbar button's appears at once for a moment.
-  let warmShow: ReturnType<typeof setTimeout> | null = null;
-  let warmClear: ReturnType<typeof setTimeout> | null = null;
-  toolbar.addEventListener("mouseover", (event) => {
-    if (!(event.target as HTMLElement).closest?.("[data-tip]")) return;
-    if (warmClear) clearTimeout(warmClear);
-    if (warmShow) clearTimeout(warmShow);
-    if (!toolbar.hasAttribute("data-warm")) warmShow = setTimeout(() => toolbar.setAttribute("data-warm", ""), 400);
-  });
-  toolbar.addEventListener("mouseout", (event) => {
-    if (!(event.target as HTMLElement).closest?.("[data-tip]")) return;
-    if (warmShow) clearTimeout(warmShow);
-    if (warmClear) clearTimeout(warmClear);
-    warmClear = setTimeout(() => toolbar.removeAttribute("data-warm"), 300);
-  });
+  // Warm tooltips: once one has shown, the next button's appears at once for a moment.
+  for (const bar of [toolbar, dock]) {
+    let warmShow: ReturnType<typeof setTimeout> | null = null;
+    let warmClear: ReturnType<typeof setTimeout> | null = null;
+    bar.addEventListener("mouseover", (event) => {
+      if (!(event.target as HTMLElement).closest?.("[data-tip]")) return;
+      if (warmClear) clearTimeout(warmClear);
+      if (warmShow) clearTimeout(warmShow);
+      if (!bar.hasAttribute("data-warm")) warmShow = setTimeout(() => bar.setAttribute("data-warm", ""), 400);
+    });
+    bar.addEventListener("mouseout", (event) => {
+      if (!(event.target as HTMLElement).closest?.("[data-tip]")) return;
+      if (warmShow) clearTimeout(warmShow);
+      if (warmClear) clearTimeout(warmClear);
+      warmClear = setTimeout(() => bar.removeAttribute("data-warm"), 300);
+    });
+  }
 
   const body = el("div", "dc-body");
+  const stage = el("div", "dc-stage");
   const viewport = el("div", "dc-viewport");
   const world = el("div", "dc-world");
   viewport.append(world);
+  stage.append(viewport, dock);
   const side = el("div", "dc-side");
   const sideHead = el("div", "dc-side-head");
-  const commentsTab = button(t("comments"), null, () => setSide("comments"), "dc-tab");
+  const commentsTab = button(t("review"), null, () => setSide("comments"), "dc-tab");
   const tweaksTab = button(t("tweaks"), null, () => setSide("tweaks"), "dc-tab");
   const resolvedToggle = el("label", "dc-check");
   const resolvedBox = el("input");
@@ -397,8 +414,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   const resolvedSwitch = el("span", "dc-switch dc-switch-sm");
   resolvedSwitch.append(resolvedBox, el("span"));
   resolvedToggle.append(resolvedSwitch, doc.createTextNode(t("showResolved")));
-  const closeSide = button(t("closePanel"), "close", () => userSide(null), "dc-btn dc-icon dc-close");
-  sideHead.append(commentsTab, tweaksTab, closeSide);
+  sideHead.append(commentsTab, tweaksTab);
   const commentsPane = el("div", "dc-pane");
   const commentsBar = el("div", "dc-pane-bar");
   const reviewLine = el("div", "dc-review");
@@ -409,8 +425,16 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   sendButton.dataset.testid = "design-canvas-send";
   const sendLabel = el("span");
   sendButton.append(sendLabel);
+  // A split button: the main part sends, the caret picks which agent gets it.
+  const sendCaret = button("", "chevron", () => void toggleSendMenu(), "dc-btn dc-primary dc-caret");
+  sendCaret.setAttribute("aria-label", t("sendMenu"));
+  sendCaret.dataset.testid = "design-canvas-send-menu";
+  sendCaret.setAttribute("aria-haspopup", "menu");
+  sendCaret.setAttribute("aria-expanded", "false");
+  const sendSplit = el("div", "dc-split");
+  sendSplit.append(sendButton, sendCaret);
   const sendHint = el("span", "dc-hint");
-  sideFoot.append(sendButton, sendHint);
+  sideFoot.append(sendSplit, sendHint);
   commentsPane.append(commentsBar, sideList, sideFoot);
   const tweaksPane = el("div", "dc-pane");
   tweaksPane.dataset.testid = "design-canvas-tweaks";
@@ -428,7 +452,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   const sideInner = el("div", "dc-side-inner");
   sideInner.append(sideHead, commentsPane, tweaksPane);
   side.append(sideInner);
-  body.append(viewport, side);
+  body.append(stage, side);
   root.append(toolbar, body);
   host.append(root);
 
@@ -780,7 +804,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   /** The Fit button glides; afterwards the view follows the window again, as Fit always did. */
   function fitGlide(): void {
     const { width, height } = viewportSize();
-    glide(fitView(contentBounds(), width, height), 240, () => {
+    glide(fitView(contentBounds(), width, height - DOCK_RESERVE), 240, () => {
       userMoved = false;
     });
   }
@@ -795,7 +819,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   function fit(): void {
     stopGlide();
     const { width, height } = viewportSize();
-    setView(fitView(contentBounds(), width, height), false);
+    setView(fitView(contentBounds(), width, height - DOCK_RESERVE), false);
     userMoved = false;
   }
 
@@ -1211,7 +1235,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     highlightBoard(boardId);
     const { width, height } = viewportSize();
     const top = { ...board.placed, height: Math.min(board.placed.height, height / view.zoom) };
-    glide(centerOn(view, top, width, height));
+    glide(centerOn(view, top, width, height - DOCK_RESERVE - 48));
   }
 
   /** Glides to one artboard at 100%, or fitted to the viewport when it does not fit at 100%. */
@@ -1277,41 +1301,41 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         (comment) => comment.status === statusName && (statusName !== "resolved" || showResolved || unseen.has(comment.id)),
       );
       if (items.length === 0) continue;
-      sideList.append(el("div", "dc-side-section", `${title} · ${items.length}`));
+      const heading = el("div", "dc-side-section", title);
+      heading.append(el("span", "dc-count-n", String(items.length)), el("span", "dc-rule"));
+      sideList.append(heading);
       for (const comment of items) {
         shown++;
         const item = el("div", "dc-item");
         item.dataset.comment = comment.id;
         const hit = el("button", "dc-item-hit");
+        item.classList.toggle("dc-draft", statusName === "pending");
         hit.type = "button";
         const expanded = expandedItems.has(comment.id);
         if (popover?.state.kind === "existing" && popover.state.id === comment.id) item.classList.add("dc-on");
         if (flash.has(comment.id)) item.classList.add("dc-flash");
-        const head = el("div", "dc-item-head");
         const artboard = design?.artboards.find((candidate) => candidate.id === comment.anchor.artboardId);
         const num = el("span", `dc-num ${comment.status}`, String(comment.number));
         num.append(el("span", "dc-sr", t(`status_${comment.status}`)));
-        head.append(num);
-        if (artboard) {
-          const where = artboard.title;
-          const whereNode = el("span", "dc-item-where", where);
-          whereNode.title = where;
-          head.append(whereNode);
-        } else {
-          // The artboard is gone, so the only name left is its id (the anchor keeps no title).
-          head.append(el("span", "dc-item-where dc-muted", comment.anchor.artboardId), el("span", "dc-muted", t("artboardRemoved")));
-        }
-        if (unseen.has(comment.id)) head.append(el("span", "dc-new", t("newBadge")));
+        // The breadcrumb line: where the note sits (element, then artboard), then the note itself.
+        const head = el("div", "dc-item-head");
         const metaText = elementName(t, comment.anchor);
-        const meta = el("div", "dc-item-meta", metaText);
-        meta.title = metaText;
+        let where = metaText;
+        if (artboard) where = `${metaText} · ${artboard.title}`;
+        else where = `${metaText} · ${comment.anchor.artboardId} (${t("artboardRemoved")})`;
+        const whereNode = el("span", "dc-item-where", where);
+        whereNode.title = where;
+        head.append(whereNode);
+        if (unseen.has(comment.id)) head.append(el("span", "dc-new", t("newBadge")));
         const bodyNode = el("div", "dc-item-body", comment.body);
-        hit.append(head, bodyNode, meta);
+        const text = el("div", "dc-item-text");
+        text.append(head, bodyNode);
+        hit.append(num, text);
         if (comment.resolution) {
           const note = el("div", "dc-item-meta dc-resolved-note");
           note.title = comment.resolution;
           note.append(el("span", "dc-check-mark", "✓"), doc.createTextNode(` ${comment.resolution}`));
-          hit.append(note);
+          text.append(note);
         }
         item.append(hit);
         // Long bodies are clamped to three lines; the selected comment and "Show more" open them.
@@ -1349,12 +1373,14 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       : sentFlash
         ? t("sentDone")
         : count
-          ? t(`${running ? "sendAnyway" : "sendComments"}_${count === 1 ? "one" : "other"}`, { count: String(count) })
+          ? t(running ? "sendToBusy" : "sendTo", { count: String(count), agent: sendAgentName() })
           : t("sendNone");
     // An unreadable design has nothing to send; the error card offers the fix.
     sideFoot.hidden = !!design && !design.manifest;
     sendButton.classList.toggle("dc-success", sentFlash && !sending);
     sendButton.disabled = count === 0 && !sentFlash ? true : sending || !slug;
+    sendCaret.disabled = count === 0 || sending || !slug;
+    commentBadge.textContent = count ? String(count) : "";
     sendHint.textContent = running && count ? t("agentBusyHint", { agent: name }) : "";
     renderReview();
     const open = comments.filter(isOpen).length;
@@ -1365,7 +1391,6 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       "aria-label",
       items ? `${t("sidePanel")}, ${t("sidePanelCounts", { comments: countText("openComments", open), tweaks: countText("tweakCount", tweakTotal) })}` : t("sidePanel"),
     );
-    commentsTab.textContent = open ? `${t("comments")} · ${open}` : t("comments");
     renderTweakButtons();
   }
 
@@ -1400,7 +1425,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const open = () => openPopover({ kind: "existing", id, boardId: board.view.id, viewport: rect, editing: false });
     // The view moves only when the element is out of sight, and then by the least amount that
     // brings it in (the side panel is not part of the viewport, so it is already left out).
-    const next = revealRect(view, target, width, height, 48);
+    const next = revealRect(view, target, width, height - DOCK_RESERVE, 48);
     if (next.x === view.x && next.y === view.y) open();
     else glide(next, 240, open, open);
   }
@@ -1687,6 +1712,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     sendConfirmed = false;
     renderSide();
     try {
+      if (chosenAgent) {
+        const found = await api.sendAgents?.().catch(() => null);
+        if (found) dropGoneAgent(sheetModel(found.rows, found.preferred));
+      }
       await api.sendToAgent(
         commentsPrompt(slug, design?.manifest ?? null, batch),
         "comments",
@@ -1695,6 +1724,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
           renderSide();
         },
         commentsSummary(design?.manifest ?? null, batch, (anchor) => elementName(t, anchor)),
+        chosenAgent ?? undefined,
       );
       await api.markSent(slug, batch.map((comment) => comment.id));
       const sentIds = new Set(batch.map((comment) => comment.id));
@@ -1763,6 +1793,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     broadcast({ type: "guides", on });
   }
 
+  /** True on narrow editors, where the open side panel floats over the canvas. */
+  function sideOverlays(): boolean {
+    return sideOpen() && win?.getComputedStyle(side).position === "absolute";
+  }
+
   function sideOpen(): boolean {
     return !side.classList.contains("dc-closed");
   }
@@ -1797,7 +1832,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   /** Entering Preview with the whole design under 50%: glide to the board under the pointer, else the first board. */
   function previewZoom(): void {
     const { width, height } = viewportSize();
-    if (view.zoom >= 0.5 || fitView(contentBounds(), width, height).zoom >= 0.5) return;
+    if (view.zoom >= 0.5 || fitView(contentBounds(), width, height - DOCK_RESERVE).zoom >= 0.5) return;
     let target: Board | undefined;
     if (pointer) {
       const rect = viewport.getBoundingClientRect();
@@ -1846,9 +1881,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     else if (!meta && !shift && key === "c") setMode("comment");
     else if (!meta && !shift && key === "p") setMode(mode === "preview" ? previewReturn : "preview");
     else if (key === "Escape") {
-      if (menu) closeMenu();
+      if (popup) closePopup();
+      else if (menu) closeMenu();
       else if (modal) closeModal();
       else if (popover) closePopover();
+      else if (sideOverlays()) userSide(null);
       else if (mode === "comment") setMode("move");
       else return false;
     } else return false;
@@ -2237,7 +2274,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     suggestButton.classList.toggle("dc-ghost", changed);
     suggestButton.disabled = !slug || !design?.manifest;
     tweakHint.textContent = running ? t("agentBusyHint", { agent: agentName() }) : tweaks.length ? t("tweaksHint") : "";
-    tweaksTab.textContent = tweaks.length ? `${t("tweaks")} · ${tweaks.length}` : t("tweaks");
+    tweaksTab.textContent = t("tweaks");
   }
 
   /** Sets a slot's buttons, moving nothing when they are already there (so a focused button keeps its focus). */
@@ -2530,10 +2567,32 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   function syncLoaded(): void {
     const loaded = !!design?.manifest;
     for (const [, node] of tools) node.disabled = !loaded;
+    renderChip();
     for (const node of [zoomOut, zoomLabel, zoomIn, fitButton, guidesButton]) node.disabled = !loaded;
     root.classList.toggle("dc-unloaded", !loaded);
     // A disabled Comment button must not stay marked on.
     if (!loaded && mode !== "move") setMode("move");
+  }
+
+  /** "4 artboards · High fidelity": what the design is, from the list and the design on screen. */
+  function renderChip(): void {
+    const current = list?.designs.find((summary) => summary.slug === slug);
+    const count = design?.manifest ? design.artboards.length : current?.artboards;
+    if (!current || count === undefined || current.error) {
+      chip.hidden = true;
+      return;
+    }
+    const kind = current.kind === "wireframe" ? t("kind_wireframe") : current.kind === "prototype" ? t("highFidelity") : "";
+    const artboards = countText("artboards", count);
+    chip.textContent = kind ? t("headerChip", { artboards, kind }) : artboards;
+    chip.hidden = false;
+  }
+
+  /** Sets the design's state pill beside the title ("Claude resolved 2 · review"); null clears it. */
+  function setStatePill(text: string | null, tone: "needs" | "live" | "done" | "quiet" = "quiet"): void {
+    statePill.hidden = !text;
+    statePill.textContent = text ?? "";
+    statePill.dataset.tone = tone;
   }
 
   function renderPicker(): void {
@@ -2542,6 +2601,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     pickerLabel.textContent = current ? (current.error ? `${current.slug} ⚠` : current.title) : "";
     picker.title = current ? (current.error ? `${current.slug}: ${t("designHasError")}` : current.title) : "";
     picker.hidden = designs.length === 0;
+    renderChip();
     if (menu) renderMenu();
   }
 
@@ -2574,6 +2634,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   function closeMenu(): void {
     closeRowMenu();
+    closePopup();
     if (!menu) return;
     menu.remove();
     menu = null;
@@ -2726,6 +2787,137 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     row?.classList.add("dc-open");
     anchor.setAttribute("aria-expanded", "true");
     node.querySelector<HTMLElement>(".dc-menu-pick")?.focus();
+  }
+
+  // ---- Header and footer menus -------------------------------------------------------------
+
+  /** A small menu under (or above) a header or footer button: More, and the Send button's choice of agent. */
+  let popup: { node: HTMLDivElement; anchor: HTMLElement } | null = null;
+  /** The agent picked beside the Send button (null: the send sheet asks), with its name for the label. */
+  let chosenAgent: string | null = null;
+  let chosenName: string | null = null;
+
+  interface PopupEntry {
+    label: string;
+    icon?: IconName;
+    checked?: boolean;
+    onPick(): void;
+  }
+
+  function closePopup(): void {
+    if (!popup) return;
+    popup.node.remove();
+    popup.anchor.setAttribute("aria-expanded", "false");
+    popup = null;
+  }
+
+  function openPopup(anchor: HTMLElement, entries: Array<PopupEntry | null>, above: boolean): void {
+    closePopup();
+    closeMenu();
+    const node = el("div", "dc-menu dc-popup");
+    node.setAttribute("role", "menu");
+    node.addEventListener("pointerdown", (event) => event.stopPropagation());
+    for (const entry of entries) {
+      if (!entry) {
+        node.append(el("div", "dc-menu-sep"));
+        continue;
+      }
+      const pick = el("button", "dc-menu-pick");
+      pick.type = "button";
+      pick.setAttribute("role", entry.checked === undefined ? "menuitem" : "menuitemradio");
+      if (entry.checked !== undefined) pick.setAttribute("aria-checked", String(entry.checked));
+      const mark = el("span", "dc-menu-icon");
+      mark.innerHTML = entry.checked ? icon("check") : entry.icon ? icon(entry.icon) : "";
+      pick.append(mark, el("span", "dc-menu-title", entry.label));
+      pick.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const back = anchor;
+        closePopup();
+        back.focus();
+        entry.onPick();
+      });
+      const row = el("div", "dc-menu-item");
+      row.append(pick);
+      node.append(row);
+    }
+    node.addEventListener("keydown", (event) => {
+      event.stopPropagation();
+      const items = [...node.querySelectorAll<HTMLElement>(".dc-menu-pick")];
+      const at = items.indexOf(doc.activeElement as HTMLElement);
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        items[(at + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+      } else if (event.key === "Escape" || event.key === "Tab") {
+        if (event.key === "Escape") event.preventDefault();
+        closePopup();
+        anchor.focus();
+      }
+    });
+    root.append(node);
+    const box = root.getBoundingClientRect();
+    const at = anchor.getBoundingClientRect();
+    node.style.left = `${Math.max(4, at.right - box.left - node.offsetWidth)}px`;
+    node.style.top = `${above ? Math.max(4, at.top - box.top - node.offsetHeight - 6) : at.bottom - box.top + 6}px`;
+    node.style.transformOrigin = above ? "bottom right" : "top right";
+    anchor.setAttribute("aria-expanded", "true");
+    popup = { node, anchor };
+    (node.querySelector<HTMLElement>('[aria-checked="true"]') ?? node.querySelector<HTMLElement>(".dc-menu-pick"))?.focus();
+  }
+
+  function toggleMore(): void {
+    if (popup?.anchor === moreButton) return closePopup();
+    openPopup(
+      moreButton,
+      [
+        { label: t("newDesign"), icon: "plus", onPick: () => openNewDesign() },
+        { label: t("importDesign"), icon: "upload", onPick: () => void importFromFile() },
+        null,
+        { label: t("guides"), icon: "grid", checked: guides, onPick: () => setGuides(!guides) },
+      ],
+      false,
+    );
+  }
+
+  /** The picked agent is forgotten once it is no longer in the list (its terminal closed). */
+  function dropGoneAgent(model: { options: { terminalId: string }[] } | null): void {
+    if (!chosenAgent || !model || model.options.some((option) => option.terminalId === chosenAgent)) return;
+    chosenAgent = null;
+    chosenName = null;
+    renderSide();
+  }
+
+  /** The agents the send sheet would list, so the person can pick one before pressing Send. */
+  async function toggleSendMenu(): Promise<void> {
+    if (popup?.anchor === sendCaret) return closePopup();
+    let found: { rows: AgentRow[]; preferred: string | null } | null = null;
+    try {
+      found = (await api.sendAgents?.()) ?? null;
+    } catch {
+      // The list is a convenience: the sheet still asks.
+    }
+    if (destroyed || popup?.anchor === sendCaret) return;
+    const model = found ? sheetModel(found.rows, found.preferred) : null;
+    dropGoneAgent(model);
+    const current = chosenAgent ?? null;
+    const entries: PopupEntry[] = (model?.options ?? []).map((option) => ({
+      label: option.label,
+      checked: current === option.terminalId,
+      onPick() {
+        chosenAgent = option.terminalId;
+        chosenName = found ? pickedName(model!, found.rows, option.terminalId) : null;
+        renderSide();
+      },
+    }));
+    entries.push({
+      label: t("sendMenuSheet"),
+      checked: current === null,
+      onPick() {
+        chosenAgent = null;
+        chosenName = null;
+        renderSide();
+      },
+    });
+    openPopup(sendCaret, entries, true);
   }
 
   function closeRowMenu(): void {
@@ -2941,7 +3133,29 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     // The list is polled; keep the card that is up, or a half-typed brief would be lost.
     if (empty) return;
     empty = el("div", "dc-empty");
-    empty.append(newDesignCard(false));
+    empty.dataset.testid = "design-canvas-start";
+    const start = el("div", "dc-start");
+    const mark = el("span", "dc-start-mark");
+    mark.innerHTML = PLUGIN_ICON_SVG;
+    start.append(mark, el("h2", "", t("emptyHead")), el("p", "", t("emptyIntro")));
+    const lane = el("ol", "dc-lane");
+    const steps = [
+      [t("emptyStep1"), t("emptyStep1Body")],
+      [t("emptyStep2"), t("emptyStep2Body")],
+      [t("emptyStep3"), t("emptyStep3Body")],
+    ] as const;
+    steps.forEach(([name, body], at) => {
+      const step = el("li");
+      step.append(el("span", "dc-lane-n", String(at + 1)), el("b", "", name), el("span", "", body));
+      lane.append(step);
+    });
+    const cta = el("div", "dc-cta");
+    cta.append(
+      button(t("newDesign"), "sparkles", () => openNewDesign(), "dc-btn dc-primary dc-big"),
+      button(t("importZip"), "upload", () => void importFromFile(), "dc-btn dc-big dc-outline"),
+    );
+    start.append(lane, cta);
+    empty.append(start);
     viewport.append(empty);
   }
 
@@ -3127,6 +3341,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     slug = next;
     options.onSlugChange(next);
     design = null;
+    chosenAgent = null;
+    chosenName = null;
     comments = [];
     unseen.clear();
     sentBatch = null;
@@ -3467,8 +3683,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (rowMenu && !rowMenu.node.contains(target) && !rowMenu.anchor.contains(target)) closeRowMenu();
     if (rowMenu?.node.contains(target)) return;
     if (menu && !menu.contains(target) && !picker.contains(target)) closeMenu();
+    if (popup && !popup.node.contains(target) && !popup.anchor.contains(target)) closePopup();
   };
   doc.addEventListener("pointerdown", closeMenuOutside, true);
+  // A press on the canvas puts away a side panel that floats over it.
+  viewport.addEventListener("pointerdown", () => {
+    if (sideOverlays()) userSide(null);
+  }, true);
   win.addEventListener("blur", closeMenu);
   // A slider dragged past its row keeps the outlines until it is let go.
   tweakList.addEventListener("mouseleave", () => {
@@ -3531,6 +3752,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   void tick();
   // Orca pushes changes (refresh); the poll is only a safety net.
   const timer = setInterval(() => void tick(), options.pollMs ?? 5000);
+
+  /** The name on the Send button: the agent picked beside it, else the one last used, else Claude. */
+  function sendAgentName(): string {
+    const full = chosenName || agentTitle || t("sendAgentDefault");
+    return full.length > 20 ? `${full.slice(0, 19)}…` : full;
+  }
 
   function agentName(): string {
     const full = agentTitle || t("agentFallback");
@@ -3653,6 +3880,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       if (listChanged) forceList = true;
       if (listChanged || (slug !== null && slugs.includes(slug))) void tick();
     },
+    setStatePill,
     setAgentStatus(next, title) {
 
       agentStatus = next;
