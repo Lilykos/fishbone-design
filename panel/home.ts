@@ -8,7 +8,8 @@ import { readChunks } from "../editor/api";
 import { describeDesignError, describeFailure } from "../editor/errors";
 import { t } from "../editor/i18n";
 import { newDesignPrompt } from "../shared/prompts";
-import { createKindControl, DEFAULT_KIND, KIND_PLACEHOLDER_KEY, promptKind, type StartKind } from "../shared/kinds";
+import { createKindControl, KIND_PLACEHOLDER_KEY, promptKind, type StartKind } from "../shared/kinds";
+import { readSettings, writeSetting, type DesignList } from "../shared/settings";
 import { workspaceLabel } from "../shared/workspace-label";
 
 const request = (name: string, input: unknown, options?: { timeoutMs: number }) => orca.plugin.request(name as never, input as never, options) as Promise<any>;
@@ -130,7 +131,9 @@ function fileToBase64(file: Blob): Promise<string> {
 
 let workspaces: HomeWorkspace[] = [];
 let designs: HomeDesign[] = [];
-let kind: StartKind = DEFAULT_KIND;
+// Orcanvas's settings (Orca Settings › Plugins), read once as the panel opens; the view and the other workspaces follow later changes.
+let settings = await readSettings(orca);
+let kind: StartKind = settings.startKind;
 let chosenWs: string | null = null;
 
 const style = el("style");
@@ -186,13 +189,24 @@ let agentChoice: string | null = null;
 function renderAgents(): void {
   agentSelect.textContent = "";
   if (running) agentSelect.append(new Option(t("panelRunning", { title: running.title }), "running"));
-  for (const agent of ["claude", "codex", "gemini", "opencode"]) agentSelect.append(new Option(t("panelNewAgent", { agent: agentLabel(agent) }), agent));
+  // The default agent from Settings comes first among the new ones; "ask each time" starts on a blank choice instead.
+  const ask = settings.defaultAgent === "ask" && !running && !agentChoice;
+  if (ask) {
+    const blank = new Option(t("panelChooseAgent"), "");
+    blank.disabled = true;
+    agentSelect.append(blank);
+  }
+  const preferred: string[] = settings.defaultAgent === "ask" ? [] : [settings.defaultAgent];
+  for (const agent of [...preferred, ...["claude", "codex", "gemini", "opencode"].filter((each) => !preferred.includes(each))]) {
+    agentSelect.append(new Option(t("panelNewAgent", { agent: agentLabel(agent) }), agent));
+  }
   const options = Array.from(agentSelect.options, (o) => o.value);
   agentSelect.value = agentChoice && options.includes(agentChoice) ? agentChoice : options[0]!;
   agentSelect.title = agentSelect.selectedOptions[0]?.text ?? "";
 }
 agentSelect.addEventListener("change", () => {
   agentChoice = agentSelect.value;
+  syncActions();
   agentSelect.title = agentSelect.selectedOptions[0]?.text ?? "";
 });
 let agentsFor = "";
@@ -217,7 +231,7 @@ async function loadAgents(): Promise<void> {
 // Create also waits for a brief with text in it.
 let starting = false;
 function syncActions(): void {
-  create.disabled = starting || !wsSelect.value || !brief.value.trim();
+  create.disabled = starting || !wsSelect.value || !agentSelect.value || !brief.value.trim();
   importButton.disabled = !wsSelect.value;
   create.setAttribute("aria-busy", String(starting));
   wsHint.textContent = workspaces.length === 0 ? t("panelNoWorkspace") : !wsSelect.value ? t("panelChooseWorkspace") : "";
@@ -300,6 +314,8 @@ function showDrawing(text: string, ws: string, known: string[]): void {
   drawingFor = { ws, known: new Set(known) };
   if (drawingTimer) clearTimeout(drawingTimer);
   drawingTimer = setTimeout(hideDrawing, 10 * 60_000);
+  // In a browser the timer is a number; under Node (tests) it must not hold the process open for ten minutes.
+  (drawingTimer as { unref?: () => void }).unref?.();
   drawing.textContent = "";
   const quote = el("q", "", text);
   quote.title = text;
@@ -333,9 +349,12 @@ async function startDesign(): Promise<void> {
       await request("dc.start", { ws, brief: text, ...(promptKind(kind) ? { kind: promptKind(kind) } : {}), agent: choice }, { timeoutMs: 120000 });
     }
     // Written only once the agent has the request, so a failed start never leaves a stale "waiting" behind.
-    await orca.storage.set(`expectNew:${ws}`, known);
-    await orca.storage.set(`expectBrief:${ws}`, text);
-    await request("dc.openCanvas", { ws });
+    // With "Open the canvas on create" off, the canvas isn't opened, so it has nothing to expect either.
+    if ((await readSettings(orca)).openCanvasOnCreate) {
+      await orca.storage.set(`expectNew:${ws}`, known);
+      await orca.storage.set(`expectBrief:${ws}`, text);
+      await request("dc.openCanvas", { ws });
+    }
     showDrawing(text, ws, known);
     brief.value = "";
   } catch (error) {
@@ -447,9 +466,9 @@ async function readView(): Promise<View> {
     const stored = await orca.storage.get("home:view");
     if (stored === "grid" || stored === "list") return stored;
   } catch {
-    // Storage is optional: the panel renders with the default view.
+    // Storage is optional: the panel renders with the Designs list setting.
   }
-  return "grid";
+  return settings.designsList;
 }
 
 async function writeView(next: View): Promise<void> {
@@ -458,6 +477,8 @@ async function writeView(next: View): Promise<void> {
   } catch {
     // The choice just isn't remembered next time.
   }
+  // Settings shows the same choice (and the next change made there wins).
+  await writeSetting(orca, "designsList", next as DesignList);
 }
 
 // Whether the other workspaces' disclosure is open, remembered in plugin storage. Closed when unknown.
@@ -769,7 +790,7 @@ function renderList(): void {
   else if (!needle && current.length === 0) list.replaceChildren(listMessage(t("noDesignsInWorkspace")));
   else list.replaceChildren(...currentNodes);
   othersList.replaceChildren(...otherNodes);
-  othersBox.hidden = others.length === 0;
+  othersBox.hidden = others.length === 0 || !settings.showOtherWorkspaces;
   othersSummary.textContent = t("otherWorkspaces", { count: String(others.length) });
   // A filter opens the disclosure so its matches show; the remembered choice is left as it is.
   othersBox.open = othersOpen || Boolean(needle);
@@ -848,6 +869,15 @@ await refresh();
 // First run: the brief is the thing to do.
 if (designs.length === 0) brief.focus();
 orca.plugin.on("dc.changed", () => void refresh());
+// A change in Orca Settings applies at once to the list: its layout and whether other workspaces show.
+orca.settings?.onDidChange?.(() => {
+  void readSettings(orca).then((next) => {
+    settings = next;
+    // The view follows Settings (our own write arrives here too, and already matches).
+    setView(next.designsList);
+    renderList();
+  });
+});
 orca.on("workspace.created", () => void refresh());
 orca.on("workspace.removed", () => void refresh());
 orca.on("workspace.changed", () => void onWorkspaceChanged());

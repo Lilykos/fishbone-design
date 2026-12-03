@@ -1,0 +1,488 @@
+import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { makeRoot, workspaces } from '../tests/helpers.ts'
+import * as main from './index.ts'
+import { initCanvas } from './store.ts'
+import { MIN_REFRESH_MS, nextRefreshDelay } from './inbox.ts'
+import { resetWorkspaceCache } from './workspace.ts'
+import '../shared/protocol.ts'
+
+const ctx = (id: string) => ({ workspaceId: id, branch: 'main', displayName: 'x', terminals: [] })
+const agentRow = (state: string, since = Date.now() - 1000) => ({ terminalId: 't1', title: 'Claude', agent: 'claude', state, stateStartedAt: since, sessionId: 's1', task: null })
+const event = (state: 'working' | 'blocked' | 'waiting' | 'done', ws = 'w1') => ({ workspaceId: ws, workspaceListId: ws, paneKey: 'p1', state, receivedAt: Date.now(), terminalId: 't1' })
+
+interface Boot {
+  settings?: Record<string, unknown>
+  storage?: Record<string, unknown>
+  agents?: unknown[]
+  focused?: string
+}
+
+async function boot(root: string, options: Boot = {}) {
+  resetWorkspaceCache()
+  const host = mockHost({
+    results: {
+      ...workspaces({ w1: root }),
+      'workspace.readContext': ctx(options.focused ?? 'w1'),
+      'agents.list': { agents: options.agents ?? [] },
+      'notifications.show': { shown: true },
+      'statusBar.update': {},
+    },
+    settings: options.settings as never,
+    storage: options.storage as never,
+  })
+  const worker = await mountWorker(main, { host })
+  return { host, worker }
+}
+
+/** A design the agent has just drawn: one folder, boards[i] true when its page is written, false when it is still the placeholder. */
+function drawDesign(root: string, slug: string, title: string, boards: boolean[], comments?: unknown) {
+  const dir = path.join(root, 'design', slug)
+  mkdirSync(dir, { recursive: true })
+  const artboards = boards.map((_, i) => ({ id: `b${i + 1}`, title: `Board ${i + 1}`, file: `b${i + 1}.html`, width: 390, height: 844 }))
+  writeFileSync(path.join(dir, 'design.json'), JSON.stringify({ version: 1, title, kind: 'prototype', artboards }))
+  boards.forEach((written, i) =>
+    writeFileSync(path.join(dir, `b${i + 1}.html`), written ? `<html><body><main data-dc-id="m">Board ${i + 1}</main></body></html>` : '<html><body><main data-dc-id="placeholder">x</main></body></html>'),
+  )
+  if (comments) writeFileSync(path.join(dir, 'comments.json'), JSON.stringify(comments))
+}
+
+const comment = (number: number, over: Record<string, unknown> = {}) => ({
+  id: `c-${String(number).padStart(4, 'a')}`,
+  number,
+  body: `note ${number}`,
+  anchor: { artboardId: 'b1', path: 'body', tag: 'div', text: '', html: '', rect: { x: 0, y: 0, width: 1, height: 1 } },
+  status: 'pending',
+  createdAt: Date.now() - 50_000,
+  ...over,
+})
+const file = (...comments: unknown[]) => ({ version: 1, nextNumber: comments.length + 1, comments })
+
+/** Storage the way the worker keeps it: the workspace was first seen a minute ago. */
+const seenAMinuteAgo = { 'inbox:w1': { baseline: Date.now() - 60_000, designs: {} } }
+
+test('dc.status with no agent says the facts', async () => {
+  const root = makeRoot(['minimal'])
+  await initCanvas(root)
+  const { worker } = await boot(root)
+  const status = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(status.agent.state, 'none')
+  assert.equal(status.drawing, null)
+  assert.deepEqual(status.counts, { designs: 1, toSend: 0, needsYou: 0, working: 0 })
+  assert.equal(status.banner.text, '1 design · No agent running')
+  await worker.deactivate()
+})
+
+test('dc.status reports the agent: idle, needs an answer, and working', async () => {
+  const root = makeRoot(['minimal'])
+  await initCanvas(root)
+  const old = new Date(Date.now() - 3_600_000)
+  for (const name of ['a.html', 'design.json', 'style.css', 'assets/p.png']) utimesSync(path.join(root, 'design/minimal', name), old, old)
+  const { host, worker } = await boot(root, { agents: [agentRow('done', Date.now() - 3_600_000)] })
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).banner.text, '1 design · Claude idle')
+  host.respond('agents.list', { agents: [agentRow('waiting')] })
+  const asking = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(asking.agent.state, 'needs-answer')
+  assert.equal(asking.banner.text, 'Claude needs an answer')
+  host.respond('agents.list', { agents: [agentRow('working')] })
+  const working = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(working.agent.state, 'working')
+  assert.equal(working.banner.text, 'Claude is working')
+  await worker.deactivate()
+})
+
+test('while the agent draws, the design and its artboards are reported: done, in progress, pending', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'onboarding', 'Onboarding flow', [true, true, false, false])
+  const { worker } = await boot(root, { agents: [agentRow('working', Date.now() - 20_000)], storage: seenAMinuteAgo })
+  const status = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(status.drawing?.slug, 'onboarding')
+  assert.equal(status.drawing?.mode, 'creating')
+  assert.deepEqual(status.drawing?.artboards.map((b) => b.state), ['done', 'done', 'active', 'pending'])
+  assert.equal(status.banner.text, 'Claude is drawing Onboarding flow · 3 of 4')
+  assert.equal(status.banner.short, 'Claude drawing 3/4')
+  assert.equal(status.counts.working, 1)
+  const home = await worker.request('dc.home', {})
+  assert.equal(home.designs[0]!.state.state, 'working')
+  await worker.deactivate()
+})
+
+test('a design with every page written and the agent working on it is being revised', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'pricing', 'Pricing page', [true, true])
+  const old = new Date(Date.now() - 3_600_000)
+  utimesSync(path.join(root, 'design/pricing/b2.html'), old, old)
+  const { worker } = await boot(root, { agents: [agentRow('working', Date.now() - 20_000)], storage: seenAMinuteAgo })
+  const status = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(status.drawing?.mode, 'revising')
+  assert.deepEqual(status.drawing?.artboards.map((b) => b.state), ['done', 'pending'])
+  assert.equal(status.banner.text, 'Claude is revising Pricing page · 1 of 2 changed')
+  await worker.deactivate()
+})
+
+test('a design the agent drew since the workspace was first seen needs you; opening it clears that', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'pricing', 'Pricing page', [true, true], file(comment(1, { status: 'resolved', sentAt: Date.now() - 40_000, resolvedAt: Date.now() - 5_000, resolution: 'Bigger' }), comment(2)))
+  const { worker } = await boot(root, { storage: seenAMinuteAgo })
+  const before = await worker.request('dc.designState', { ws: 'w1', slug: 'pricing' })
+  assert.equal(before.state, 'needs-you')
+  assert.deepEqual(before.reasons, { unsent: 1, resolved: 1, changedArtboards: ['b1', 'b2'], isNew: true })
+  assert.equal(before.lastOpenedAt, null)
+
+  const status = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(status.counts.needsYou, 1)
+  assert.equal(status.counts.toSend, 1)
+  assert.equal(status.banner.text, 'The agent revised Pricing page and resolved 1 of your comments.')
+
+  const opened = await worker.request('dc.opened', { ws: 'w1', slug: 'pricing' })
+  assert.deepEqual(opened, before)
+  const after = await worker.request('dc.designState', { ws: 'w1', slug: 'pricing' })
+  assert.deepEqual(after.reasons, { unsent: 1, resolved: 0, changedArtboards: [], isNew: false })
+  // The unsent comment still keeps it in Needs you.
+  assert.equal(after.state, 'needs-you')
+  assert.ok(after.lastOpenedAt !== null)
+  // The canvas can keep its Changed tags with the time it had when it opened.
+  const since = await worker.request('dc.designState', { ws: 'w1', slug: 'pricing', since: Date.now() - 60_000 })
+  assert.deepEqual(since.reasons.changedArtboards, ['b1', 'b2'])
+  assert.ok(worker.posts.some((p) => p.event === 'dc.state'))
+  await worker.deactivate()
+})
+
+test('designs that were there when the workspace was first seen are all caught up', async () => {
+  const root = makeRoot(['minimal', 'sample-alternatives'])
+  await initCanvas(root)
+  const { worker } = await boot(root)
+  const home = await worker.request('dc.home', {})
+  assert.deepEqual(home.designs.map((d) => d.state.state), ['all', 'all'])
+  assert.deepEqual(home.workspaces[0]!.status.counts, { designs: 2, toSend: 0, needsYou: 0, working: 0 })
+  // First sight is remembered, so a design made afterwards is news.
+  drawDesign(root, 'later', 'Later', [true])
+  const again = await worker.request('dc.home', {})
+  assert.equal(again.designs.find((d) => d.slug === 'later')!.state.state, 'needs-you')
+  await worker.deactivate()
+})
+
+test('unsent comments alone put a design in Needs you without changed artboards', async () => {
+  const root = makeRoot(['minimal'])
+  await initCanvas(root)
+  writeFileSync(path.join(root, 'design/minimal/comments.json'), JSON.stringify(file(comment(1), comment(2))))
+  const { worker } = await boot(root)
+  const state = await worker.request('dc.designState', { ws: 'w1', slug: 'minimal' })
+  assert.equal(state.state, 'needs-you')
+  assert.deepEqual(state.reasons, { unsent: 2, resolved: 0, changedArtboards: [], isNew: false })
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).banner.text, '1 design · 2 to send · No agent running')
+  await worker.deactivate()
+})
+
+test('the person\'s own move is not a change by the agent', async () => {
+  const root = makeRoot(['minimal'])
+  await initCanvas(root)
+  const { worker } = await boot(root, { storage: seenAMinuteAgo })
+  assert.deepEqual((await worker.request('dc.designState', { ws: 'w1', slug: 'minimal' })).reasons.changedArtboards, ['a'])
+  await worker.request('dc.opened', { ws: 'w1', slug: 'minimal' })
+  const page = await worker.request('dc.artboard', { ws: 'w1', slug: 'minimal', artboardId: 'a', offset: 0 })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  await worker.request('dc.moveElement', { ws: 'w1', slug: 'minimal', artboardId: 'a', dcId: 'p', style: { translate: '4px 4px' }, expected: page.source })
+  assert.deepEqual((await worker.request('dc.designState', { ws: 'w1', slug: 'minimal' })).reasons.changedArtboards, [])
+  // The agent writing the page afterwards is.
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  writeFileSync(path.join(root, 'design/minimal/a.html'), '<html><body><main data-dc-id="main">New</main></body></html>')
+  assert.deepEqual((await worker.request('dc.designState', { ws: 'w1', slug: 'minimal' })).reasons.changedArtboards, ['a'])
+  await worker.deactivate()
+})
+
+test('dc.rounds groups comments by the requests in .requests/', async () => {
+  const root = makeRoot(['minimal'])
+  await initCanvas(root)
+  const dir = path.join(root, 'design/minimal')
+  const stamp = (at: number) => new Date(at).toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')
+  const first = Date.UTC(2026, 0, 2, 10, 0, 0)
+  const second = Date.UTC(2026, 0, 2, 12, 0, 0)
+  mkdirSync(path.join(dir, '.requests'))
+  writeFileSync(path.join(dir, '.requests', `${stamp(first)}-comments.md`), 'x')
+  writeFileSync(path.join(dir, '.requests', `${stamp(first + 60_000)}-tweaks.md`), 'x')
+  writeFileSync(path.join(dir, '.requests', `${stamp(second)}-comments.md`), 'x')
+  writeFileSync(path.join(dir, '.requests', '.gitignore'), '*\n')
+  writeFileSync(
+    path.join(dir, 'comments.json'),
+    JSON.stringify(
+      file(
+        comment(1, { status: 'resolved', sentAt: first + 200, resolvedAt: first + 90_000, resolution: 'Made the title larger' }),
+        comment(2, { status: 'sent', sentAt: first + 250 }),
+        comment(3, { status: 'sent', sentAt: second + 300 }),
+        comment(4),
+      ),
+    ),
+  )
+  const { worker } = await boot(root)
+  const { notSent, rounds } = await worker.request('dc.rounds', { ws: 'w1', slug: 'minimal' })
+  assert.deepEqual(notSent.map((c) => c.number), [4])
+  assert.deepEqual(rounds.map((r) => [r.n, r.sentAt, r.comments.map((c) => c.number)]), [[1, first, [1, 2]], [2, second, [3]]])
+  assert.equal(rounds[0]!.comments[0]!.resolution, 'Made the title larger')
+  await worker.deactivate()
+})
+
+test('dc.rounds for a design with no requests or comments is empty', async () => {
+  const root = makeRoot(['minimal'])
+  await initCanvas(root)
+  const { worker } = await boot(root)
+  assert.deepEqual(await worker.request('dc.rounds', { ws: 'w1', slug: 'minimal' }), { notSent: [], rounds: [] })
+  await worker.deactivate()
+})
+
+test('an agent event pushes dc.status to the panels, once per change', async () => {
+  const root = makeRoot(['minimal'])
+  await initCanvas(root)
+  const { host, worker } = await boot(root, { agents: [agentRow('working')] })
+  await worker.emit('agent.status.changed', event('working'))
+  const pushed = () => worker.posts.filter((p) => p.event === 'dc.status')
+  assert.equal(pushed().length, 1)
+  assert.equal((pushed()[0]!.payload as any).status.agent.state, 'working')
+  await worker.emit('agent.status.changed', event('working'))
+  assert.equal(pushed().length, 1)
+  host.respond('agents.list', { agents: [agentRow('waiting')] })
+  await worker.emit('agent.status.changed', event('waiting'))
+  assert.equal(pushed().length, 2)
+  assert.equal((pushed()[1]!.payload as any).status.banner.text, 'Claude needs an answer')
+  await worker.deactivate()
+})
+
+test('events from workspaces that do not use the canvas are ignored', async () => {
+  const { worker } = await boot(makeRoot([]), { agents: [agentRow('working')] })
+  await worker.emit('agent.status.changed', event('working'))
+  assert.equal(worker.posts.filter((p) => p.event === 'dc.status').length, 0)
+  await worker.deactivate()
+})
+
+test('the status bar item shows the short form for the focused workspace', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'onboarding', 'Onboarding flow', [true, true, false, false])
+  const { host, worker } = await boot(root, { agents: [agentRow('working', Date.now() - 20_000)], storage: seenAMinuteAgo })
+  await worker.emit('workspace.changed', { context: ctx('w1') })
+  const last = (host.callsOf('statusBar.update') as any[]).at(-1)
+  assert.equal(last.text, 'Claude drawing 3/4')
+  assert.equal(last.tooltip, 'Claude is drawing Onboarding flow · 3 of 4')
+  assert.equal(last.tone, 'accent')
+  assert.equal(last.visible, true)
+  await worker.deactivate()
+})
+
+async function finishedWithReview(settings?: Record<string, unknown>) {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'pricing', 'Pricing page', [true, true], file(comment(1, { status: 'resolved', sentAt: Date.now() - 40_000, resolvedAt: Date.now() - 5_000 })))
+  const old = new Date(Date.now() - 3_600_000)
+  const opened = { ...seenAMinuteAgo['inbox:w1'], designs: { pricing: { openedAt: Date.now() - 30_000 } } }
+  const { host, worker } = await boot(root, { agents: [agentRow('working')], storage: { 'inbox:w1': opened }, settings })
+  utimesSync(path.join(root, 'design/pricing/b2.html'), old, old)
+  await worker.emit('agent.status.changed', event('working'))
+  host.respond('agents.list', { agents: [agentRow('done')] })
+  await worker.emit('agent.status.changed', event('done'))
+  return { host, worker }
+}
+
+test('when the agent finishes with something to review, a notification says what it did', async () => {
+  const { host, worker } = await finishedWithReview()
+  const shown = host.callsOf('notifications.show') as any[]
+  assert.equal(shown.length, 1)
+  assert.match(shown[0].title, /^Orcanvas/)
+  assert.equal(shown[0].body, 'Claude revised Pricing page and resolved 1 of your comments.')
+  await worker.deactivate()
+})
+
+test('"Notify when the agent finishes" off keeps it quiet', async () => {
+  const { host, worker } = await finishedWithReview({ notifyWhenFinished: false })
+  assert.equal(host.callsOf('notifications.show').length, 0)
+  await worker.deactivate()
+})
+
+test('a notification when the agent needs an answer, unless that setting is off', async () => {
+  for (const [settings, expected] of [[undefined, 1], [{ notifyWhenNeedsAnswer: false }, 0]] as const) {
+    const root = makeRoot(['minimal'])
+    await initCanvas(root)
+    const { host, worker } = await boot(root, { agents: [agentRow('working')], settings })
+    await worker.emit('agent.status.changed', event('working'))
+    host.respond('agents.list', { agents: [agentRow('blocked')] })
+    await worker.emit('agent.status.changed', event('blocked'))
+    const shown = host.callsOf('notifications.show') as any[]
+    assert.equal(shown.length, expected)
+    if (expected) assert.equal(shown[0].body, 'Claude needs an answer')
+    await worker.deactivate()
+  }
+})
+
+test('a finished agent with nothing to review does not notify', async () => {
+  const root = makeRoot(['minimal'])
+  await initCanvas(root)
+  const { host, worker } = await boot(root, { agents: [agentRow('working')] })
+  await worker.emit('agent.status.changed', event('working'))
+  host.respond('agents.list', { agents: [agentRow('done')] })
+  await worker.emit('agent.status.changed', event('done'))
+  assert.equal(host.callsOf('notifications.show').length, 0)
+  await worker.deactivate()
+})
+
+test('with no agent running, the banner names the agent the canvas recorded for the design', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'pricing', 'Pricing page', [true], file(comment(1, { status: 'resolved', sentAt: Date.now() - 40_000, resolvedAt: Date.now() - 5_000 })))
+  writeFileSync(path.join(root, 'design/canvas.design.json'), JSON.stringify({ version: 1, agents: { pricing: 'claude:sess-1' } }))
+  const { worker } = await boot(root, { storage: seenAMinuteAgo })
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).banner.text, 'Claude revised Pricing page and resolved 1 of your comments.')
+  await worker.deactivate()
+})
+
+const stampOf = (at: number) => new Date(at).toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')
+const until = async (check: () => boolean, ms = 8_000) => {
+  const end = Date.now() + ms
+  while (!check() && Date.now() < end) await new Promise((r) => setTimeout(r, 25))
+}
+const age = (root: string, slug: string, ...names: string[]) => {
+  const old = new Date(Date.now() - 3_600_000)
+  for (const name of names) utimesSync(path.join(root, 'design', slug, name), old, old)
+}
+
+test('an agent event refreshes by workspaceListId, and uses workspaceId only when it is absent', async () => {
+  const root = makeRoot(['minimal'])
+  await initCanvas(root)
+  // Focus is elsewhere, so the current-workspace refresh Orca gives a new subscriber doesn't ask about w1.
+  const { host, worker } = await boot(root, { agents: [agentRow('working')], focused: 'elsewhere' })
+  const asked = () => (host.callsOf('agents.list') as any[]).map((c) => c.workspaceId)
+  const before = asked().length
+  await worker.emit('agent.status.changed', { ...event('working'), workspaceId: 'some-other-form' })
+  assert.deepEqual(asked().slice(before), ['w1'])
+  assert.equal(worker.posts.filter((p) => p.event === 'dc.status').length, 1)
+  const { workspaceListId: _gone, ...onlyId } = event('working')
+  await worker.emit('agent.status.changed', { ...onlyId, state: 'waiting' })
+  assert.equal((host.callsOf('agents.list') as any[]).at(-1).workspaceId, 'w1')
+  await worker.deactivate()
+})
+
+test('one finish makes one status push and one notification', async () => {
+  const { host, worker } = await finishedWithReview()
+  assert.equal(host.callsOf('notifications.show').length, 1)
+  assert.equal(worker.posts.filter((p) => p.event === 'dc.status').length, 2)
+  await worker.deactivate()
+})
+
+test('a design the agent is drawing is Working in opened() and designState(), not Needs you', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'onboarding', 'Onboarding flow', [true, false, false], file(comment(1)))
+  const { worker } = await boot(root, { agents: [agentRow('working', Date.now() - 20_000)], storage: seenAMinuteAgo })
+  const state = await worker.request('dc.designState', { ws: 'w1', slug: 'onboarding' })
+  assert.equal(state.state, 'working')
+  assert.equal(state.reasons.unsent, 1)
+  assert.equal((await worker.request('dc.opened', { ws: 'w1', slug: 'onboarding' })).state, 'working')
+  await worker.deactivate()
+})
+
+test('the status carries every design\'s state, for re-sorting without dc.home', async () => {
+  const root = makeRoot(['minimal'])
+  await initCanvas(root)
+  writeFileSync(path.join(root, 'design/minimal/comments.json'), JSON.stringify(file(comment(1))))
+  const { worker } = await boot(root)
+  const status = await worker.request('dc.status', { ws: 'w1' })
+  assert.deepEqual(status.designs.map((d) => [d.slug, d.state.state]), [['minimal', 'needs-you']])
+  assert.equal(status.designs[0]!.state.reasons.unsent, 1)
+  await worker.deactivate()
+})
+
+test('the person\'s own writes to design.json do not make a design "being revised"', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'pricing', 'Pricing page', [true, true])
+  age(root, 'pricing', 'design.json', 'b1.html', 'b2.html')
+  const { worker } = await boot(root, { agents: [agentRow('working', Date.now() - 20_000)], storage: seenAMinuteAgo })
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).drawing, null)
+  await worker.request('dc.moveArtboard', { ws: 'w1', slug: 'pricing', artboardId: 'b1', position: { x: 10, y: 10 } })
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).drawing, null)
+  await worker.request('dc.rename', { ws: 'w1', slug: 'pricing', title: 'Pricing' })
+  const status = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(status.drawing, null)
+  assert.equal(status.banner.text, 'Claude is working')
+  // The agent writing a page afterwards is.
+  await new Promise((r) => setTimeout(r, 20))
+  writeFileSync(path.join(root, 'design/pricing/b2.html'), '<html><body><main data-dc-id="m">New</main></body></html>')
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).drawing?.mode, 'revising')
+  await worker.deactivate()
+})
+
+test('a comment the person resolves is not counted as resolved by the agent', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'pricing', 'Pricing', [true], file(comment(1, { status: 'sent', sentAt: Date.now() - 30_000 }), comment(2, { status: 'sent', sentAt: Date.now() - 30_000 })))
+  const { worker } = await boot(root, { storage: { 'inbox:w1': { baseline: Date.now() - 60_000, designs: { pricing: { openedAt: Date.now() - 60_000 } } } } })
+  await worker.request('dc.comment.update', { ws: 'w1', slug: 'pricing', id: 'c-aaa1', status: 'resolved' })
+  await worker.request('dc.comment.update', { ws: 'w1', slug: 'pricing', id: 'c-aaa2', status: 'sent' })
+  assert.equal((await worker.request('dc.designState', { ws: 'w1', slug: 'pricing' })).reasons.resolved, 0)
+  await worker.deactivate()
+})
+
+test('revising reports how many of the current round\'s comments are resolved, and the banner carries the round', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  const sentAt = Date.now() - 30_000
+  drawDesign(root, 'pricing', 'Pricing page', [true, true], file(comment(1, { status: 'resolved', sentAt, resolvedAt: Date.now() - 5_000 }), comment(2, { status: 'sent', sentAt }), comment(3)))
+  mkdirSync(path.join(root, 'design/pricing/.requests'))
+  writeFileSync(path.join(root, 'design/pricing/.requests', `${stampOf(sentAt - 500)}-comments.md`), 'x')
+  const { worker } = await boot(root, { agents: [agentRow('working', Date.now() - 20_000)], storage: seenAMinuteAgo })
+  const status = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(status.drawing?.mode, 'revising')
+  assert.deepEqual(status.drawing?.comments, { done: 1, total: 2 })
+  assert.equal(status.banner.round, 1)
+  assert.equal(status.banner.slug, 'pricing')
+  await worker.deactivate()
+})
+
+test('a banner about a design with no sent comments has no round, and creating has no comment progress', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'onboarding', 'Onboarding flow', [true, false])
+  const { worker } = await boot(root, { agents: [agentRow('working', Date.now() - 20_000)], storage: seenAMinuteAgo })
+  const status = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(status.drawing?.comments, null)
+  assert.equal(status.banner.round, null)
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).banner.round, null)
+  await worker.deactivate()
+})
+
+test('file refreshes while the agent works are spaced by the minimum interval', () => {
+  assert.equal(nextRefreshDelay(undefined, 1000), 0)
+  assert.equal(nextRefreshDelay(1000, 1000 + MIN_REFRESH_MS + 1), 0)
+  assert.equal(nextRefreshDelay(1000, 1200), MIN_REFRESH_MS - 200)
+  assert.ok(MIN_REFRESH_MS >= 700 && MIN_REFRESH_MS <= 800)
+})
+
+test('while the agent draws, a page it writes moves the progress on without any agent event', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'onboarding', 'Onboarding flow', [true, false, false])
+  const { worker } = await boot(root, { agents: [agentRow('working', Date.now() - 20_000)], storage: seenAMinuteAgo })
+  await worker.emit('agent.status.changed', event('working'))
+  const positions = () => worker.posts.filter((p) => p.event === 'dc.status').map((p) => (p.payload as any).status.drawing?.position)
+  assert.deepEqual(positions(), [2])
+  await new Promise((r) => setTimeout(r, 700))
+  writeFileSync(path.join(root, 'design/onboarding/b2.html'), '<html><body><main data-dc-id="m">Two</main></body></html>')
+  await until(() => positions().includes(3))
+  assert.ok(positions().includes(3), `positions: ${positions()}`)
+  await worker.deactivate()
+})
+
+test('dc.home does not ask for agents in workspaces without a canvas', async () => {
+  const used = makeRoot(['minimal'])
+  await initCanvas(used)
+  const plain = makeRoot([])
+  resetWorkspaceCache()
+  const host = mockHost({ results: { ...workspaces({ w1: used, w2: plain }), 'agents.list': { agents: [] }, 'statusBar.update': {} } })
+  const worker = await mountWorker(main, { host })
+  const home = await worker.request('dc.home', {})
+  assert.deepEqual((host.callsOf('agents.list') as any[]).map((c) => c.workspaceId), ['w1'])
+  assert.equal(home.workspaces.find((w) => w.ws === 'w2')!.status.agent.state, 'none')
+  await worker.deactivate()
+})

@@ -16,6 +16,7 @@ import { tweakValueSchema } from "../shared/tweaks";
 import type { ArtboardView } from "../shared/views";
 import * as agents from "./agents";
 import { registerHome } from "./home";
+import { createInbox } from "./inbox";
 import { sliceChunk, UploadBuffer } from "./chunks";
 import { newDesignPrompt } from "../shared/prompts";
 import { designKindSchema } from "../shared/design";
@@ -81,6 +82,7 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
   const exports = new Map<string, { fileName: string; base64: string; at: number }>();
   const uploads = new UploadBuffer();
   const unwatch = new Map<string, () => void>();
+  const inbox = createInbox(orca, host, deps);
 
   function handle<S extends z.ZodType, R>(name: string, schema: S, fn: (input: z.infer<S>, root: string) => Promise<R>): void {
     orca.panels.handle(name as never, (async (raw: unknown) => {
@@ -173,7 +175,12 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
   handle(
     "dc.comment.update",
     design.extend({ id: z.string(), body: z.string().trim().min(1).max(4000).optional(), status: commentStatusSchema.optional() }),
-    async ({ slug, id, body, status }, root) => ({ comment: await store.editComment(root, slug, id, { body, status }, deps.now()) }),
+    async ({ ws: workspaceId, slug, id, body, status }, root) => {
+      const comment = await store.editComment(root, slug, id, { body, status }, deps.now());
+      // A comment the person resolves themselves isn't one the agent resolved.
+      if (status === "resolved") await inbox.ownResolved(workspaceId, slug, id).catch(() => {});
+      return { comment };
+    },
   );
 
   handle("dc.comment.delete", design.extend({ id: z.string() }), async ({ slug, id }, root) => {
@@ -189,31 +196,44 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
   handle(
     "dc.moveElement",
     design.extend({ artboardId: slugSchema, dcId: z.string().min(1).max(120), style: moveStyleSchema, expected: z.string() }),
-    async ({ slug, artboardId, dcId, style, expected }, root) => store.moveElement(root, slug, artboardId, dcId, style, expected),
+    async ({ ws: workspaceId, slug, artboardId, dcId, style, expected }, root) => {
+      const result = await store.moveElement(root, slug, artboardId, dcId, style, expected);
+      await inbox.ownWrite(workspaceId, root, slug, artboardId).catch(() => {});
+      return result;
+    },
   );
 
   handle(
     "dc.editText",
     design.extend({ artboardId: slugSchema, target: textTargetSchema, before: editTextSchema, after: editTextSchema, expected: z.string() }),
-    async ({ slug, artboardId, target, before, after, expected }, root) => store.editText(root, slug, artboardId, target, before, after, expected),
+    async ({ ws: workspaceId, slug, artboardId, target, before, after, expected }, root) => {
+      const result = await store.editText(root, slug, artboardId, target, before, after, expected);
+      await inbox.ownWrite(workspaceId, root, slug, artboardId).catch(() => {});
+      return result;
+    },
   );
 
   handle(
     "dc.moveArtboard",
     design.extend({ artboardId: slugSchema, position: z.object({ x: z.number().int(), y: z.number().int() }).nullable() }),
-    async ({ slug, artboardId, position }, root) => {
+    async ({ ws: workspaceId, slug, artboardId, position }, root) => {
       await store.moveArtboard(root, slug, artboardId, position);
+      await inbox.ownWrite(workspaceId, root, slug, "design.json").catch(() => {});
       return {};
     },
   );
 
-  handle("dc.saveTweaks", design.extend({ values: z.record(z.string(), tweakValueSchema) }), async ({ slug, values }, root) =>
-    store.saveTweaks(root, slug, values),
-  );
+  handle("dc.saveTweaks", design.extend({ values: z.record(z.string(), tweakValueSchema) }), async ({ ws: workspaceId, slug, values }, root) => {
+    const saved = await store.saveTweaks(root, slug, values);
+    await inbox.ownWrite(workspaceId, root, slug, "tweaks").catch(() => {});
+    return saved;
+  });
 
-  handle("dc.rename", design.extend({ title: z.string().trim().min(1).max(200) }), async ({ slug, title }, root) =>
-    store.renameDesign(root, slug, title),
-  );
+  handle("dc.rename", design.extend({ title: z.string().trim().min(1).max(200) }), async ({ ws: workspaceId, slug, title }, root) => {
+    const renamed = await store.renameDesign(root, slug, title);
+    await inbox.ownWrite(workspaceId, root, slug, "design.json").catch(() => {});
+    return renamed;
+  });
 
   handle("dc.trash", design, async ({ slug }, root) => store.trashDesign(root, slug, deps.now()));
 
@@ -249,6 +269,7 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
         watchRoot(root, (paths) => {
           const { slugs, list } = summarizePaths(paths);
           orca.panels.post("dc.changed", { ws: workspaceId, slugs, list });
+          void inbox.refresh(workspaceId);
         }),
       );
     }
@@ -301,9 +322,18 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
       agents.start(host, { workspaceId, root, cwd: (await resolveWorkspace(host, workspaceId)).cwd, agent, text: newDesignPrompt(brief, kind) }, deps.now()),
   );
 
-  registerHome(orca, handle as never);
+  // Where the agent is, what it is drawing, and what needs the person (see shared/inbox.ts).
+  handle("dc.status", ws, async ({ ws: workspaceId }, root) => (await inbox.snapshot(workspaceId, root)).status);
+  handle("dc.opened", design, async ({ ws: workspaceId, slug }, root) => inbox.opened(workspaceId, root, slug));
+  handle("dc.designState", design.extend({ since: z.number().min(0).optional() }), async ({ ws: workspaceId, slug, since }, root) =>
+    inbox.designState(workspaceId, root, slug, since),
+  );
+  handle("dc.rounds", design, async ({ slug }, root) => inbox.rounds(root, slug));
+
+  registerHome(orca, handle as never, inbox);
 
   return () => {
+    inbox.stop();
     for (const stop of unwatch.values()) stop();
     unwatch.clear();
   };

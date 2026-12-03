@@ -32,6 +32,9 @@
     },
     {
       "kind": "notifications:show"
+    },
+    {
+      "kind": "settings:own"
     }
   ],
   "contributes": {
@@ -56,7 +59,7 @@
       },
       {
         "id": "orcanvas.newDesign",
-        "title": "Orcanvas: New design\u2026",
+        "title": "Orcanvas: New design…",
         "when": "workspace"
       }
     ],
@@ -79,6 +82,9 @@
     "events": [
       {
         "on": "workspace.changed"
+      },
+      {
+        "on": "agent.status.changed"
       }
     ],
     "panels": [
@@ -88,6 +94,111 @@
         "icon": "layers",
         "entry": "panel/home.ts",
         "ui": "html"
+      }
+    ],
+    "settings": [
+      {
+        "key": "defaultAgent",
+        "title": "Default agent",
+        "description": "Which agent starts a new design when none is running. Ask each time leaves the choice to you.",
+        "type": "string",
+        "default": "claude",
+        "enum": [
+          "claude",
+          "codex",
+          "ask"
+        ],
+        "enumLabels": [
+          "Claude",
+          "Codex",
+          "Ask each time"
+        ]
+      },
+      {
+        "key": "startKind",
+        "title": "Start new designs as",
+        "description": "Wireframe is grey boxes, quick to change. High fidelity is real type, colour and copy.",
+        "type": "string",
+        "default": "prototype",
+        "enum": [
+          "wireframe",
+          "prototype",
+          "other"
+        ],
+        "enumLabels": [
+          "Wireframe",
+          "High fidelity",
+          "Other"
+        ]
+      },
+      {
+        "key": "openCanvasOnCreate",
+        "title": "Open the canvas on create",
+        "description": "Open the canvas as soon as you start a design, so you can watch it appear.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "designsList",
+        "title": "Designs list",
+        "description": "Show the panel's designs as cards or as rows.",
+        "type": "string",
+        "default": "grid",
+        "enum": [
+          "grid",
+          "list"
+        ],
+        "enumLabels": [
+          "Grid",
+          "List"
+        ]
+      },
+      {
+        "key": "showOtherWorkspaces",
+        "title": "Show other workspaces",
+        "description": "List designs from your other workspaces under the current one.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "pinColor",
+        "title": "Pin colour for unsent comments",
+        "description": "Every colour keeps the pin's number readable.",
+        "type": "string",
+        "default": "terracotta",
+        "enum": [
+          "terracotta",
+          "violet",
+          "magenta",
+          "graphite"
+        ],
+        "enumLabels": [
+          "Terracotta",
+          "Violet",
+          "Magenta",
+          "Graphite"
+        ]
+      },
+      {
+        "key": "showRequestBeforeSending",
+        "title": "Show the request before sending",
+        "description": "Review what the agent will read, and who gets it, before it is sent. When off, a request goes straight to the agent that drew the design (or the only agent running).",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "notifyWhenFinished",
+        "title": "Notify when the agent finishes",
+        "description": "A desktop notification when the agent has changes for you to review.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "notifyWhenNeedsAnswer",
+        "title": "Notify when the agent needs an answer",
+        "description": "A desktop notification when the agent is waiting for you.",
+        "type": "boolean",
+        "default": true
       }
     ]
   }

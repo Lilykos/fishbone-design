@@ -3,7 +3,8 @@
 import "../shared/protocol";
 import type { AgentRow } from "../shared/protocol";
 import { createApi, type SendRequest } from "./api";
-import { newDesignTarget, openSendSheet, RESUME } from "./send-sheet";
+import { newDesignTarget, openSendSheet, RESUME, sheetModel } from "./send-sheet";
+import { readSettings } from "../shared/settings";
 import { type AgentStatus, mountCanvas } from "./canvas";
 import { pickZip } from "./files";
 import { paintSkeleton } from "./skeleton";
@@ -90,6 +91,7 @@ async function boot(): Promise<void> {
   /** The terminal the last send went to: its row is the one whose state the canvas shows. */
   let lastTarget: string | null = null;
   const side = await orca.storage.get(`side:${ws}`).catch(() => null);
+  const settings = await readSettings(orca);
   const api = createApi(ws, request, {
     currentSlug: () => currentSlug,
     async target() {
@@ -105,6 +107,18 @@ async function boot(): Promise<void> {
         rows: AgentRow[];
         preferred: string | null;
       };
+      // "Show the request before sending" off: a request goes straight to the agent that is already chosen (the one that drew the design, or the only one).
+      // With no such agent there is still a decision to make, so the sheet opens.
+      if (!(await readSettings(orca)).showRequestBeforeSending) {
+        const chosen = sheetModel(rows, preferred).selected;
+        if (chosen) {
+          onConfirm?.();
+          const target = chosen === RESUME ? {} : { terminalId: chosen };
+          const sent = await request("dc.send", { ws, ...(req.slug ? { slug: req.slug } : {}), kind: req.kind, text: req.text, ...target }, SEND_TIMEOUT);
+          if (typeof sent?.terminalId === "string") lastTarget = sent.terminalId;
+          return true;
+        }
+      }
       return openSendSheet({
         host: document.querySelector(".dc-root") ?? document.body,
         text: req.text,
@@ -155,9 +169,7 @@ async function boot(): Promise<void> {
     api,
     theme: readTheme(),
     initialSlug: currentSlug,
-    notify(title, body) {
-      void orca.host.call("notifications.show", { title, body }).catch(() => {});
-    },
+    startKind: settings.startKind,
     onSlugChange(slug) {
       currentSlug = slug;
       void orca.storage.set(`last:${ws}`, slug ?? null).catch(() => {});
