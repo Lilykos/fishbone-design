@@ -83,8 +83,6 @@ const en = {
   "bannerShortWorking": "{{agent}} working",
   "bannerShortReview": "{{count}} to review",
   "bannerShortIdle": "Orcanvas",
-  "sendAnyway_one": "Send anyway (1 comment)",
-  "sendAnyway_other": "Send anyway ({{count}} comments)",
   "agentBusyHint": "{{agent}} is working. It will see this after it finishes.",
   "sending": "Sending…",
   "sentDone": "Sent ✓",
