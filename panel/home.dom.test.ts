@@ -62,7 +62,56 @@ test('a row opens its design on the canvas, and Send opens it for sending', asyn
   ;(onboarding!.querySelector('.btn.sm') as HTMLElement).click()
   await home.dom.settle()
   assert.deepEqual(home.requests.filter((r) => r.name === 'dc.open').at(-1)!.input, { ws: 'w1', slug: 'onboarding' })
-  assert.deepEqual(home.state.storage.get('openIntent:w1'), { slug: 'onboarding', intent: 'send' }, 'the canvas is told to show the send flow')
+  const intent = home.state.storage.get('openIntent:w1') as { slug: string; intent: string; at: number }
+  assert.deepEqual({ slug: intent.slug, intent: intent.intent }, { slug: 'onboarding', intent: 'send' }, 'the canvas is told to show the send flow')
+  assert.ok(Math.abs(Date.now() - intent.at) < 5_000, 'with the time it was asked, so a stale note can be told')
+})
+
+test('when the canvas cannot be opened, Send takes its note back and says so on the row', async () => {
+  const home = await panel()
+  home.state.storage.delete('openIntent:w1')
+  home.state.failing = ['dc.open']
+  const onboarding = section(home, 'Needs you')[1]!
+  ;(onboarding.querySelector('.btn.sm') as HTMLElement).click()
+  await home.dom.settle()
+  assert.equal(home.state.storage.has('openIntent:w1'), false)
+  assert.match(onboarding.querySelector('.note')!.textContent!, /^Couldn.t open “Onboarding flow”/)
+  home.state.failing = []
+})
+
+test('the panel asks the worker to watch the chosen workspace, once', async () => {
+  const home = await panel()
+  assert.deepEqual(home.requests.filter((r) => r.name === 'dc.watch').map((r) => r.input), [{ ws: 'w1' }])
+})
+
+test('a burst of changes is one refresh, 300 ms after the last', async () => {
+  const home = await panel()
+  const reads = () => home.requests.filter((r) => r.name === 'dc.home').length
+  const before = reads()
+  home.ping()
+  home.ping()
+  home.ping()
+  await home.dom.settle(100)
+  assert.equal(reads(), before, 'not yet')
+  await home.dom.settle(340)
+  assert.equal(reads(), before + 1)
+})
+
+test('a refresh keeps the rows it already has: the same nodes, in place, and the focus on them', async () => {
+  const home = await panel()
+  const row = () => section(home, 'All designs')[1]!
+  const before = row()
+  ;(before.querySelector('.open') as HTMLElement).focus()
+  await home.changed()
+  assert.equal(row(), before, 'the row was not rebuilt or moved')
+  assert.equal(home.dom.document.activeElement, before.querySelector('.open'))
+  // A new design at the top moves the others down without rebuilding them.
+  home.state.designs = [design('new-one', 'New one'), ...home.state.designs]
+  await home.changed()
+  assert.deepEqual(titles(section(home, 'All designs')).slice(0, 2), ['New one', 'Pricing page'])
+  assert.ok(section(home, 'All designs').includes(before))
+  home.state.designs = home.state.designs.slice(1)
+  await home.changed()
 })
 
 test('the workspace picker shows that workspace\'s designs and the facts line says what is there', async () => {

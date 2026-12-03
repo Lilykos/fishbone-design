@@ -62,6 +62,8 @@ const inWorkspace = (view: ListView) => (design: HomeDesign) => !view.chosen || 
 export function createList(actions: ListActions): List {
   const node = el("div", "sections");
   const rows = new Map<string, Row>();
+  // One box per other workspace, kept from render to render like the rows in it.
+  const groupNodes = new Map<string, { box: HTMLElement; heading: HTMLElement; list: HTMLElement }>();
   let seen: Set<string> | null = null;
 
   function section(title: string): { box: HTMLElement; head: HTMLElement; count: HTMLElement; body: HTMLElement } {
@@ -222,9 +224,17 @@ export function createList(actions: ListActions): List {
     return row.root;
   }
 
+  /** Puts `nodes` in `into`, moving only those that are not already in place, so a row that stays keeps its focus and its live thumbnail. */
+  function arrange(into: HTMLElement, nodes: readonly HTMLElement[]): void {
+    nodes.forEach((node, at) => {
+      if (into.children[at] !== node) into.insertBefore(node, into.children[at] ?? null);
+    });
+    while (into.children.length > nodes.length) into.lastElementChild!.remove();
+  }
+
   function rowsFor(specs: Spec[], used: Set<string>, into: HTMLElement, className = ""): void {
-    into.className = className;
-    into.replaceChildren(...specs.map((spec) => place(spec, used)));
+    if (into.className !== className) into.className = className;
+    arrange(into, specs.map((spec) => place(spec, used)));
   }
 
   function render(view: ListView): void {
@@ -273,21 +283,27 @@ export function createList(actions: ListActions): List {
     othersLabel.textContent = counted("panelOtherDesigns", others.length);
     othersButton.setAttribute("aria-expanded", String(!othersBox.hidden));
     const groups: HTMLElement[] = [];
+    const wanted = new Set<string>();
     if (show) {
       let budget = cap;
       for (const workspace of view.workspaces) {
         const own = matchOthers.filter((design) => design.ws === workspace.ws).slice(0, Math.max(0, budget));
         if (own.length === 0) continue;
         budget -= own.length;
-        const group = el("div");
-        group.append(el("div", "ws-heading", workspaceLabel(workspace.project, workspace.name)));
-        const list = el("div");
-        rowsFor(own.map((design) => ({ kind, design })), used, list, asRows ? "" : "grid");
-        group.append(list);
-        groups.push(group);
+        wanted.add(workspace.ws);
+        let parts = groupNodes.get(workspace.ws);
+        if (!parts) {
+          parts = { box: el("div"), heading: el("div", "ws-heading"), list: el("div") };
+          parts.box.append(parts.heading, parts.list);
+          groupNodes.set(workspace.ws, parts);
+        }
+        parts.heading.textContent = workspaceLabel(workspace.project, workspace.name);
+        rowsFor(own.map((design) => ({ kind, design })), used, parts.list, asRows ? "" : "grid");
+        groups.push(parts.box);
       }
     }
-    othersBox.replaceChildren(...groups);
+    for (const ws of [...groupNodes.keys()]) if (!wanted.has(ws)) groupNodes.delete(ws);
+    arrange(othersBox, groups);
     const overflow = current.length > SHOWN || (show && others.length > SHOWN);
     showAllButton.hidden = Boolean(needle) || view.showAll || !overflow;
     showAllButton.textContent = t("showAll", { count: String(view.designs.length) });

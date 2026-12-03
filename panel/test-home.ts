@@ -49,6 +49,8 @@ export interface HomeState {
   storageFails: boolean
   /** The workspace the host has focused (what dc.focused answers), or null. */
   focused: string | null
+  /** Requests that fail (by name), as when the worker can't do them. */
+  failing: string[]
   /** What `orca.settings.get()` answers: Orcanvas's settings that the person changed. */
   settings: Record<string, unknown>
 }
@@ -63,6 +65,8 @@ export interface Home {
   $$(selector: string): HTMLElement[]
   /** Tells the panel the designs changed (the worker's dc.changed) and waits for it to redraw. */
   changed(): Promise<void>
+  /** Fires the worker's dc.changed without waiting, for tests of the panel's debounce. */
+  ping(): void
   /** The worker pushes a workspace's status (dc.status) and the panel redraws. */
   pushStatus(status: WorkspaceStatus): Promise<void>
   /** The worker says a design's state changed (dc.state). */
@@ -77,7 +81,7 @@ export interface Home {
 
 export async function loadHome(WindowCtor: WindowClass, initial: Partial<HomeState> = {}): Promise<Home> {
   const dom = installDom(WindowCtor, { width: 320, height: 800 })
-  const state: HomeState = { workspaces: WORKSPACES, designs: [], statuses: {}, storage: new Map(), storageFails: false, focused: null, settings: {}, ...initial }
+  const state: HomeState = { workspaces: WORKSPACES, designs: [], statuses: {}, failing: [], storage: new Map(), storageFails: false, focused: null, settings: {}, ...initial }
   const requests: Home['requests'] = []
   const writes: Home['writes'] = []
   const settingWrites: Home['settingWrites'] = []
@@ -105,6 +109,7 @@ export async function loadHome(WindowCtor: WindowClass, initial: Partial<HomeSta
     plugin: {
       request: async (name: string, input: unknown) => {
         requests.push({ name, input })
+        if (state.failing.includes(name)) throw new Error('the worker said no')
         if (name === 'dc.home') return { workspaces: state.workspaces.map((w) => ({ ...w, status: state.statuses[w.ws] ?? statusFor(w.ws, state.designs) })), designs: state.designs }
         if (name === 'dc.focused') return { ws: state.focused }
         if (name === 'dc.agents') return { rows: [] }
@@ -129,9 +134,13 @@ export async function loadHome(WindowCtor: WindowClass, initial: Partial<HomeSta
     },
     $: (selector) => dom.document.querySelector(selector) as HTMLElement | null,
     $$: (selector) => [...dom.document.querySelectorAll(selector)] as HTMLElement[],
+    // The panel waits 300 ms after the last change before it reads the designs again.
     async changed() {
       listeners.get('dc.changed')!()
-      await dom.settle(10)
+      await dom.settle(340)
+    },
+    ping() {
+      listeners.get('dc.changed')!()
     },
     async pushStatus(status) {
       listeners.get('dc.status')!({ ws: status.ws, status })

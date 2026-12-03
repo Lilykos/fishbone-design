@@ -108,8 +108,14 @@ const list = createList({
   },
   async send(design) {
     // The canvas reads this when it opens the design: the send flow comes up for the comments not sent yet.
-    store(`openIntent:${design.ws}`, { slug: design.slug, intent: "send" });
-    await request("dc.open", { ws: design.ws, slug: design.slug });
+    await Promise.resolve(orca.storage.set(`openIntent:${design.ws}`, { slug: design.slug, intent: "send", at: Date.now() } as never)).catch(() => undefined);
+    try {
+      await request("dc.open", { ws: design.ws, slug: design.slug });
+    } catch (error) {
+      // The canvas never opened: the note must not wait to surprise the next one that does.
+      await Promise.resolve(orca.storage.delete(`openIntent:${design.ws}`)).catch(() => undefined);
+      throw error;
+    }
   },
   toggleOthers() {
     othersOpen = !othersOpen;
@@ -232,6 +238,15 @@ async function openFromBanner(slug: string): Promise<void> {
   }
 }
 
+// The worker watches design/ for the workspaces the panel shows, so a design an agent draws appears while the canvas is closed.
+const watching = new Set<string>();
+function watchChosen(): void {
+  const ws = chosenWs;
+  if (!ws || watching.has(ws)) return;
+  watching.add(ws);
+  void request("dc.watch", { ws }).catch(() => watching.delete(ws));
+}
+
 function paintHeader(): void {
   wsSelect.textContent = "";
   const placeholder = new Option(t("panelChooseWorkspace"), "");
@@ -278,6 +293,7 @@ function render(): void {
     for (const node of [bannerHost, list.node, firstRun, composeScreen]) node.hidden = true;
     return;
   }
+  watchChosen();
   const view = listView();
   const empty = list.isEmpty(view);
   const composing = screen === "compose" && !empty;
@@ -451,7 +467,23 @@ composer.workspaceChanged();
 // First run: the brief is the thing to do.
 if (loaded && list.isEmpty(listView())) composer.focus();
 
-orca.plugin.on("dc.changed", () => void refresh());
+// Files under design/ change in bursts while an agent draws: one refresh follows the last change by 300 ms (and none waits longer than 1.5 s).
+const CHANGE_DEBOUNCE_MS = 300;
+const CHANGE_MAX_WAIT_MS = 1_500;
+let changeTimer: ReturnType<typeof setTimeout> | null = null;
+let changeSince = 0;
+function refreshSoon(): void {
+  const now = Date.now();
+  if (changeTimer) clearTimeout(changeTimer);
+  else changeSince = now;
+  const wait = Math.max(0, Math.min(CHANGE_DEBOUNCE_MS, changeSince + CHANGE_MAX_WAIT_MS - now));
+  changeTimer = setTimeout(() => {
+    changeTimer = null;
+    void refresh();
+  }, wait);
+  (changeTimer as { unref?: () => void }).unref?.();
+}
+orca.plugin.on("dc.changed", refreshSoon);
 // The agent's state, the drawing in progress and the banner: pushed whenever they change.
 orca.plugin.on("dc.status", ({ ws, status }) => {
   statuses.set(ws, status);
