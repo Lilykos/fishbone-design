@@ -55,7 +55,7 @@ export const CANVAS_CSS = `
 .dc-chip { color: var(--dc-muted); border: 1px solid var(--dc-border); font-variant-numeric: tabular-nums; }
 /* The tools: a floating dock at the bottom centre of the canvas. */
 .dc-stage { position: relative; flex: 1; display: flex; min-width: 0; }
-.dc-dock { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: 2px; padding: 4px;
+.dc-dock { position: absolute; left: calc((100% - var(--dc-covered, 0px)) / 2); bottom: 16px; transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: 2px; padding: 4px;
   border-radius: 12px; background: var(--dc-surface); border: 1px solid var(--dc-border); box-shadow: 0 1px 2px rgba(0,0,0,.2), 0 8px 24px rgba(0,0,0,.18); }
 .dc-dock .dc-btn { height: 32px; width: 34px; border-radius: 8px; color: var(--dc-muted); }
 .dc-dock .dc-btn:hover:not(:disabled) { color: var(--dc-fg); }
@@ -65,6 +65,10 @@ export const CANVAS_CSS = `
 .dc-dock .dc-btn[data-tip]::after { top: auto; bottom: calc(100% + 8px); }
 .dc-dock[data-warm] .dc-btn[data-tip]:hover::after { transition-delay: 0s; transition-duration: 0s; }
 .dc-unloaded .dc-dock { opacity: .5; }
+.dc-dock-away .dc-dock { opacity: 0; pointer-events: none; }
+.dc-head-zoom[hidden] { display: none; }
+.dc-dock[data-compact] .dc-zoom, .dc-dock[data-compact] .dc-guides-sep, .dc-dock[data-compact] .dc-guides { display: none; }
+.dc-dock[data-compact="2"] [data-tool="hand"], .dc-dock[data-compact="2"] [data-tool="preview"] { display: none; }
 .dc-spacer { flex: 1; }
 /* Keyboard focus and press feedback. The ring follows Orca's; the press scales the content, so a tooltip stays put. */
 .dc-root :is(button, select, input, summary):not(.dc-menu-pick, .dc-switch input, .dc-input, .dc-textarea, .dc-menu-field, .dc-menu-filter):focus-visible { outline: 2px solid var(--orca-ring, var(--dc-accent)); outline-offset: 1px; }
@@ -173,7 +177,8 @@ export const CANVAS_CSS = `
 .dc-btn.dc-primary { transition: background-color 150ms; }
 .dc-item.dc-flash { animation: dc-flash 600ms ease-out; }
 @keyframes dc-flash { from { box-shadow: 0 0 0 2px color-mix(in srgb, var(--dc-accent) 35%, transparent); } to { box-shadow: 0 0 0 2px transparent; } }
-@media (prefers-reduced-motion: reduce) { .dc-item.dc-flash, .dc-dot { animation: none; } }
+[data-round].dc-round-flash { animation: dc-flash 900ms ease-out; border-radius: var(--dc-radius); }
+@media (prefers-reduced-motion: reduce) { .dc-item.dc-flash, .dc-dot, [data-round].dc-round-flash { animation: none; } [data-round].dc-round-flash { box-shadow: 0 0 0 2px color-mix(in srgb, var(--dc-accent) 35%, transparent); } }
 .dc-body { position: relative; flex: 1; display: flex; min-height: 0; }
 .dc-viewport { position: relative; flex: 1; overflow: hidden; cursor: default; touch-action: none;
   background-color: var(--dc-bg);
@@ -260,7 +265,7 @@ export const CANVAS_CSS = `
   border: 1px dashed var(--dc-border); color: var(--dc-muted); text-align: center; }
 .dc-waiting-alone .dc-skel { aspect-ratio: 16 / 10; padding: 24px; }
 .dc-skel .dc-dot { flex: none; }
-.dc-none .dc-side, .dc-none .dc-chip, .dc-none .dc-toolbar > .dc-btn { display: none; }
+.dc-none .dc-side, .dc-none .dc-chip, .dc-none .dc-toolbar > .dc-btn, .dc-none .dc-dock .dc-zoom { display: none; }
 .dc-unloaded .dc-dock { pointer-events: none; }
 .dc-waiting.dc-waiting-slow { pointer-events: auto; z-index: 3; }
 .dc-waiting-slow .dc-skel { flex-wrap: wrap; }
@@ -297,8 +302,8 @@ export const CANVAS_CSS = `
   overflow: hidden; transition: width 200ms var(--dc-ease-drawer), border-color 200ms; }
 .dc-side.dc-closed { width: 0; border-left-color: transparent; }
 .dc-side-inner { flex: 1; min-height: 0; width: clamp(240px, 32cqi, 320px); display: flex; flex-direction: column; }
-/* Narrow editors: the panel floats over the canvas instead of squeezing it, and the labelled buttons shrink to icons. */
-@container (max-width: 640px) {
+/* The panel docks beside the canvas (pushing it) down to 480px; only below that does it float over the canvas. */
+@container (max-width: 480px) {
   .dc-side { position: absolute; right: 0; top: 0; bottom: 0; width: min(300px, 100%); z-index: 15; box-shadow: -8px 0 24px rgba(0,0,0,.18); }
   .dc-side.dc-closed { box-shadow: none; }
   .dc-side-inner { width: min(300px, 100cqi); }

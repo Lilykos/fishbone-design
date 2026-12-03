@@ -1096,3 +1096,107 @@ test('sendUnsent does nothing for a design with nothing unsent, or one that is g
     unmount(d)
   }
 })
+
+// ---- QA5 batch M: the canvas at Orca's real width ----
+
+/** happy-dom has no container queries: this stands in for `.dc-side` floating over the canvas at a narrow editor. */
+const floatSide = (c: Mounted) => ((c.$('.dc-side') as HTMLElement).style.position = 'absolute')
+
+test('P1: a floating side panel is reserved by Fit and the dock centres in the part still visible', async () => {
+  const c = await mount()
+  await c.settle(100)
+  const side = c.$('.dc-side') as HTMLElement
+  const stage = c.$('.dc-stage') as HTMLElement
+  if (!side.classList.contains('dc-closed')) click(c.byName('Side panel'))
+  press(c, c.root, '0')
+  await c.settle(400)
+  const full = parseInt(zoom(c)!)
+  assert.equal(stage.style.getPropertyValue('--dc-covered'), '0px')
+  floatSide(c)
+  click(c.byName('Side panel'))
+  assert.equal(stage.style.getPropertyValue('--dc-covered'), '300px', 'the dock is centred in what the panel leaves')
+  press(c, c.root, '0')
+  await c.settle(400)
+  assert.ok(parseInt(zoom(c)!) < full, `Fit reserves the panel: ${full}% → ${zoom(c)}`)
+})
+
+test('P1: a press on the canvas keeps a floating panel while a comment popover is open', async () => {
+  const c = await mount()
+  await c.settle(100)
+  floatSide(c)
+  const side = c.$('.dc-side')!
+  if (side.classList.contains('dc-closed')) click(c.byName('Side panel'))
+  pick(c)
+  const down = () => c.$('.dc-viewport')!.dispatchEvent(new c.dom.win.MouseEvent('pointerdown', { bubbles: true, button: 0 }) as unknown as Event)
+  down()
+  assert.ok(!side.classList.contains('dc-closed'), 'the popover holds the panel open')
+  press(c, c.root, 'Escape')
+  assert.equal(popoverNode(c), null)
+  down()
+  assert.ok(side.classList.contains('dc-closed'), 'with no popover a press on the canvas puts the panel away')
+})
+
+test('P3: with no designs the header still names "New design" and the stale zoom readout is gone', async () => {
+  const c = await mount()
+  c.fake.api.listDesigns = async () => ({ initialized: true, designs: [], version: 'empty' })
+  c.handle.refresh([], true)
+  await c.settle(60)
+  const picker = c.$('.dc-picker') as HTMLElement
+  assert.equal(picker.hidden, false)
+  assert.equal(picker.textContent!.trim(), 'New design')
+  click(picker)
+  assert.ok(c.$('[data-testid="design-canvas-new"]'), 'it opens the brief card')
+})
+
+test('P9: History with the Review tab already showing flashes the latest round', async () => {
+  const sent = sentOne(1, 'Sent one')
+  const c = await mount({ comments: [sent], rounds: { notSent: [], rounds: [{ n: 1, sentAt: Date.now(), request: null, comments: [sent] }] }, tweaks: [] })
+  click(c.byName('History'))
+  const round = c.$('[data-round="1"]')!
+  round.classList.remove('dc-round-flash')
+  click(c.byName('History'))
+  assert.ok(round.classList.contains('dc-round-flash'))
+})
+
+test('M2: the dock drops guides and zoom first, then Hand and Preview, and never draws over the panel', async () => {
+  const c = await mount()
+  await c.settle(100)
+  const dock = c.$('.dc-dock') as HTMLElement
+  const viewportEl = c.$('.dc-viewport') as HTMLElement
+  const widths = [330, 260, 200]
+  Object.defineProperty(dock, 'offsetWidth', { configurable: true, get: () => widths[Number(dock.dataset.compact ?? 0)] })
+  floatSide(c)
+  const side = c.$('.dc-side')!
+  if (!side.classList.contains('dc-closed')) click(c.byName('Side panel'))
+  const open = () => { if (!side.classList.contains('dc-closed')) click(c.byName('Side panel')); click(c.byName('Side panel')) }
+  Object.defineProperty(viewportEl, 'clientWidth', { configurable: true, get: () => 620 })
+  open()
+  assert.equal(dock.dataset.compact, '1', 'room 304: guides and zoom readout go')
+  Object.defineProperty(viewportEl, 'clientWidth', { configurable: true, get: () => 560 })
+  open()
+  assert.equal(dock.dataset.compact, '2', 'room 244: Hand and Preview go too')
+  assert.ok(!c.root.classList.contains('dc-dock-away'))
+  // M3: below that the dock gives way to the header's zoom buttons.
+  Object.defineProperty(viewportEl, 'clientWidth', { configurable: true, get: () => 420 })
+  open()
+  assert.ok(c.root.classList.contains('dc-dock-away'))
+  const head = c.byName('Zoom in')
+  assert.equal(head.hidden, false)
+  const before = zoom(c)
+  click(head)
+  assert.ok(parseInt(zoom(c)!) > parseInt(before!), `${before} → ${zoom(c)}`)
+})
+
+test('M2: opening a floating panel at the last Fit fits the design to what is left', async () => {
+  const c = await mount()
+  await c.settle(100)
+  floatSide(c)
+  const side = c.$('.dc-side')!
+  if (!side.classList.contains('dc-closed')) click(c.byName('Side panel'))
+  press(c, c.root, '0')
+  await c.settle(400)
+  const full = parseInt(zoom(c)!)
+  click(c.byName('Side panel'))
+  await c.settle(400)
+  assert.ok(parseInt(zoom(c)!) < full, `${full}% → ${zoom(c)}`)
+})

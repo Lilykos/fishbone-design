@@ -194,6 +194,8 @@ interface Board {
   reloading: boolean;
   /** The zoom the label was last fitted at. */
   labelZoom: number;
+  /** The space (badge, grip, room before the next label) the label was fitted in. */
+  labelSpace?: string;
   /** What the label fitted on its own, before the row's shared form was applied. */
   fit?: BoardLabelFit;
   /** A measured page was taller than MAX_PAGE_HEIGHT, so the bottom of it is cut off. */
@@ -357,6 +359,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   picker.addEventListener("click", (event) => {
     event.stopPropagation();
     if (menu) closeMenu();
+    else if ((list?.designs.length ?? 1) === 0) openNewDesign();
     else openMenu();
   });
   const tools: Array<[CanvasMode, HTMLButtonElement]> = [
@@ -374,6 +377,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   zoomLabel.textContent = "100%";
   const zoomIn = button(t("zoomIn"), "plus", () => zoomStep(1), "dc-btn dc-icon");
   const fitButton = button(t("fit"), "fit", () => fitGlide(), "dc-btn dc-icon");
+  // Compact zoom controls for the header, shown when the dock has no room beside the panel.
+  const headZoom = [
+    button(t("zoomOutHead"), "minus", () => zoomStep(-1), "dc-btn dc-icon dc-head-zoom"),
+    button(t("zoomInHead"), "plus", () => zoomStep(1), "dc-btn dc-icon dc-head-zoom"),
+    button(t("fitHead"), "fit", () => fitGlide(), "dc-btn dc-icon dc-head-zoom"),
+  ];
+  for (const node of headZoom) node.hidden = true;
   const guidesButton = button(t("guides"), "grid", () => setGuides(!guides), "dc-btn dc-icon dc-guides");
   const status = el("span", "dc-status");
   // The design's state ("Claude resolved 2 · review"): a later batch fills it through setStatePill; empty it takes no room.
@@ -390,7 +400,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   sideButton.append(sideBadge);
   sideButton.setAttribute("aria-expanded", "false");
   guidesButton.setAttribute("aria-pressed", "false");
-  toolbar.append(picker, statePill, chip, el("span", "dc-spacer"), status, historyButton, moreButton, sideButton);
+  toolbar.append(picker, statePill, chip, el("span", "dc-spacer"), status, ...headZoom, historyButton, moreButton, sideButton);
   const dock = el("div", "dc-dock");
   dock.setAttribute("role", "toolbar");
   dock.setAttribute("aria-label", t("tools"));
@@ -667,6 +677,37 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     return { width: viewport.clientWidth, height: viewport.clientHeight };
   }
 
+  /** The widest the overlaying side panel gets (px); see `.dc-side` in the narrow-editor rule. */
+  const SIDE_OVERLAY_PX = 300;
+
+  /** The width of the canvas the floating side panel hides (0 when it docks beside the canvas or is shut). */
+  function coveredWidth(): number {
+    return sideOverlays() ? Math.min(SIDE_OVERLAY_PX, viewport.clientWidth) : 0;
+  }
+
+  /** The part of the canvas the person can see: Fit, zoom and reveal aim at it, not at what the panel covers. */
+  function visibleSize(): { width: number; height: number } {
+    const size = viewportSize();
+    return { width: Math.max(1, size.width - coveredWidth()), height: size.height };
+  }
+
+  /**
+   * Centres the dock in the visible part of the canvas and keeps it clear of the panel: when it does not fit,
+   * guides and the zoom readout go first, then Hand and Preview; when even that does not fit it gives way to
+   * the header's zoom buttons.
+   */
+  function placeDock(): void {
+    const covered = coveredWidth();
+    stage.style.setProperty("--dc-covered", `${covered}px`);
+    const room = viewport.clientWidth - covered - 16;
+    let level = 0;
+    dock.removeAttribute("data-compact");
+    while (level < 2 && dock.offsetWidth > room) dock.dataset.compact = String(++level);
+    const away = dock.offsetWidth > room;
+    root.classList.toggle("dc-dock-away", away);
+    for (const node of headZoom) node.hidden = !away;
+  }
+
   /** A box inside a board's page, in viewport pixels. */
   function toScreen(boardId: string, rect: { x: number; y: number; width: number; height: number }) {
     const placed = boards.get(boardId)?.placed;
@@ -846,7 +887,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** The Fit button glides; afterwards the view follows the window again, as Fit always did. */
   function fitGlide(): void {
-    const { width, height } = viewportSize();
+    const { width, height } = visibleSize();
     glide(fitView(contentBounds(), width, height - DOCK_RESERVE), 240, () => {
       userMoved = false;
     });
@@ -861,20 +902,20 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   function fit(): void {
     stopGlide();
-    const { width, height } = viewportSize();
+    const { width, height } = visibleSize();
     setView(fitView(contentBounds(), width, height - DOCK_RESERVE), false);
     userMoved = false;
   }
 
   function zoomStep(direction: 1 | -1): void {
     stopGlide();
-    const { width, height } = viewportSize();
+    const { width, height } = visibleSize();
     setView(zoomAt(view, stepZoom(view.zoom, direction), width / 2, height / 2), true);
   }
 
   function zoomTo100(): void {
     stopGlide();
-    const { width, height } = viewportSize();
+    const { width, height } = visibleSize();
     setView(zoomAt(view, 1, width / 2, height / 2), true);
   }
 
@@ -983,7 +1024,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** Fits every label, then once more where a row's shared form changed. */
   function labelAll(measure = labelMeasurer(), onlyStale = false): void {
-    for (const board of boards.values()) if (!onlyStale || board.labelZoom !== view.zoom) boardLabel(board, measure);
+    // Stale = fitted at another zoom, or in another space (a neighbour moved, a badge or the grip came): the form follows the layout, not when it was last measured.
+    for (const board of boards.values()) if (!onlyStale || board.labelZoom !== view.zoom || board.labelSpace !== labelSpaceKey(board)) boardLabel(board, measure);
     const rows = new Map<number, BoardLabelFit[]>();
     for (const board of boards.values()) {
       if (!board.fit) continue;
@@ -999,6 +1041,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
     for (const key of [...rowCaps.keys()]) if (!rows.has(key)) rowCaps.delete(key);
     for (const board of boards.values()) if (changed.has(rowOf(board))) boardLabel(board, measure);
+  }
+
+  /** What a label's width depends on besides its text, in one string. */
+  function labelSpaceKey(board: Board): string {
+    const reserved = (board.tweakCounts ? BADGE_SPACE : 0) + (mode === "move" ? GRIP_SPACE : 0) + (changedBoards.has(board.view.id) ? CHANGED_SPACE : 0);
+    return `${reserved}|${labelRoom(board.view.width * view.zoom, nextLabelPx(placedNow(), board.view.id, view.zoom))}`;
   }
 
   function boardLabel(board: Board, measure = labelMeasurer()): void {
@@ -1072,6 +1120,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     nodes.size.hidden = !showSize;
     nodes.size.textContent = size;
     board.labelZoom = view.zoom;
+    board.labelSpace = labelSpaceKey(board);
   }
 
   async function reloadBoard(board: Board): Promise<void> {
@@ -1283,7 +1332,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const board = boards.get(boardId);
     if (!board?.placed) return;
     highlightBoard(boardId);
-    const { width, height } = viewportSize();
+    const { width, height } = visibleSize();
     const top = { ...board.placed, height: Math.min(board.placed.height, height / view.zoom) };
     glide(centerOn(view, top, width, height - DOCK_RESERVE - 48));
   }
@@ -1292,11 +1341,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   function zoomToBoard(boardId: string): void {
     const board = boards.get(boardId);
     if (!board?.placed) return;
-    const size = viewportSize();
-    // A side panel floating over the canvas (narrow editors) hides its width of the viewport.
-    const covered = !side.classList.contains("dc-closed") && win?.getComputedStyle(side).position === "absolute" ? side.getBoundingClientRect().width : 0;
-    const width = Math.max(1, size.width - covered);
-    const height = size.height;
+    const { width, height } = visibleSize();
     const { x, y, width: w, height: h } = board.placed;
     // The margin leaves room for the label (and a group heading) above the board.
     glide(fitView({ x, y: y - LABEL_HEIGHT, width: w, height: h + LABEL_HEIGHT }, width, height, 72));
@@ -1549,7 +1594,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       return;
     }
     if (!board.placed) return;
-    const { width, height } = viewportSize();
+    const { width, height } = visibleSize();
     const rect = comment.anchor.rect;
     const target = { x: board.placed.x + rect.x, y: board.placed.y + rect.y, width: rect.width, height: rect.height };
     // A popover already open would sweep across the canvas with the glide, so it closes first, unless
@@ -1976,7 +2021,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** Entering Preview with the whole design under 50%: glide to the board under the pointer, else the first board. */
   function previewZoom(): void {
-    const { width, height } = viewportSize();
+    const { width, height } = visibleSize();
     if (view.zoom >= 0.5 || fitView(contentBounds(), width, height - DOCK_RESERVE).zoom >= 0.5) return;
     let target: Board | undefined;
     if (pointer) {
@@ -1998,6 +2043,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       unseen.clear();
       renderSide();
     }
+    // Still at the last Fit: the design follows the visible area (a docked panel resizes the canvas, a floating one covers it).
+    const wasOpen = sideOpen();
+    const refit = !userMoved && (tab !== null) !== wasOpen && [...boards.values()].some((board) => board.placed);
     // Closed, the panel slides shut and is inert: its controls can take no focus or clicks while hidden.
     side.classList.toggle("dc-closed", tab === null);
     side.toggleAttribute("inert", tab === null);
@@ -2008,6 +2056,16 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     tweaksTab.classList.toggle("dc-on", sideTab === "tweaks");
     sideButton.classList.toggle("dc-on", tab !== null);
     sideButton.setAttribute("aria-expanded", String(tab !== null));
+    placeDock();
+    if (refit) {
+      if (sideOverlays() || (!sideOpen() && win?.getComputedStyle(side).position === "absolute")) fitGlide();
+      else {
+        // Docked: the canvas resizes over the panel's slide, and each resize re-fits.
+        fitFollows = true;
+        if (fitFollowsTimer) clearTimeout(fitFollowsTimer);
+        fitFollowsTimer = setTimeout(() => (fitFollows = false), 400);
+      }
+    }
     sendTweakScan();
   }
 
@@ -2713,7 +2771,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const loaded = !!design?.manifest;
     for (const [, node] of tools) node.disabled = !loaded;
     renderChip();
-    for (const node of [zoomOut, zoomLabel, zoomIn, fitButton, guidesButton]) node.disabled = !loaded;
+    for (const node of [zoomOut, zoomLabel, zoomIn, fitButton, guidesButton, ...headZoom]) node.disabled = !loaded;
     root.classList.toggle("dc-unloaded", !loaded);
     // A disabled Comment button must not stay marked on.
     if (!loaded && mode !== "move") setMode("move");
@@ -2852,10 +2910,18 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       toast(t("historyEmpty"));
       return;
     }
+    const wasOpen = sideOpen() && sideTab === "comments";
     setSide("comments");
     const first = sideList.querySelector<HTMLElement>("[data-round]");
     first?.scrollIntoView?.({ block: "start" });
     first?.focus?.({ preventScroll: true });
+    // Already on screen: a brief highlight shows where it is, instead of nothing visibly happening.
+    if (wasOpen && first) {
+      first.classList.remove("dc-round-flash");
+      void first.offsetWidth;
+      first.classList.add("dc-round-flash");
+      win?.setTimeout(() => first.classList.remove("dc-round-flash"), 1000);
+    }
   }
 
   /**
@@ -2902,7 +2968,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const current = designs.find((summary) => summary.slug === slug);
     pickerLabel.textContent = current ? (current.error ? `${current.slug} ⚠` : current.title) : "";
     picker.title = current ? (current.error ? `${current.slug}: ${t("designHasError")}` : current.title) : "";
-    picker.hidden = designs.length === 0;
+    // With no designs the title reads "New design" and opens the brief card, as the empty canvas draws it.
+    if (designs.length === 0) pickerLabel.textContent = t("newDesign");
     renderChip();
     if (menu) renderMenu();
   }
@@ -4001,7 +4068,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   doc.addEventListener("pointerdown", closeMenuOutside, true);
   // A press on the canvas puts away a side panel that floats over it.
   viewport.addEventListener("pointerdown", () => {
-    if (sideOverlays()) userSide(null);
+    // Never while a comment is being written or read: the panel stays until the popover is done with.
+    if (sideOverlays() && !popover) userSide(null);
   }, true);
   win.addEventListener("blur", closeMenu);
   // A slider dragged past its row keeps the outlines until it is let go.
@@ -4033,15 +4101,19 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   // Orca: UP re-fit on every resize, so opening the side panel changed the zoom. Once a design is
   // on screen, a resize keeps the zoom and the point at the centre.
   let lastSize = viewportSize();
+  let fitFollows = false;
+  let fitFollowsTimer: ReturnType<typeof setTimeout> | null = null;
   const resizeObserver = new win.ResizeObserver(() => {
     stopGlide();
     const size = viewportSize();
     const shown = [...boards.values()].some((board) => board.placed);
-    if (shown && (lastSize.width > 0 || lastSize.height > 0)) {
+    if (shown && fitFollows) fit();
+    else if (shown && (lastSize.width > 0 || lastSize.height > 0)) {
       setView(keepCentered(view, contentBounds(), lastSize, size), true);
     } else if (!userMoved) fit();
     else positionPopover();
     lastSize = size;
+    placeDock();
     syncZoomFlags();
   });
   resizeObserver.observe(viewport);
