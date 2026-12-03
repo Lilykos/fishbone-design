@@ -1059,3 +1059,26 @@ test('opening the Review tab clears the Claude resolved pill; a failed opened is
   await c.settle(1700)
   assert.ok(c.fake.called('opened').length >= 3, 'the failed call was retried')
 })
+
+test('sendUnsent (the panel\'s Send) opens the send flow for the comments not sent yet', async () => {
+  const c = await mount()
+  await c.handle.sendUnsent('landing')
+  const sends = c.fake.called('sendToAgent')
+  assert.equal(sends.length, 1)
+  assert.equal(sends[0]!.args[1], 'comments')
+  assert.match(String(sends[0]!.args[0]), /Make the title bigger/)
+})
+
+test('sendUnsent does nothing for a design with nothing unsent, or one that is gone', async () => {
+  const c = await mount({ comments: [makeComment(1, 'sent', 'Use the brand color'), makeComment(2, 'resolved', 'Fix the typo')] })
+  await c.handle.sendUnsent('landing')
+  assert.equal(c.fake.called('sendToAgent').length, 0)
+  const d = await mountFake(Window, {})
+  try {
+    await d.handle.sendUnsent('no-such-design')
+    assert.equal(d.fake.called('sendToAgent').length, 0)
+    assert.equal(d.$('.dc-picker')!.textContent!.trim(), 'Landing page', 'the design shown stays')
+  } finally {
+    unmount(d)
+  }
+})

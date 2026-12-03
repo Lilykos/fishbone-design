@@ -1,0 +1,283 @@
+// The composer: what should it be, how finished, and who draws it. It is the panel's "+ New" screen and,
+// under the explanation, the first-run screen. Starting a design and importing one live here.
+import { CHUNK } from "../shared/protocol";
+import { describeFailure } from "../editor/errors";
+import { t } from "../editor/i18n";
+import { newDesignPrompt } from "../shared/prompts";
+import { KIND_PLACEHOLDER_KEY, promptKind, START_KINDS, type StartKind } from "../shared/kinds";
+import type { Settings } from "../shared/settings";
+import { agentLabel, agentMark, el, fileToBase64, icon } from "./home-dom";
+
+type Request = (name: string, input: unknown, options?: { timeoutMs: number }) => Promise<any>;
+
+export interface ComposerDeps {
+  request: Request;
+  settings(): Settings;
+  /** The workspace the picker shows; null until one is chosen. */
+  workspace(): string | null;
+  workspaceCount(): number;
+  /** The slugs the chosen workspace has now: the canvas jumps to the one that appears. */
+  knownSlugs(ws: string): string[];
+  /** The agent has the request. */
+  started(info: { ws: string; brief: string; known: string[]; agent: string }): void;
+  /** A design was imported: the list should be read again. */
+  imported(): Promise<void>;
+}
+
+export interface Composer {
+  node: HTMLElement;
+  focus(): void;
+  /** Re-reads what depends on the chosen workspace and the settings. */
+  workspaceChanged(): void;
+  settingsChanged(): void;
+  importZip(file: File | null): Promise<void>;
+  say(text: string): void;
+  fail(text: string): void;
+}
+
+const KIND_BLURB: Record<StartKind, string> = { wireframe: "kindBlurb_wireframe", prototype: "kindBlurb_prototype", other: "kindBlurb_other" };
+const KIND_TITLE: Record<StartKind, string> = { wireframe: "kind_wireframe", prototype: "highFidelity", other: "kind_other" };
+const isMac = (): boolean => /Mac|iPhone|iPad/i.test(typeof navigator === "undefined" ? "" : navigator.platform || navigator.userAgent || "");
+
+export function createComposer(deps: ComposerDeps): Composer {
+  const node = el("div", "composer");
+  let kind: StartKind = deps.settings().startKind;
+  let kindTouched = false;
+
+  // ---- What should it be? ----
+  const briefField = el("div", "f");
+  const brief = el("textarea");
+  brief.id = "f-brief";
+  brief.placeholder = t(KIND_PLACEHOLDER_KEY[kind]);
+  const briefLabel = el("label", "", t("panelWhat"));
+  briefLabel.htmlFor = brief.id;
+  briefField.append(briefLabel, brief);
+
+  // ---- How finished? ----
+  const kindField = el("fieldset", "f");
+  kindField.append(el("legend", "", t("panelHow")));
+  const kinds = el("div", "kinds");
+  const radios = new Map<StartKind, HTMLInputElement>();
+  for (const value of START_KINDS) {
+    const label = el("label", `kind${value === "other" ? " wide" : ""}`);
+    const input = el("input");
+    input.type = "radio";
+    input.name = "kind";
+    input.value = value;
+    input.addEventListener("change", () => {
+      kind = value;
+      kindTouched = true;
+      brief.placeholder = t(KIND_PLACEHOLDER_KEY[value]);
+    });
+    radios.set(value, input);
+    label.append(input, el("b", "", t(KIND_TITLE[value])), el("span", "", t(KIND_BLURB[value])));
+    kinds.append(label);
+  }
+  kindField.append(kinds);
+  const syncKind = (): void => {
+    for (const [value, input] of radios) input.checked = value === kind;
+    brief.placeholder = t(KIND_PLACEHOLDER_KEY[kind]);
+  };
+
+  // ---- Who draws it, and go ----
+  const agentSelect = el("select");
+  agentSelect.id = "f-agent";
+  agentSelect.setAttribute("aria-label", t("panelSendTo"));
+  const agentChip = el("label", "agent");
+  const agentText = el("span", "label");
+  agentChip.append(el("span", "mark"), agentText);
+  agentChip.insertAdjacentHTML("beforeend", icon("chevronDown", 12));
+  agentChip.append(agentSelect);
+  const create = el("button", "btn pri");
+  create.type = "button";
+  const createText = el("span", "", t("create"));
+  const keys = el("span", "keys", isMac() ? "⌘↵" : "Ctrl+↵");
+  keys.setAttribute("aria-hidden", "true");
+  create.append(createText, keys);
+  create.title = t("panelCreateHint");
+  const go = el("div", "gorow");
+  go.append(el("span", "lead", t("panelSendTo")), agentChip, el("span", "sp"), create);
+  const wsHint = el("div", "hint hint-ws");
+  const message = el("div", "error");
+  message.setAttribute("role", "alert");
+  // A success note (an import's title) that clears itself after a few seconds.
+  const note = el("div", "hint empty-line");
+  note.setAttribute("role", "status");
+  let noteTimer: ReturnType<typeof setTimeout> | null = null;
+  function say(text: string): void {
+    note.textContent = text;
+    if (noteTimer) clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => (note.textContent = ""), 3000);
+    (noteTimer as { unref?: () => void }).unref?.();
+  }
+
+  const importButton = el("button", "link", t("importDesign"));
+  importButton.type = "button";
+  const alt = el("div", "alt");
+  alt.append(`${t("panelImportLead")} `, importButton);
+  const picker = el("input");
+  picker.type = "file";
+  picker.accept = ".zip,application/zip";
+  picker.style.display = "none";
+  node.append(briefField, kindField, wsHint, go, message, alt, note, picker);
+
+  // A running agent in the chosen workspace, when there is exactly one: the default way to send.
+  let running: { terminalId: string; title: string; agent: string | null } | null = null;
+  let agentChoice: string | null = null;
+  let agentsFor = "";
+  const optionLabel = (value: string): string => (value === "running" && running ? running.title : value ? agentLabel(value) : t("panelChooseAgent"));
+  function syncAgentChip(): void {
+    const value = agentSelect.value;
+    agentText.textContent = optionLabel(value);
+    agentChip.title = agentSelect.selectedOptions[0]?.text ?? "";
+    const mark = agentChip.querySelector(".mark")!;
+    mark.innerHTML = value === "" ? "" : agentMark(value === "running" ? running?.agent : value);
+  }
+  function renderAgents(): void {
+    const { defaultAgent } = deps.settings();
+    agentSelect.textContent = "";
+    if (running) agentSelect.append(new Option(t("panelRunning", { title: running.title }), "running"));
+    // The default agent from Settings comes first among the new ones; "ask each time" starts on a blank choice instead.
+    if (defaultAgent === "ask" && !running && !agentChoice) {
+      const blank = new Option(t("panelChooseAgent"), "");
+      blank.disabled = true;
+      agentSelect.append(blank);
+    }
+    const preferred: string[] = defaultAgent === "ask" ? [] : [defaultAgent];
+    for (const agent of [...preferred, ...["claude", "codex", "gemini", "opencode"].filter((each) => !preferred.includes(each))]) {
+      agentSelect.append(new Option(t("panelNewAgent", { agent: agentLabel(agent) }), agent));
+    }
+    const options = Array.from(agentSelect.options, (option) => option.value);
+    agentSelect.value = agentChoice && options.includes(agentChoice) ? agentChoice : options[0]!;
+    syncAgentChip();
+  }
+  agentSelect.addEventListener("change", () => {
+    agentChoice = agentSelect.value;
+    syncActions();
+    syncAgentChip();
+  });
+  async function loadAgents(): Promise<void> {
+    const ws = deps.workspace() ?? "";
+    agentsFor = ws;
+    let next: typeof running = null;
+    if (ws) {
+      try {
+        const { rows } = await deps.request("dc.agents", { ws });
+        if (rows.length === 1 && rows[0].terminalId) next = { terminalId: rows[0].terminalId, title: rows[0].title ?? rows[0].agent ?? "agent", agent: rows[0].agent ?? null };
+      } catch {
+        // No list: the person can still start a new agent.
+      }
+    }
+    if ((deps.workspace() ?? "") !== ws) return;
+    running = next;
+    renderAgents();
+  }
+
+  // No workspace is ever picked for the person, unless it is the only one. Until one is chosen, Create and Import stay disabled;
+  // Create also waits for a brief with text in it.
+  let starting = false;
+  function syncActions(): void {
+    const ws = deps.workspace();
+    create.disabled = starting || !ws || !agentSelect.value || !brief.value.trim();
+    importButton.disabled = !ws;
+    create.setAttribute("aria-busy", String(starting));
+    wsHint.textContent = deps.workspaceCount() === 0 ? t("panelNoWorkspace") : !ws ? t("panelChooseWorkspace") : "";
+    wsHint.hidden = !wsHint.textContent;
+  }
+
+  async function startDesign(): Promise<void> {
+    const text = brief.value.trim();
+    const ws = deps.workspace();
+    if (!text || !ws || starting) return;
+    const choice = agentSelect.value;
+    starting = true;
+    createText.textContent = choice === "running" ? t("panelSending") : t("panelStarting", { agent: agentLabel(choice) });
+    syncActions();
+    message.textContent = "";
+    const known = deps.knownSlugs(ws);
+    try {
+      await orca.storage.set("home:lastWs", ws);
+      if (choice === "running" && running) {
+        await deps.request("dc.init", { ws });
+        await deps.request("dc.send", { ws, kind: "new", text: newDesignPrompt(text, promptKind(kind)), terminalId: running.terminalId }, { timeoutMs: 120000 });
+      } else {
+        await deps.request("dc.start", { ws, brief: text, ...(promptKind(kind) ? { kind: promptKind(kind) } : {}), agent: choice }, { timeoutMs: 120000 });
+      }
+      // Written only once the agent has the request, so a failed start never leaves a stale "waiting" behind.
+      // With "Open the canvas on create" off, the canvas isn't opened, so it has nothing to expect either.
+      if (deps.settings().openCanvasOnCreate) {
+        await orca.storage.set(`expectNew:${ws}`, known);
+        await orca.storage.set(`expectBrief:${ws}`, text);
+        await deps.request("dc.openCanvas", { ws });
+      }
+      brief.value = "";
+      deps.started({ ws, brief: text, known, agent: optionLabel(choice) });
+    } catch (error) {
+      await orca.storage.delete(`expectNew:${ws}`).catch(() => {});
+      await orca.storage.delete(`expectBrief:${ws}`).catch(() => {});
+      message.textContent = describeFailure(error);
+    } finally {
+      starting = false;
+      createText.textContent = t("create");
+      syncActions();
+    }
+  }
+  create.addEventListener("click", () => void startDesign());
+  brief.addEventListener("input", syncActions);
+  brief.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      void startDesign();
+    }
+  });
+
+  async function importZip(file: File | null): Promise<void> {
+    const ws = deps.workspace();
+    if (!file) return;
+    if (!ws) {
+      message.textContent = t("chooseWorkspaceFirst");
+      return;
+    }
+    message.textContent = "";
+    try {
+      await orca.storage.set("home:lastWs", ws);
+      const base64 = await fileToBase64(file);
+      const { id } = await deps.request("dc.import.begin", { ws });
+      for (let at = 0; at < base64.length; at += CHUNK) await deps.request("dc.import.part", { ws, id, part: base64.slice(at, at + CHUNK) });
+      const result = await deps.request("dc.import.commit", { ws, id }, { timeoutMs: 120000 });
+      await deps.request("dc.open", { ws, slug: result.slug });
+      say(result.kept?.length ? t("designImportedKept", { title: result.title, files: result.kept.join(", ") }) : t("designImported", { title: result.title }));
+      await deps.imported();
+    } catch (error) {
+      message.textContent = describeFailure(error);
+    }
+  }
+  picker.addEventListener("change", () => void importZip(picker.files?.[0] ?? null));
+  importButton.addEventListener("click", () => picker.click());
+
+  syncKind();
+  renderAgents();
+  syncActions();
+
+  return {
+    node,
+    focus: () => brief.focus(),
+    workspaceChanged() {
+      syncActions();
+      // The agents are listed again only when the chosen workspace is not the one they were listed for.
+      if ((deps.workspace() ?? "") !== agentsFor) void loadAgents();
+    },
+    settingsChanged() {
+      // The kind the settings name is the one the person starts on, until they pick one here.
+      if (!kindTouched) {
+        kind = deps.settings().startKind;
+        syncKind();
+      }
+      renderAgents();
+      syncActions();
+    },
+    importZip,
+    say,
+    fail: (text) => (message.textContent = text),
+  };
+}

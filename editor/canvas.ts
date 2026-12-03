@@ -148,6 +148,8 @@ export interface CanvasHandle {
   refresh(slugs: readonly string[], list: boolean): void;
   /** Shows this design. */
   select(slug: string): void;
+  /** Shows this design and, once it has loaded, opens the send flow for its comments not sent yet (nothing when there are none). */
+  sendUnsent(slug: string): Promise<void>;
   /** Shows the next design that appears beside `known`, as after asking the agent for one. */
   expectNew(known: readonly string[], brief?: string): void;
   destroy(): void;
@@ -4220,6 +4222,16 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     select(next) {
       setExpecting(null);
       void selectDesign(next);
+    },
+    async sendUnsent(next) {
+      // A design that is gone isn't shown for this.
+      if (list && !list.designs.some((summary) => summary.slug === next)) return;
+      setExpecting(null);
+      // A design already shown is read again, so comments added a moment ago count.
+      if (next === slug && design) await loadDesign();
+      else await selectDesign(next);
+      if (destroyed || slug !== next || pending().length === 0) return;
+      await sendComments();
     },
     expectNew(known, brief) {
       setExpecting(new Set(known), brief);

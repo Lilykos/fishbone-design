@@ -40,7 +40,7 @@ Designs made with the Paseo plugin must open unchanged.
 | Polling for changes | `fs.watch` in the worker, then `panels.post("dc.changed")`, debounced 150 ms, ignoring dotfiles |
 | Send message to the agent | Write `.requests/<ts>-<kind>.md`, then `terminal.sendText` with one line: `Read design/<slug>/.requests/<file> and do what it asks.` and Enter |
 | Agent tools (`design_create`, …) | `node design/.canvas/dc.mjs <cmd>`, described in the README |
-| Home screen (sidebar) | HTML sidebar panel `home`: recent designs from all workspaces with live thumbnails, and a new-design composer |
+| Home screen (sidebar) | HTML sidebar panel `home`: an inbox of designs (needs you, working, all, other workspaces) with live thumbnails, a status banner, a settings menu and a new-design composer |
 | Command Center, `/canvas` | Palette commands `Orcanvas: Open canvas` and `Orcanvas: New design…`, plus a keybinding |
 | Design pill above the composer | None (Orca has no composer pills). The status bar item `Design` opens the canvas |
 

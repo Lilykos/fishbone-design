@@ -1,0 +1,97 @@
+// The settings menu under the gear: it shows the settings, writes them through settings.set, and works from the
+// keyboard. One panel is loaded for the whole file (see test-home.ts), so these tests run in order.
+import { Window } from 'happy-dom'
+import { assert, test } from 'orca/testing'
+import { design, loadHome, type Home } from './test-home.ts'
+
+let loaded: Promise<Home> | undefined
+const panel = () => (loaded ??= loadHome(Window, { designs: [design('landing', 'Landing page')], focused: 'w1' }))
+const gear = (home: Home) => home.$('.top .ib') as HTMLButtonElement
+const menu = (home: Home) => home.$('.menu') as HTMLElement
+const items = (home: Home) => home.$$('.menu [role^="menuitem"]')
+const named = (home: Home, text: string) => items(home).find((item) => item.textContent!.startsWith(text))!
+const key = (home: Home, node: Element, name: string) => node.dispatchEvent(new home.dom.win.KeyboardEvent('keydown', { key: name, bubbles: true }) as unknown as Event)
+
+test('the gear opens the menu with the settings, and says where else they are', async () => {
+  const home = await panel()
+  assert.equal(home.$('.menu')!.parentElement!.hidden, true, 'closed at first')
+  gear(home).click()
+  assert.equal(home.$('.menu')!.parentElement!.hidden, false)
+  assert.equal(gear(home).getAttribute('aria-expanded'), 'true')
+  assert.deepEqual(home.$$('.menu h3').map((h) => h.textContent), ['New designs', 'Review', 'Notify me when Claude', 'This list'])
+  assert.equal(named(home, 'Drawn by').querySelector('.r')!.textContent, 'Claude')
+  assert.equal(named(home, 'Start as').querySelector('.r')!.textContent, 'High fidelity')
+  assert.equal(named(home, 'Open the canvas on create').getAttribute('aria-checked'), 'true')
+  assert.equal(named(home, 'Show designs as a grid').getAttribute('aria-checked'), 'false')
+  assert.equal(home.$('.mfoot')!.textContent, 'Also in Orca Settings › Plugins › Orcanvas')
+})
+
+test('the first row has focus, and the arrow keys move through the rows', async () => {
+  const home = await panel()
+  assert.equal(home.dom.document.activeElement, items(home)[0])
+  key(home, menu(home), 'ArrowDown')
+  assert.equal(home.dom.document.activeElement, items(home)[1])
+  key(home, menu(home), 'ArrowUp')
+  key(home, menu(home), 'ArrowUp')
+  assert.equal(home.dom.document.activeElement, items(home).at(-1), 'it wraps')
+})
+
+test('a check writes its setting, and the menu shows the new value', async () => {
+  const home = await panel()
+  named(home, 'Open the canvas on create').click()
+  assert.deepEqual(home.settingWrites, [['openCanvasOnCreate', false]])
+  assert.equal(named(home, 'Open the canvas on create').getAttribute('aria-checked'), 'false')
+  named(home, 'Show designs as a grid').click()
+  assert.deepEqual(home.settingWrites.at(-1), ['designsList', 'grid'])
+  assert.equal(home.$$('section[aria-label="All designs"] .grid').length, 1, 'the list follows')
+  named(home, 'Show designs as a grid').click()
+  named(home, 'Open the canvas on create').click()
+})
+
+test('Drawn by and Start as open their choices in place', async () => {
+  const home = await panel()
+  named(home, 'Drawn by').click()
+  assert.equal(named(home, 'Drawn by').getAttribute('aria-expanded'), 'true')
+  assert.deepEqual(home.$$('.menu .opt').map((o) => o.textContent), ['Claude', 'Codex', 'Ask each time'])
+  named(home, 'Codex').click()
+  assert.deepEqual(home.settingWrites.at(-1), ['defaultAgent', 'codex'])
+  assert.equal(named(home, 'Drawn by').querySelector('.r')!.textContent, 'Codex')
+  assert.equal(home.$$('.menu h3')[2]!.textContent, 'Notify me when Codex')
+  named(home, 'Drawn by').click()
+  assert.equal(home.$$('.menu .opt').length, 0)
+  named(home, 'Start as').click()
+  assert.deepEqual(home.$$('.menu .opt').map((o) => o.textContent), ['Wireframe', 'High fidelity', 'Other'])
+  named(home, 'Wireframe').click()
+  assert.deepEqual(home.settingWrites.at(-1), ['startKind', 'wireframe'])
+  named(home, 'Start as').click()
+})
+
+test('the pin colours are four swatches, one checked', async () => {
+  const home = await panel()
+  const swatches = home.$$('.menu .sw')
+  assert.deepEqual(swatches.map((s) => s.getAttribute('aria-label')), ['Terracotta', 'Violet', 'Magenta', 'Graphite'])
+  assert.deepEqual(swatches.map((s) => s.getAttribute('aria-checked')), ['true', 'false', 'false', 'false'])
+  swatches[1]!.click()
+  assert.deepEqual(home.settingWrites.at(-1), ['pinColor', 'violet'])
+  assert.deepEqual(home.$$('.menu .sw').map((s) => s.getAttribute('aria-checked')), ['false', 'true', 'false', 'false'])
+})
+
+test('Escape closes the menu and puts focus back on the gear; so does a click outside', async () => {
+  const home = await panel()
+  key(home, menu(home), 'Escape')
+  assert.equal(menu(home).parentElement!.hidden, true)
+  assert.equal(gear(home).getAttribute('aria-expanded'), 'false')
+  assert.equal(home.dom.document.activeElement, gear(home))
+  gear(home).click()
+  assert.equal(menu(home).parentElement!.hidden, false)
+  home.$('.dim')!.click()
+  assert.equal(menu(home).parentElement!.hidden, true)
+})
+
+test('a change made in Orca Settings shows in the open menu', async () => {
+  const home = await panel()
+  gear(home).click()
+  await home.setSetting('showOtherWorkspaces', false)
+  assert.equal(named(home, 'Show other workspaces').getAttribute('aria-checked'), 'false')
+  key(home, menu(home), 'Escape')
+})

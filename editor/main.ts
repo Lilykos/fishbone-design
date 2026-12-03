@@ -3,6 +3,7 @@
 import "../shared/protocol";
 import type { AgentRow } from "../shared/protocol";
 import { createApi, type SendRequest } from "./api";
+import { sendIntentSlug } from "./handoff";
 import { newDesignTarget, openSendSheet, RESUME, sheetModel } from "./send-sheet";
 import { pinColor, readSettings } from "../shared/settings";
 import { type AgentStatus, mountCanvas } from "./canvas";
@@ -196,13 +197,17 @@ async function boot(): Promise<void> {
   // started a new one (expectNew:<ws>), so the canvas can jump to the new one when it appears.
   const openKey = `open:${ws}`;
   const expectKey = `expectNew:${ws}`;
+  const intentKey = `openIntent:${ws}`;
   const takeHandoff = async () => {
     try {
       const slug = await orca.storage.get(openKey);
-      if (typeof slug === "string" && slug) {
-        await orca.storage.delete(openKey);
-        handle.select(slug);
-      }
+      // "Send" in the panel: the design opens and its comments not sent yet go to the send flow. A stale note is dropped.
+      const intent = await orca.storage.get(intentKey);
+      const sendSlug = sendIntentSlug(intent, Date.now());
+      if (intent !== undefined && intent !== null) await orca.storage.delete(intentKey);
+      if (typeof slug === "string" && slug) await orca.storage.delete(openKey);
+      if (sendSlug) void handle.sendUnsent(sendSlug);
+      else if (typeof slug === "string" && slug) handle.select(slug);
       const known = await orca.storage.get(expectKey);
       const brief = await orca.storage.get(`expectBrief:${ws}`);
       // The brief always goes with the expectation, taken or stale.
