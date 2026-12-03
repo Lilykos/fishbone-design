@@ -96,21 +96,28 @@ async function boot(): Promise<void> {
   const api = createApi(ws, request, {
     currentSlug: () => currentSlug,
     async target() {
-      const { rows, workspaceName } = (await request("dc.agents", { ws })) as { rows: AgentRow[]; workspaceName?: string | null };
-      return newDesignTarget(rows, workspaceName ?? null);
+      const { rows, workspaceName, nativePicker } = (await request("dc.agents", { ws })) as {
+        rows: AgentRow[];
+        workspaceName?: string | null;
+        nativePicker?: boolean;
+      };
+      const defaultAgent = nativePicker ? "ask" : (await readSettings(orca)).defaultAgent;
+      return newDesignTarget(rows, workspaceName ?? null, defaultAgent);
     },
     async agents() {
       const { rows, preferred } = (await request("dc.agents", { ws, ...(currentSlug ? { slug: currentSlug } : {}) })) as { rows: AgentRow[]; preferred: string | null };
       return { rows, preferred };
     },
     async confirm(req: SendRequest, onConfirm?: () => void) {
-      const { rows, preferred } = (await request("dc.agents", { ws, ...(req.slug ? { slug: req.slug } : {}) })) as {
+      const { rows, preferred, nativePicker } = (await request("dc.agents", { ws, ...(req.slug ? { slug: req.slug } : {}) })) as {
         rows: AgentRow[];
         preferred: string | null;
+        nativePicker?: boolean;
       };
       // "Show the request before sending" off: a request goes straight to the agent that is already chosen (the one that drew the design, or the only one).
       // With no such agent there is still a decision to make, so the sheet opens.
-      if (!(await readSettings(orca)).showRequestBeforeSending) {
+      const preferences = await readSettings(orca);
+      if (!preferences.showRequestBeforeSending) {
         // An agent the person picked beside the Send button is the one they chose.
         const chosen = req.terminalId ?? sheetModel(rows, preferred).selected;
         if (chosen) {
@@ -121,6 +128,14 @@ async function boot(): Promise<void> {
           return true;
         }
       }
+      const launch = async (choice: { agent?: string; nativePicker?: boolean }): Promise<boolean> => {
+        const result = req.slug
+          ? await request("dc.launch", { ws, slug: req.slug, kind: req.kind, text: req.text, ...choice }, SEND_TIMEOUT)
+          : await request("dc.start", { ws, brief: req.brief ?? req.text, ...(req.designKind ? { kind: req.designKind } : {}), ...choice }, SEND_TIMEOUT);
+        if (result?.cancelled) return false;
+        if (typeof result?.terminalId === "string") lastTarget = result.terminalId;
+        return true;
+      };
       return openSendSheet({
         host: document.querySelector(".dc-root") ?? document.body,
         text: req.text,
@@ -129,6 +144,7 @@ async function boot(): Promise<void> {
         ...(req.summary ? { summary: req.summary } : {}),
         rows,
         preferred,
+        defaultAgent: preferences.defaultAgent,
         ...(req.terminalId ? { choose: req.terminalId } : {}),
         async onSend(terminalId) {
           // RESUME: no terminal, so the worker resumes the design's recorded session first.
@@ -136,13 +152,13 @@ async function boot(): Promise<void> {
           const sent = await request("dc.send", { ws, ...(req.slug ? { slug: req.slug } : {}), kind: req.kind, text: req.text, ...target }, SEND_TIMEOUT);
           if (typeof sent?.terminalId === "string") lastTarget = sent.terminalId;
         },
-        async onLaunch(agent) {
-          if (req.slug) {
-            const launched = await request("dc.launch", { ws, slug: req.slug, kind: req.kind, text: req.text, agent }, SEND_TIMEOUT);
-            if (typeof launched?.terminalId === "string") lastTarget = launched.terminalId;
-          }
-          else await request("dc.start", { ws, brief: req.brief ?? req.text, ...(req.designKind ? { kind: req.designKind } : {}), agent }, SEND_TIMEOUT);
-        },
+        async onLaunch(agent) { await launch({ agent }); },
+        ...(nativePicker ? {
+          onPickAgent: () => launch({
+            nativePicker: true,
+            ...(preferences.defaultAgent === "ask" ? {} : { agent: preferences.defaultAgent }),
+          }),
+        } : {}),
       });
     },
     async saveFile(fileName, bytes) {

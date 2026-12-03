@@ -124,19 +124,31 @@ export function createComposer(deps: ComposerDeps): Composer {
   // A running agent in the chosen workspace, when there is exactly one: the default way to send.
   let running: { terminalId: string; title: string; agent: string | null } | null = null;
   let agentChoice: string | null = null;
+  const pickAgent = "native-picker";
+  let nativePicker = false;
   let agentsFor = "";
-  const optionLabel = (value: string): string => (value === "running" && running ? running.title : value ? agentLabel(value) : t("panelChooseAgent"));
+  let loadingAgents = false;
+  const optionLabel = (value: string): string =>
+    value === "running" && running ? running.title
+      : value === pickAgent ? t("sendSheetPickAgent")
+        : value ? agentLabel(value) : t("panelChooseAgent");
   function syncAgentChip(): void {
     const value = agentSelect.value;
     agentText.textContent = optionLabel(value);
     agentChip.title = agentSelect.selectedOptions[0]?.text ?? "";
     const mark = agentChip.querySelector(".mark")!;
-    mark.innerHTML = value === "" ? "" : agentMark(value === "running" ? running?.agent : value);
+    mark.innerHTML = !value || value === pickAgent ? "" : agentMark(value === "running" ? running?.agent : value);
   }
   function renderAgents(): void {
     const { defaultAgent } = deps.settings();
     agentSelect.textContent = "";
     if (running) agentSelect.append(new Option(t("panelRunning", { title: running.title }), "running"));
+    if (nativePicker) {
+      agentSelect.append(new Option(t("sendSheetPickAgent"), pickAgent));
+      agentSelect.value = running && agentChoice !== pickAgent ? "running" : pickAgent;
+      syncAgentChip();
+      return;
+    }
     // The default agent from Settings comes first among the new ones; "ask each time" starts on a blank choice instead.
     if (defaultAgent === "ask" && !running && !agentChoice) {
       const blank = new Option(t("panelChooseAgent"), "");
@@ -159,10 +171,14 @@ export function createComposer(deps: ComposerDeps): Composer {
   async function loadAgents(): Promise<void> {
     const ws = deps.workspace() ?? "";
     agentsFor = ws;
+    loadingAgents = Boolean(ws);
+    syncActions();
     let next: typeof running = null;
+    let canPick = false;
     if (ws) {
       try {
-        const { rows } = await deps.request("dc.agents", { ws });
+        const { rows, nativePicker: supported } = await deps.request("dc.agents", { ws });
+        canPick = supported === true;
         if (rows.length === 1 && rows[0].terminalId) next = { terminalId: rows[0].terminalId, title: rows[0].title ?? rows[0].agent ?? "agent", agent: rows[0].agent ?? null };
       } catch {
         // No list: the person can still start a new agent.
@@ -170,7 +186,10 @@ export function createComposer(deps: ComposerDeps): Composer {
     }
     if ((deps.workspace() ?? "") !== ws) return;
     running = next;
+    loadingAgents = false;
+    nativePicker = canPick;
     renderAgents();
+    syncActions();
   }
 
   // No workspace is ever picked for the person, unless it is the only one. Until one is chosen, Create and Import stay disabled;
@@ -178,7 +197,7 @@ export function createComposer(deps: ComposerDeps): Composer {
   let starting = false;
   function syncActions(): void {
     const ws = deps.workspace();
-    create.disabled = starting || !ws || !agentSelect.value || !brief.value.trim();
+    create.disabled = starting || loadingAgents || !ws || !agentSelect.value || !brief.value.trim();
     importButton.disabled = !ws;
     create.setAttribute("aria-busy", String(starting));
     wsHint.textContent = deps.workspaceCount() === 0 ? t("panelNoWorkspace") : !ws ? t("panelChooseWorkspace") : "";
@@ -188,20 +207,28 @@ export function createComposer(deps: ComposerDeps): Composer {
   async function startDesign(): Promise<void> {
     const text = brief.value.trim();
     const ws = deps.workspace();
-    if (!text || !ws || starting) return;
+    if (create.disabled || !ws) return;
     const choice = agentSelect.value;
     starting = true;
-    createText.textContent = choice === "running" ? t("panelSending") : t("panelStarting", { agent: agentLabel(choice) });
+    createText.textContent = choice === "running" ? t("panelSending")
+      : choice === pickAgent ? t("sendSheetPicking") : t("panelStarting", { agent: agentLabel(choice) });
     syncActions();
     message.textContent = "";
     const known = deps.knownSlugs(ws);
+    let label = optionLabel(choice);
     try {
       await orca.storage.set("home:lastWs", ws);
       if (choice === "running" && running) {
         await deps.request("dc.init", { ws });
         await deps.request("dc.send", { ws, kind: "new", text: newDesignPrompt(text, promptKind(kind)), terminalId: running.terminalId }, { timeoutMs: 120000 });
       } else {
-        await deps.request("dc.start", { ws, brief: text, ...(promptKind(kind) ? { kind: promptKind(kind) } : {}), agent: choice }, { timeoutMs: 120000 });
+        const { defaultAgent } = deps.settings();
+        const launchChoice = choice === pickAgent
+          ? { nativePicker: true, ...(defaultAgent === "ask" ? {} : { agent: defaultAgent }) }
+          : { agent: choice };
+        const result = await deps.request("dc.start", { ws, brief: text, ...(promptKind(kind) ? { kind: promptKind(kind) } : {}), ...launchChoice }, { timeoutMs: 120000 });
+        if (result?.cancelled) return;
+        if (result?.agent) label = agentLabel(result.agent);
       }
       // Written only once the agent has the request, so a failed start never leaves a stale "waiting" behind.
       // With "Open the canvas on create" off, the canvas isn't opened, so it has nothing to expect either.
@@ -211,7 +238,7 @@ export function createComposer(deps: ComposerDeps): Composer {
         await deps.request("dc.openCanvas", { ws });
       }
       brief.value = "";
-      deps.started({ ws, brief: text, known, agent: optionLabel(choice) });
+      deps.started({ ws, brief: text, known, agent: label });
     } catch (error) {
       await orca.storage.delete(`expectNew:${ws}`).catch(() => {});
       await orca.storage.delete(`expectBrief:${ws}`).catch(() => {});

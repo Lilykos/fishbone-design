@@ -24,7 +24,7 @@ test('context reports uninitialized without creating files', async () => {
   const worker = await boot(root)
   const ctx = await worker.request('dc.context', { ws: 'w1' })
   assert.equal(ctx.initialized, false)
-  assert.equal(existsSync(path.join(root, 'design/canvas.design.json')), false)
+  assert.equal(existsSync(path.join(root, 'orcanvas/canvas.design.json')), false)
   await worker.deactivate()
 })
 
@@ -39,7 +39,7 @@ test('artboard chunks reassemble a 2 MiB page', async () => {
   // A PNG-sized blob of incompressible bytes, inlined as base64 (~2 MB of text).
   const bytes = Buffer.alloc(1_500_000)
   for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 2654435761) >>> 24
-  writeFileSync(path.join(root, 'design/minimal/assets/p.png'), bytes)
+  writeFileSync(path.join(root, 'orcanvas/minimal/assets/p.png'), bytes)
   const worker = await boot(root)
   let offset = 0
   let joined = ''
@@ -50,8 +50,8 @@ test('artboard chunks reassemble a 2 MiB page', async () => {
     offset = part.offset
     if (part.done) break
   }
-  const file = path.join(root, 'design/minimal/a.html')
-  const expected = await inlineHtml((await import('node:fs')).readFileSync(file, 'utf8'), file, path.join(root, 'design'))
+  const file = path.join(root, 'orcanvas/minimal/a.html')
+  const expected = await inlineHtml((await import('node:fs')).readFileSync(file, 'utf8'), file, path.join(root, 'orcanvas'))
   assert.ok(joined.length > 1_900_000)
   assert.equal(joined, expected.html)
   await worker.deactivate()
@@ -59,7 +59,7 @@ test('artboard chunks reassemble a 2 MiB page', async () => {
 
 test('design view reports a broken manifest and recovers', async () => {
   const root = makeRoot(['minimal'])
-  const manifest = path.join(root, 'design/minimal/design.json')
+  const manifest = path.join(root, 'orcanvas/minimal/design.json')
   const good = (await import('node:fs')).readFileSync(manifest, 'utf8')
   const worker = await boot(root)
   writeFileSync(manifest, '{"version":1,')
@@ -101,7 +101,7 @@ test('watch posts once per burst, naming the design', async () => {
   const worker = await boot(root)
   await worker.request('dc.watch', { ws: 'w1' })
   // Wait until FSEvents really delivers (a probe write shows up), however slow it is under load.
-  const probe = path.join(root, 'design/minimal/probe.txt')
+  const probe = path.join(root, 'orcanvas/minimal/probe.txt')
   const seesProbe = () => worker.posts.some((p) => JSON.stringify(p.payload) === JSON.stringify({ ws: 'w1', slugs: ['minimal'], list: false }))
   for (let i = 0; i < 40 && !seesProbe(); i++) {
     writeFileSync(probe, String(i))
@@ -110,9 +110,9 @@ test('watch posts once per burst, naming the design', async () => {
   assert.ok(seesProbe(), 'the watcher never delivered a probe write')
   await new Promise((r) => setTimeout(r, 400))
   const armed = worker.posts.length
-  const page = path.join(root, 'design/minimal/a.html')
+  const page = path.join(root, 'orcanvas/minimal/a.html')
   for (let i = 0; i < 3; i++) writeFileSync(page, `<p data-dc-id="p">v${i}</p>`)
-  writeFileSync(path.join(root, 'design/minimal/.!123!a.html'), 'temp')
+  writeFileSync(path.join(root, 'orcanvas/minimal/.!123!a.html'), 'temp')
   await until(() => worker.posts.length > armed)
   await new Promise((r) => setTimeout(r, 400))
   const changes = worker.posts.slice(armed).filter((p) => p.event === 'dc.changed')
@@ -126,7 +126,7 @@ test('dc.version changes when a page changes, without inlining', async () => {
   const worker = await boot(root)
   const before = await worker.request('dc.version', { ws: 'w1', slug: 'minimal' })
   await new Promise((r) => setTimeout(r, 20))
-  writeFileSync(path.join(root, 'design/minimal/a.html'), '<p data-dc-id="p">changed, longer</p>')
+  writeFileSync(path.join(root, 'orcanvas/minimal/a.html'), '<p data-dc-id="p">changed, longer</p>')
   const after = await worker.request('dc.version', { ws: 'w1', slug: 'minimal' })
   assert.notEqual(after.version, before.version)
   await worker.deactivate()
@@ -143,8 +143,8 @@ async function bootMany(map: Record<string, string>, focused: string | null) {
 test('dc.locate finds the workspace whose canvas entry has the document id', async () => {
   const a = makeRoot([])
   const b = makeRoot([])
-  writeFileSync(path.join(a, 'design/canvas.design.json'), '{"version":1,"id":"aaa"}')
-  writeFileSync(path.join(b, 'design/canvas.design.json'), '{"version":1,"id":"bbb"}')
+  writeFileSync(path.join(a, 'orcanvas/canvas.design.json'), '{"version":1,"id":"aaa"}')
+  writeFileSync(path.join(b, 'orcanvas/canvas.design.json'), '{"version":1,"id":"bbb"}')
   const worker = await bootMany({ wa: a, wb: b }, 'wa')
   assert.deepEqual(await worker.request('dc.locate', { text: '{"version":1,"id":"bbb"}' }), { ws: 'wb' })
   await worker.deactivate()
@@ -153,7 +153,7 @@ test('dc.locate finds the workspace whose canvas entry has the document id', asy
 test('dc.locate prefers the focused workspace when worktrees share the entry', async () => {
   const a = makeRoot([])
   const b = makeRoot([])
-  for (const r of [a, b]) writeFileSync(path.join(r, 'design/canvas.design.json'), '{"version":1,"id":"same"}')
+  for (const r of [a, b]) writeFileSync(path.join(r, 'orcanvas/canvas.design.json'), '{"version":1,"id":"same"}')
   const worker = await bootMany({ wa: a, wb: b }, 'wb')
   assert.deepEqual(await worker.request('dc.locate', { text: '{"version":1,"id":"same"}' }), { ws: 'wb' })
   await worker.deactivate()
@@ -161,17 +161,17 @@ test('dc.locate prefers the focused workspace when worktrees share the entry', a
 
 test('dc.locate matches an entry without id by its text, and gives null when nothing matches', async () => {
   const a = makeRoot([])
-  writeFileSync(path.join(a, 'design/canvas.design.json'), '{ "version": 1 }\n')
+  writeFileSync(path.join(a, 'orcanvas/canvas.design.json'), '{ "version": 1 }\n')
   const worker = await bootMany({ wa: a }, null)
   assert.deepEqual(await worker.request('dc.locate', { text: '{ "version": 1 }\n' }), { ws: 'wa' })
   assert.deepEqual(await worker.request('dc.locate', { text: '{"version":1,"id":"zzz"}' }), { ws: null })
   await worker.deactivate()
 })
 
-test('a workspace opened at design/ itself resolves to the folder above it', async () => {
+test('a workspace opened at orcanvas/ itself resolves to the folder above it', async () => {
   const root = makeRoot(['minimal'])
-  writeFileSync(path.join(root, 'design/canvas.design.json'), '{"version":1,"id":"inner"}')
-  const worker = await bootMany({ wd: path.join(root, 'design') }, null)
+  writeFileSync(path.join(root, 'orcanvas/canvas.design.json'), '{"version":1,"id":"inner"}')
+  const worker = await bootMany({ wd: path.join(root, 'orcanvas') }, null)
   assert.deepEqual(await worker.request('dc.locate', { text: '{"version":1,"id":"inner"}' }), { ws: 'wd' })
   const list = await worker.request('dc.list', { ws: 'wd' })
   assert.deepEqual(list.designs.map((d) => d.slug), ['minimal'])
@@ -182,7 +182,7 @@ test('dc.locate refuses to guess between worktrees when none of them is focused'
   const a = makeRoot([])
   const b = makeRoot([])
   const other = makeRoot([])
-  for (const r of [a, b]) writeFileSync(path.join(r, 'design/canvas.design.json'), '{"version":1,"id":"shared"}')
+  for (const r of [a, b]) writeFileSync(path.join(r, 'orcanvas/canvas.design.json'), '{"version":1,"id":"shared"}')
   const worker = await bootMany({ wa: a, wb: b, wo: other }, 'wo')
   const out = await worker.request('dc.locate', { text: '{"version":1,"id":"shared"}' })
   assert.equal(out.ws, null)
@@ -190,17 +190,17 @@ test('dc.locate refuses to guess between worktrees when none of them is focused'
   await worker.deactivate()
 })
 
-test('dc.openManifest opens design.json, and refuses a design folder that links outside design/', async () => {
+test('dc.openManifest opens design.json, and refuses a design folder that links outside orcanvas/', async () => {
   const root = makeRoot(['minimal'])
   const outside = makeRoot(['minimal'])
   const fs = await import('node:fs')
-  fs.rmSync(path.join(root, 'design/linked'), { recursive: true, force: true })
-  fs.symlinkSync(path.join(outside, 'design/minimal'), path.join(root, 'design/linked'))
+  fs.rmSync(path.join(root, 'orcanvas/linked'), { recursive: true, force: true })
+  fs.symlinkSync(path.join(outside, 'orcanvas/minimal'), path.join(root, 'orcanvas/linked'))
   resetWorkspaceCache()
   const host = mockHost({ results: { ...workspaces({ w1: root }), 'editor.open': { opened: true } } })
   const worker = await mountWorker(main, { host })
   await worker.request('dc.openManifest', { ws: 'w1', slug: 'minimal' })
-  assert.equal((host.callsOf('editor.open') as any[])[0].path, 'design/minimal/design.json')
+  assert.equal((host.callsOf('editor.open') as any[])[0].path, 'orcanvas/minimal/design.json')
   await assert.rejects(worker.request('dc.openManifest', { ws: 'w1', slug: 'linked' }), (e: any) => e.code === 'invalid_params')
   assert.equal(host.callsOf('editor.open').length, 1)
   await worker.deactivate()

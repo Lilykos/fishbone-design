@@ -5,7 +5,7 @@ import { makeRoot } from '../tests/helpers.ts'
 import { addComment, ConflictError, deleteComment, editText, initCanvas, moveElement, readComments, rememberDesignAgent, trashDesign, viewArtboard } from './store.ts'
 
 const anchor = { artboardId: 'a', dcId: 'p', path: 'body > p', tag: 'p', text: 'Hello', html: '<p>', rect: { x: 0, y: 0, width: 1, height: 1 } }
-const page = (root: string) => path.join(root, 'design/minimal/a.html')
+const page = (root: string) => path.join(root, 'orcanvas/minimal/a.html')
 
 test('moveElement refuses a stale version', async () => {
   const root = makeRoot(['minimal'])
@@ -53,48 +53,48 @@ test('a new comment takes the next number after the highest one still there', as
 test('trash moves the design under .trash', async () => {
   const root = makeRoot(['minimal'])
   const { trashedTo } = await trashDesign(root, 'minimal', Date.UTC(2026, 10, 25))
-  assert.ok(trashedTo.startsWith('design/.trash/minimal-'))
-  assert.equal(existsSync(path.join(root, 'design/minimal')), false)
+  assert.ok(trashedTo.startsWith('orcanvas/.trash/minimal-'))
+  assert.equal(existsSync(path.join(root, 'orcanvas/minimal')), false)
 })
 
 test('initCanvas writes the Orca entry, is idempotent, and keeps a hand-written README', async () => {
   const root = makeRoot(['minimal'])
-  writeFileSync(path.join(root, 'design/README.md'), '# My notes\n')
+  writeFileSync(path.join(root, 'orcanvas/README.md'), '# My notes\n')
   assert.equal(await initCanvas(root), true)
   assert.equal(await initCanvas(root), false)
-  assert.equal(JSON.parse(readFileSync(path.join(root, 'design/canvas.design.json'), 'utf8')).version, 1)
-  assert.equal(readFileSync(path.join(root, 'design/README.md'), 'utf8'), '# My notes\n')
-  assert.equal(existsSync(path.join(root, 'design/canvas.json')), false)
+  assert.equal(JSON.parse(readFileSync(path.join(root, 'orcanvas/canvas.design.json'), 'utf8')).version, 1)
+  assert.equal(readFileSync(path.join(root, 'orcanvas/README.md'), 'utf8'), '# My notes\n')
+  assert.equal(existsSync(path.join(root, 'orcanvas/canvas.json')), false)
 })
 
 test('rememberDesignAgent writes canvas.design.json and leaves canvas.json alone', async () => {
   const root = makeRoot(['minimal'])
-  writeFileSync(path.join(root, 'design/canvas.json'), '{"version":1}')
+  writeFileSync(path.join(root, 'orcanvas/canvas.json'), '{"version":1}')
   await rememberDesignAgent(root, 'minimal', 'session-1')
-  assert.deepEqual(JSON.parse(readFileSync(path.join(root, 'design/canvas.design.json'), 'utf8')).agents, { minimal: 'session-1' })
-  assert.equal(readFileSync(path.join(root, 'design/canvas.json'), 'utf8'), '{"version":1}')
-  assert.ok(readdirSync(path.join(root, 'design')).includes('canvas.design.json'))
+  assert.deepEqual(JSON.parse(readFileSync(path.join(root, 'orcanvas/canvas.design.json'), 'utf8')).agents, { minimal: 'session-1' })
+  assert.equal(readFileSync(path.join(root, 'orcanvas/canvas.json'), 'utf8'), '{"version":1}')
+  assert.ok(readdirSync(path.join(root, 'orcanvas')).includes('canvas.design.json'))
 })
 
 test('initCanvas gives the entry a random id', async () => {
   const root = makeRoot([])
   await initCanvas(root)
-  const entry = JSON.parse(readFileSync(path.join(root, 'design/canvas.design.json'), 'utf8'))
+  const entry = JSON.parse(readFileSync(path.join(root, 'orcanvas/canvas.design.json'), 'utf8'))
   assert.equal(entry.version, 1)
   assert.match(entry.id, /^[a-f0-9]{16}$/)
 })
 
-test('initCanvas installs the agent CLI and guide under design/.canvas', async () => {
+test('initCanvas installs the agent CLI and guide under orcanvas/.canvas', async () => {
   const root = makeRoot([])
   await initCanvas(root)
-  assert.ok(existsSync(path.join(root, 'design/.canvas/dc.mjs')))
-  assert.match(readFileSync(path.join(root, 'design/.canvas/GUIDE.md'), 'utf8'), /dc\.mjs resolve/)
+  assert.ok(existsSync(path.join(root, 'orcanvas/.canvas/dc.mjs')))
+  assert.match(readFileSync(path.join(root, 'orcanvas/.canvas/GUIDE.md'), 'utf8'), /dc\.mjs resolve/)
 })
 
 test('initCanvas leaves a Paseo README in place', async () => {
   const root = makeRoot([])
   const paseo = '# Designs\n\nThis folder holds designs shown on the Design canvas in Paseo. (old guide)\n'
-  writeFileSync(path.join(root, 'design/README.md'), paseo)
+  writeFileSync(path.join(root, 'orcanvas/README.md'), paseo)
   await initCanvas(root)
-  assert.equal(readFileSync(path.join(root, 'design/README.md'), 'utf8'), paseo)
+  assert.equal(readFileSync(path.join(root, 'orcanvas/README.md'), 'utf8'), paseo)
 })

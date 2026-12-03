@@ -1,12 +1,10 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
-import { SIZE_PRESETS } from "../shared/design";
+import { CLI_FILE, DESIGN_DIR, SIZE_PRESETS } from "../shared/design";
 import { TWEAKS_CSS, TWEAKS_FILE } from "../shared/tweaks";
 
 const sizes = Object.entries(SIZE_PRESETS)
   .map(([name, size]) => `${name} ${size.width}x${size.height}`)
   .join(", ");
-
-const CLI = "node design/.canvas/dc.mjs";
 
 /** How every version of the guide since the rename starts, so an older copy can be told from a file someone wrote. */
 export const GUIDE_START = "# Designs\n\nThis folder holds designs shown on Orcanvas in Orca.";
@@ -14,17 +12,19 @@ export const GUIDE_START = "# Designs\n\nThis folder holds designs shown on Orca
 export const LEGACY_GUIDE_START = "# Designs\n\nThis folder holds designs shown on the Design canvas in Orca.";
 
 /** Written to design/.canvas/GUIDE.md (always current) and design/README.md (when missing). */
-export const DESIGN_GUIDE = `# Designs
+export function DESIGN_GUIDE(folder = DESIGN_DIR): string {
+  const CLI = `node ${folder}/${CLI_FILE}`;
+  return `# Designs
 
 This folder holds designs shown on Orcanvas in Orca. The user looks at them there,
 points at elements and writes comments, and asks you to revise.
 
 ## The canvas CLI
 
-Run these from the folder that contains \`design/\`. When your workspace is the \`design/\` folder itself,
+Run these from the folder that contains \`${folder}/\`. When your workspace is the \`${folder}/\` folder itself,
 drop the prefix and use \`node .canvas/dc.mjs\` instead. Each prints JSON and exits 0 (ok), 1 (usage) or 2 (invalid).
 
-- \`${CLI} create <slug> '<json>'\`: makes \`design/<slug>/\` with design.json and a placeholder page per
+- \`${CLI} create <slug> '<json>'\`: makes \`${folder}/<slug>/\` with design.json and a placeholder page per
   artboard, which you then overwrite. The JSON is \`{"title", "kind", "description"?, "artboards": [{"id",
   "title", "width", "height"?, "group"?, "file"?}]}\`; \`file\` defaults to \`<id>.html\`.
 - \`${CLI} list\`: the designs, with artboard and open-comment counts.
@@ -37,12 +37,12 @@ drop the prefix and use \`node .canvas/dc.mjs\` instead. Each prints JSON and ex
 
 ## Layout
 
-- \`design/<slug>/design.json\`: the design's manifest.
-- \`design/<slug>/<artboard>.html\`: one self-contained HTML page per artboard.
-- \`design/<slug>/comments.json\`: the user's comments, written by the canvas. Only mark comments resolved (below).
-- \`design/<slug>/${TWEAKS_FILE}\` and \`${TWEAKS_CSS}\`: the tweak values the user set, written by the canvas. Don't edit them.
-- \`design/canvas.design.json\`: opens the canvas in Orca. Leave it as it is.
-- \`design/<slug>/.requests/\`: what the canvas asked you, one file per request.
+- \`${folder}/<slug>/design.json\`: the design's manifest.
+- \`${folder}/<slug>/<artboard>.html\`: one self-contained HTML page per artboard.
+- \`${folder}/<slug>/comments.json\`: the user's comments, written by the canvas. Only mark comments resolved (below).
+- \`${folder}/<slug>/${TWEAKS_FILE}\` and \`${TWEAKS_CSS}\`: the tweak values the user set, written by the canvas. Don't edit them.
+- \`${folder}/canvas.design.json\`: opens the canvas in Orca. Leave it as it is.
+- \`${folder}/<slug>/.requests/\`: what the canvas asked you, one file per request.
 
 \`design.json\`:
 
@@ -112,3 +112,4 @@ Comments arrive as a message listing each comment's number, artboard, the elemen
 mark the comments resolved with \`${CLI} resolve\`, with one line per comment on what you changed
 for it. Don't edit comments.json by hand.
 `;
+}

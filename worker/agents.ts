@@ -4,10 +4,10 @@
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { CLI_FILE, DESIGN_DIR, REQUESTS_DIR } from "../shared/design";
-import type { AgentRow, RequestKind } from "../shared/protocol";
+import type { AgentRow, LaunchChoice, LaunchResult, RequestKind } from "../shared/protocol";
 import * as store from "./store";
 import { watchRoot } from "./watch";
-import { assertInsideDesign } from "./paths";
+import { assertInsideDesign, designRoot } from "./paths";
 import type { HostCaller } from "./workspace";
 
 export type Target = { kind: "one"; row: AgentRow } | { kind: "choose"; rows: AgentRow[] } | { kind: "none" };
@@ -41,12 +41,15 @@ function stamp(now: number): string {
 
 /** Writes the prompt to design/[<slug>/].requests/<stamp>-<kind>.md; returns the workspace-relative path. */
 export async function writeRequest(root: string, slug: string | null, kind: RequestKind, text: string, now = Date.now()): Promise<string> {
-  const dir = slug ? path.join(DESIGN_DIR, slug, REQUESTS_DIR) : path.join(DESIGN_DIR, REQUESTS_DIR);
+  const base = designRoot(root);
+  await mkdir(base, { recursive: true });
+  await assertInsideDesign(root, base);
+  const parent = slug ? path.join(base, slug) : base;
   // The parent is checked before .requests is created, so nothing is made through a link out of design/.
-  const parent = slug ? path.join(root, DESIGN_DIR, slug) : path.join(root, DESIGN_DIR);
   await mkdir(parent, { recursive: true });
   await assertInsideDesign(root, parent);
-  const folder = path.join(root, dir);
+  const folder = path.join(parent, REQUESTS_DIR);
+  const dir = path.relative(root, folder);
   await mkdir(folder, { recursive: true });
   await assertInsideDesign(root, folder);
   // The request history is a record, not something to commit by default. A .gitignore the person edited stays.
@@ -87,8 +90,9 @@ function forAgent(place: Place, relFromRoot: string): string {
 
 /** The request text with the CLI command made runnable from the agent's folder. */
 function localize(place: Place, text: string): string {
-  if (place.cwd === place.root) return text;
-  return text.split(`node ${DESIGN_DIR}/${CLI_FILE}`).join(`node ${forAgent(place, `${DESIGN_DIR}/${CLI_FILE}`)}`);
+  const folder = path.basename(designRoot(place.root));
+  const cli = `node ${forAgent(place, `${folder}/${CLI_FILE}`)}`;
+  return text.replaceAll(`node ${DESIGN_DIR}/${CLI_FILE}`, cli).replaceAll(`${DESIGN_DIR}/`, `${folder}/`);
 }
 
 /** Writes the request (made runnable from the agent's folder) and returns the line that points at it. */
@@ -192,16 +196,42 @@ async function typeWhenAccepted(host: HostCaller, terminalId: string, pointer: P
   }
 }
 
-/** Starts an agent, waits for it, and types the pointer to the request; returns its terminal and row. */
-async function launchWith(host: HostCaller, workspaceId: string, agent: string, pointer: Pointer): Promise<{ terminalId: string; row: AgentRow | null }> {
-  const { terminalId } = (await host.call("agent.launch", { workspaceId, agent }).catch((error: unknown) => {
-    const reason = ((error as Error).message ?? "").trim().replace(/\.$/, "");
+export const NATIVE_PICKER_METHOD = "agent.launchWithPicker";
+
+type LaunchInput = LaunchChoice & { workspaceId: string; root: string; cwd?: string; signal?: AbortSignal };
+
+/** In the native flow, approval comes before the request is written. */
+async function launchWith(
+  host: HostCaller,
+  { workspaceId, agent, nativePicker, signal }: LaunchInput,
+  prepareRequest: () => Promise<Pointer>,
+): Promise<LaunchResult> {
+  const params = { workspaceId, ...(agent ? { agent } : {}) };
+  const failLaunch = (error: unknown): never => {
+    if (signal?.aborted) throw coded("cancelled", "The agent launch was cancelled.");
+    const reason = (error instanceof Error ? error.message : "").trim().replace(/\.$/, "");
     throw coded("action_failed", `[agent_launch] Couldn't start the agent: ${reason || "Orca did not say why"}.`);
-  })) as { terminalId: string };
+  };
+  let pointer: Pointer;
+  let terminalId: string;
+  let launchedAgent: string;
+  if (nativePicker) {
+    const chosen = (await host.call(NATIVE_PICKER_METHOD, params, { signal }).catch(failLaunch)) as
+      | { cancelled: true }
+      | { cancelled: false; terminalId: string; agent: string };
+    if (chosen.cancelled) return chosen;
+    ({ terminalId, agent: launchedAgent } = chosen);
+    pointer = await prepareRequest();
+  } else {
+    if (!agent) throw coded("invalid_params", "Choose an agent.");
+    pointer = await prepareRequest();
+    ({ terminalId } = (await host.call("agent.launch", params, { signal }).catch(failLaunch)) as { terminalId: string });
+    launchedAgent = agent;
+  }
   const row = await waitForAgent(host, workspaceId, terminalId);
-  if (!row) throw coded("action_failed", `[agent_not_ready] The ${agent} agent didn't start in time. It's still open in its terminal, so send again once it shows a prompt.`);
+  if (!row) throw coded("action_failed", `[agent_not_ready] The ${launchedAgent} agent didn't start in time. It's still open in its terminal, so send again once it shows a prompt.`);
   await typeWhenAccepted(host, terminalId, pointer);
-  return { terminalId, row };
+  return { terminalId, request: pointer.request, agent: launchedAgent };
 }
 
 function coded(code: string, message: string): Error {
@@ -262,13 +292,14 @@ const TRACK_MS = 30 * 60_000;
  */
 export async function launch(
   host: HostCaller,
-  input: { workspaceId: string; root: string; cwd?: string; agent: string; slug: string; kind: RequestKind; text: string },
+  input: LaunchInput & { slug: string; kind: RequestKind; text: string },
   now = Date.now(),
-): Promise<{ terminalId: string; request: string }> {
-  const pointer = await prepare({ root: input.root, cwd: input.cwd ?? input.root }, input.slug, input.kind, input.text, now);
-  const { terminalId } = await launchWith(host, input.workspaceId, input.agent, pointer);
-  recordWhenKnown(host, input.workspaceId, input.root, input.slug, terminalId);
-  return { terminalId, request: pointer.request };
+): Promise<LaunchResult> {
+  const result = await launchWith(host, input, () =>
+    prepare({ root: input.root, cwd: input.cwd ?? input.root }, input.slug, input.kind, input.text, now),
+  );
+  if (!result.cancelled) recordWhenKnown(host, input.workspaceId, input.root, input.slug, result.terminalId);
+  return result;
 }
 
 /**
@@ -277,13 +308,16 @@ export async function launch(
  */
 export async function start(
   host: HostCaller,
-  input: { workspaceId: string; root: string; cwd?: string; agent: string; text: string },
+  input: LaunchInput & { text: string },
   now = Date.now(),
-): Promise<{ terminalId: string; request: string }> {
-  await store.initCanvas(input.root);
-  const pointer = await prepare({ root: input.root, cwd: input.cwd ?? input.root }, null, "new", input.text, now);
+): Promise<LaunchResult> {
   const known = new Set(await store.listSlugs(input.root));
-  const { terminalId } = await launchWith(host, input.workspaceId, input.agent, pointer);
+  const result = await launchWith(host, input, async () => {
+    await store.initCanvas(input.root);
+    return prepare({ root: input.root, cwd: input.cwd ?? input.root }, null, "new", input.text, now);
+  });
+  if (result.cancelled) return result;
+  const { terminalId } = result;
   const stop = watchRoot(input.root, () => {
     void (async () => {
       const fresh = (await store.listSlugs(input.root)).filter((slug) => !known.has(slug));
@@ -298,5 +332,5 @@ export async function start(
   });
   const timer = setTimeout(stop, TRACK_MS);
   timer.unref?.();
-  return { terminalId, request: pointer.request };
+  return result;
 }

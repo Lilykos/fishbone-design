@@ -7,27 +7,27 @@ A port of the MIT-licensed Paseo plugin `paseo-design-canvas` 0.4.1
 
 ## What it does
 
-An agent draws designs as self-contained HTML pages ("artboards") under `design/` in a workspace.
+An agent draws designs as self-contained HTML pages ("artboards") under `orcanvas/` in a workspace.
 A canvas shows them side by side. The person can point at what should change, move elements, fix
 text and tune values. The agent then revises the files. The designs stay in the repo, so the agent
 can build them afterwards.
 
 ## Files (format compatible with Paseo 0.4.1)
 
-Everything lives under `design/` in the workspace:
+Everything lives under `orcanvas/` in the workspace:
 
 | Path | Meaning |
 |---|---|
-| `design/canvas.design.json` | **New.** Opens the canvas: Orca's custom editor takes `.design.json`. Holds `{ "version": 1, "agents": { <slug>: <sessionId> } }` |
-| `design/canvas.json` | Paseo's marker. Read for `agents` if present, and never written |
-| `design/README.md` | The conventions for agents. Rewritten when it is an older copy of our guide; a README the person wrote is left alone |
-| `design/.canvas/dc.mjs` | **New.** The agent CLI (replaces Paseo's agent tools) |
-| `design/<slug>/design.json` | Manifest: `version`, `title`, `kind`, `description?`, `artboards[]` (`id`, `title`, `file`, `width`, `height?`, `group?`, `x?`, `y?`), `tweaks?` |
-| `design/<slug>/<artboard>.html` | One page per artboard, with local CSS, images and fonts only |
-| `design/<slug>/comments.json` | `{ version: 1, nextNumber, comments[] }`, with anchors as in Paseo |
-| `design/<slug>/tweaks.json`, `tweaks.css` | Tweak values set on the canvas |
-| `design/<slug>/.requests/<ts>-<kind>.md` | **New.** Each prompt the canvas sends to an agent, kept as a record |
-| `design/.trash/<slug>-<ts>/` | Deleted designs |
+| `orcanvas/canvas.design.json` | **New.** Opens the canvas: Orca's custom editor takes `.design.json`. Holds `{ "version": 1, "agents": { <slug>: <sessionId> } }` |
+| `orcanvas/canvas.json` | Paseo's marker. Read for `agents` if present, and never written |
+| `orcanvas/README.md` | The conventions for agents. Rewritten when it is an older copy of our guide; a README the person wrote is left alone |
+| `orcanvas/.canvas/dc.mjs` | **New.** The agent CLI (replaces Paseo's agent tools) |
+| `orcanvas/<slug>/design.json` | Manifest: `version`, `title`, `kind`, `description?`, `artboards[]` (`id`, `title`, `file`, `width`, `height?`, `group?`, `x?`, `y?`), `tweaks?` |
+| `orcanvas/<slug>/<artboard>.html` | One page per artboard, with local CSS, images and fonts only |
+| `orcanvas/<slug>/comments.json` | `{ version: 1, nextNumber, comments[] }`, with anchors as in Paseo |
+| `orcanvas/<slug>/tweaks.json`, `tweaks.css` | Tweak values set on the canvas |
+| `orcanvas/<slug>/.requests/<ts>-<kind>.md` | **New.** Each prompt the canvas sends to an agent, kept as a record |
+| `orcanvas/.trash/<slug>-<ts>/` | Deleted designs |
 
 Designs made with the Paseo plugin must open unchanged.
 
@@ -38,8 +38,8 @@ Designs made with the Paseo plugin must open unchanged.
 | A Design tab per agent | Custom editor `canvas` on `.design.json` (`frame: "isolated"`): the full canvas in an editor tab |
 | Server RPC | The worker's `orca.panels.handle("dc.*")` |
 | Polling for changes | `fs.watch` in the worker, then `panels.post("dc.changed")`, debounced 150 ms, ignoring dotfiles |
-| Send message to the agent | Write `.requests/<ts>-<kind>.md`, then `terminal.sendText` with one line: `Read design/<slug>/.requests/<file> and do what it asks.` and Enter |
-| Agent tools (`design_create`, …) | `node design/.canvas/dc.mjs <cmd>`, described in the README |
+| Send message to the agent | Write `.requests/<ts>-<kind>.md`, then `terminal.sendText` with one line: `Read orcanvas/<slug>/.requests/<file> and do what it asks.` and Enter |
+| Agent tools (`design_create`, …) | `node orcanvas/.canvas/dc.mjs <cmd>`, described in the README |
 | Home screen (sidebar) | HTML sidebar panel `home`: an inbox of designs (needs you, working, all, other workspaces) with live thumbnails, a status banner, a settings menu and a new-design composer |
 | Command Center, `/canvas` | Palette commands `Orcanvas: Open canvas` and `Orcanvas: New design…`, plus a keybinding |
 | Design pill above the composer | None (Orca has no composer pills). The status bar item `Design` opens the canvas |
@@ -81,7 +81,7 @@ multi-user editing; a design-system library; network fonts and CDNs (blocked by 
 ## Security
 
 As in Paseo: artboards run in a `sandbox="allow-scripts"` iframe with the design CSP. The worker
-reads and writes only under `<workspace>/design/` (real paths, symlinks checked). The plugin is
+reads and writes only under `<workspace>/orcanvas/` (real paths, symlinks checked). The plugin is
 `trusted-worker` with the capabilities `workspace:read`, `workspace:write`, `agent:read`,
 `agent:launch`, `terminal:send`, `storage:own` and `notifications:show`, which the person approves
 at install.

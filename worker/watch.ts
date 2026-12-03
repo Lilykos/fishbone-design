@@ -3,7 +3,7 @@
 // are ignored and a burst becomes one call.
 import { existsSync, watch, type FSWatcher } from "node:fs";
 import path from "node:path";
-import { DESIGN_DIR } from "../shared/design";
+import { designRoot } from "./paths";
 
 export const DEBOUNCE_MS = 150;
 /**
@@ -27,7 +27,7 @@ function hidden(rel: string): boolean {
 }
 
 function open(root: string, emit: (paths: string[]) => void): () => void {
-  const design = path.join(root, DESIGN_DIR);
+  let design = designRoot(root);
   let pending = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let designWatcher: FSWatcher | null = null;
@@ -78,7 +78,8 @@ function open(root: string, emit: (paths: string[]) => void): () => void {
     if (closed) return;
     try {
       rootWatcher = watch(root, (_event, name) => {
-        if (String(name) !== DESIGN_DIR || !existsSync(design)) return;
+        design = designRoot(root);
+        if (String(name) !== path.basename(design) || !existsSync(design)) return;
         rootWatcher?.close();
         rootWatcher = null;
         watchDesign();

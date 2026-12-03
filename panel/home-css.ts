@@ -42,18 +42,19 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-
 .new:active, .btn:active { transform: scale(.97); }
 
 /* The banner: one sentence about the agent and the next thing to do. Its tone follows the state. */
-.banner { margin: 0 12px; padding: 12px; border-radius: 10px; background: var(--orca-card); border: 1px solid var(--orca-border); }
-.banner.needs { background: color-mix(in srgb, var(--oc-needs) 9%, var(--orca-card)); border-color: color-mix(in srgb, var(--oc-needs) 35%, var(--orca-border)); }
-.banner.live { background: color-mix(in srgb, var(--oc-live) 9%, var(--orca-card)); border-color: color-mix(in srgb, var(--oc-live) 40%, var(--orca-border)); }
+.banner { margin: 4px 12px 0; padding: 16px 15px; border-radius: 12px; background: var(--orca-card); border: 1px solid var(--orca-border); border-inline-start-width: 3px; }
+.banner.needs { background: color-mix(in srgb, var(--oc-needs) 12%, var(--orca-card)); border-color: color-mix(in srgb, var(--oc-needs) 35%, var(--orca-border)); border-inline-start-color: var(--oc-needs); }
+.banner.live { background: color-mix(in srgb, var(--oc-live) 12%, var(--orca-card)); border-color: color-mix(in srgb, var(--oc-live) 40%, var(--orca-border)); border-inline-start-color: var(--oc-live); }
 .banner .who { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--orca-muted-foreground); }
 .banner .who .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .banner .who .text.marked { display: inline-flex; align-items: center; gap: 6px; }
 .banner .who .side { flex: none; }
 .banner.live .who > .spin { color: var(--oc-live); }
-.banner .say { margin: 6px 0 0; font-size: 14px; line-height: 1.4; font-weight: 500; letter-spacing: -.005em; text-wrap: pretty; }
+.banner .say { margin: 9px 0 0; font-size: 17px; line-height: 1.35; font-weight: 600; letter-spacing: -.015em; text-wrap: pretty; }
 .banner .say em { font-style: normal; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--orca-foreground) 35%, transparent); text-underline-offset: 3px; }
 .banner .say q { quotes: none; display: block; margin-top: 2px; font-weight: 400; font-size: 12.5px; color: var(--orca-muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.banner .acts { display: flex; gap: 6px; margin-top: 10px; }
+.banner .acts { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 14px; }
+.banner .acts .btn { height: 32px; }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--orca-border); background: var(--orca-secondary); color: var(--orca-secondary-foreground); font-size: 12.5px; white-space: nowrap; transition: transform 120ms var(--ease-out), filter 120ms; }
 .btn:hover { filter: brightness(1.08); }
 .btn.pri { background: var(--orca-primary); color: var(--orca-primary-foreground); border-color: transparent; }

@@ -3,7 +3,7 @@
 Formerly “Design canvas” (plugin id design-canvas).
 
 Where you and your agents design together, in [Orca](https://github.com/stablyai/orca). Your agent draws
-designs as HTML artboards in `design/`; you look at them side by side on a canvas, point at what should
+designs as HTML artboards in `orcanvas/`; you look at them side by side on a canvas, point at what should
 change, move things, fix text and tune values, and the agent revises. The designs are files in your repo,
 so the agent that drew them can build them too.
 
@@ -15,8 +15,8 @@ the Paseo plugin open unchanged.
 ## Use it
 
 1. **Start a design.** Open the **Orcanvas** panel in the right sidebar (or press `Cmd/Ctrl+Alt+D` for
-   **Orcanvas: Open canvas**, which creates `design/canvas.design.json` the first time). Describe what you want,
-   pick the agent, and press **Create** (`Cmd/Ctrl+Enter`). The agent draws it as HTML artboards in `design/`,
+   **Orcanvas: Open canvas**, which creates `orcanvas/canvas.design.json` the first time). Describe what you want,
+   pick the agent, and press **Create** (`Cmd/Ctrl+Enter`). The agent draws it as HTML artboards in `orcanvas/`,
    and the canvas opens on them. An agent has to be installed; with none running, the panel starts one.
 2. **Point at what should change.** Press **Comment** (`C`) and click an element. It picks the nearest named
    element (Alt+click picks the exact one). Write what should change. The popover's ↑ steps to the parent
@@ -50,34 +50,42 @@ request before sending, and desktop notifications when the agent finishes or nee
 ## How the agent hears you
 
 Orca plugins can't add agent tools yet, so the canvas writes each request to
-`design/<slug>/.requests/<time>-<kind>.md` and types one line into the agent's terminal:
-`Read design/<slug>/.requests/… and do what it asks.` It goes to the agent that drew the design (resumed if
+`orcanvas/<slug>/.requests/<time>-<kind>.md` and types one line into the agent's terminal:
+`Read orcanvas/<slug>/.requests/… and do what it asks.` It goes to the agent that drew the design (resumed if
 it was closed), else the only agent in the workspace, else the one you pick.
 
-Agents work with a small CLI the canvas installs at `design/.canvas/dc.mjs` (guide:
-`design/.canvas/GUIDE.md`):
+For a new agent, Orca's desktop picker offers the installed agents and their model and thinking
+options. The default agent in Orcanvas settings preselects an agent. The request is written after
+you confirm. Orca versions without the native picker offer the agent list in Orcanvas.
+
+Agents work with a small CLI the canvas installs at `orcanvas/.canvas/dc.mjs` (guide:
+`orcanvas/.canvas/GUIDE.md`):
 
 ```bash
-node design/.canvas/dc.mjs create <slug> '<json>'      # set a design up
-node design/.canvas/dc.mjs list | read <slug> [--all]  # what's there, open comments, tweak values
-node design/.canvas/dc.mjs resolve <slug> 1 "what changed" 2 "what changed"
-node design/.canvas/dc.mjs tweaks <slug> '<json list>'
-node design/.canvas/dc.mjs validate [slug]
+node orcanvas/.canvas/dc.mjs create <slug> '<json>'      # set a design up
+node orcanvas/.canvas/dc.mjs list | read <slug> [--all]  # what's there, open comments, tweak values
+node orcanvas/.canvas/dc.mjs resolve <slug> 1 "what changed" 2 "what changed"
+node orcanvas/.canvas/dc.mjs tweaks <slug> '<json list>'
+node orcanvas/.canvas/dc.mjs validate [slug]
 ```
 
 ## Files
 
-Everything lives under `design/`: `<slug>/design.json` (artboards, tweaks), one `<artboard>.html` per
+Everything lives under `orcanvas/`: `<slug>/design.json` (artboards, tweaks), one `<artboard>.html` per
 artboard, `comments.json`, `tweaks.json`/`tweaks.css`, and `.requests/`; `canvas.design.json` opens the
 canvas and remembers which agent session drew each design; `.canvas/` holds the CLI and guide. A
-`design/README.md` you (or Paseo) wrote is left alone.
+`orcanvas/README.md` you (or Paseo) wrote is left alone. Existing canvases in `design/` still open.
+To move one, close its canvas and rename its canvas folder to `orcanvas/` before opening it again.
+If the old folder also holds project materials, move only the canvas files and their local dependencies.
+
+For repeatable canvas work across projects, install the [Orcanvas skill](skills/orcanvas/SKILL.md).
 
 ## Security
 
 The plugin runs a Node worker with your user's access (`trusted-worker`) and asks for: `workspace:read`,
 `workspace:write`, `agent:read`, `agent:launch`, `terminal:send` (only to type the one-line pointer into an
 agent), `storage:own`, `settings:own`, `notifications:show`. The worker reads and writes only under each workspace's
-`design/`, refusing paths and symlinks that lead outside it. Artboards run in sandboxed iframes with a
+`orcanvas/`, refusing paths and symlinks that lead outside it. Artboards run in sandboxed iframes with a
 content security policy that blocks network loads; a design's own script can still navigate its frame,
 so open only designs you trust.
 

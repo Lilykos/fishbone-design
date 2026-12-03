@@ -17,15 +17,15 @@ test('Open canvas sets the focused workspace up and opens its canvas entry', asy
   const root = makeRoot([])
   const { host, worker } = await boot({ w1: root }, 'w1')
   await worker.command('orcanvas.openCanvas')
-  assert.ok(existsSync(path.join(root, 'design/canvas.design.json')))
-  assert.deepEqual((host.callsOf('editor.open') as any[])[0], { workspaceId: 'w1', path: 'design/canvas.design.json' })
+  assert.ok(existsSync(path.join(root, 'orcanvas/canvas.design.json')))
+  assert.deepEqual((host.callsOf('editor.open') as any[])[0], { workspaceId: 'w1', path: 'orcanvas/canvas.design.json' })
   await worker.deactivate()
 })
 
-test('Open canvas in a workspace opened at design/ opens the entry beside it', async () => {
+test('Open canvas in a workspace opened at orcanvas/ opens the entry beside it', async () => {
   const root = makeRoot(['minimal'])
   await (await import('./store.ts')).initCanvas(root)
-  const { host, worker } = await boot({ wd: path.join(root, 'design') }, 'wd')
+  const { host, worker } = await boot({ wd: path.join(root, 'orcanvas') }, 'wd')
   await worker.command('orcanvas.openCanvas')
   assert.deepEqual((host.callsOf('editor.open') as any[])[0], { workspaceId: 'wd', path: 'canvas.design.json' })
   await worker.deactivate()
