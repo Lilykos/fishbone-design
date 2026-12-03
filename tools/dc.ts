@@ -7,13 +7,13 @@ import { mkdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "../vendor/zod.js";
-import { artboardSchema, CLI_FILE, designKindSchema, DESIGN_DIR, isOpen, MANIFEST_FILE, type Manifest, manifestSchema, slugSchema } from "../shared/design";
+import { artboardSchema, CLI_FILE, designKindSchema, DESIGN_DIR, isOpen, LEGACY_DESIGN_DIR, MANIFEST_FILE, type Manifest, manifestSchema, slugSchema } from "../shared/design";
 import { formatComment, formatTweaks } from "../shared/prompts";
 import { tweaksListSchema } from "../shared/tweaks";
 import { designDir, designRoot } from "../worker/paths";
 import * as store from "../worker/store";
 
-const USAGE = `node design/.canvas/dc.mjs <command>
+const USAGE = `node ${DESIGN_DIR}/${CLI_FILE} <command>
   create <slug> '<json>'            {"title","kind","description"?,"artboards":[{"id","title","width","height"?,"group"?,"file"?}]}
   list                              designs with artboard and open-comment counts
   read <slug> [--all]               manifest, open comments (--all: resolved too) and tweak values
@@ -37,9 +37,11 @@ const invalid = (message: string, extra: Record<string, unknown> = {}) => new Ex
  */
 function findRoot(from: string): string {
   const self = fileURLToPath(import.meta.url);
-  if (self.endsWith(path.sep + path.join(DESIGN_DIR, CLI_FILE))) return path.dirname(path.dirname(path.dirname(self)));
+  if ([DESIGN_DIR, LEGACY_DESIGN_DIR].some((folder) => self.endsWith(path.sep + path.join(folder, CLI_FILE)))) {
+    return path.dirname(path.dirname(path.dirname(self)));
+  }
   for (let dir = path.resolve(from); ; dir = path.dirname(dir)) {
-    if (existsSync(path.join(dir, DESIGN_DIR)) && path.basename(dir) !== DESIGN_DIR) return dir;
+    if (existsSync(designRoot(dir))) return dir;
     if (path.dirname(dir) === dir) return path.resolve(from);
   }
 }
@@ -99,7 +101,8 @@ async function create(root: string, args: string[]) {
   const input = createInput.safeParse(parseJson(args[1], "the design JSON"));
   if (!input.success) throw invalid(`Invalid design: ${issues(input.error)}`);
   const dir = designDir(root, slug);
-  if (existsSync(dir)) throw invalid(`${DESIGN_DIR}/${slug}/ already exists. Pick another slug, or edit that design.`);
+  const folder = path.basename(designRoot(root));
+  if (existsSync(dir)) throw invalid(`${folder}/${slug}/ already exists. Pick another slug, or edit that design.`);
   const manifest: Manifest = {
     version: 1,
     title: input.data.title,
@@ -117,8 +120,8 @@ async function create(root: string, args: string[]) {
   }
   return {
     ok: true,
-    message: `Created ${DESIGN_DIR}/${slug}/. It shows on Orcanvas now. Replace each placeholder page with the design; conventions are in ${DESIGN_DIR}/README.md.`,
-    files: checked.data.artboards.map((artboard) => `${DESIGN_DIR}/${slug}/${artboard.file}`),
+    message: `Created ${folder}/${slug}/. It shows on Orcanvas now. Replace each placeholder page with the design; conventions are in ${folder}/README.md.`,
+    files: checked.data.artboards.map((artboard) => `${folder}/${slug}/${artboard.file}`),
   };
 }
 

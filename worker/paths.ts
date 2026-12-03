@@ -1,12 +1,23 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
+import { lstatSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import path from "node:path";
-import { DESIGN_DIR } from "../shared/design";
+import { CANVAS_ENTRY, CANVAS_FILE, DESIGN_DIR, LEGACY_DESIGN_DIR } from "../shared/design";
 
 export class PathError extends Error {}
 
+export function isCanvasFolder(folder: string): boolean {
+  return [CANVAS_ENTRY, CANVAS_FILE].some((marker) =>
+    lstatSync(path.join(folder, marker), { throwIfNoEntry: false })?.isFile(),
+  );
+}
+
 export function designRoot(workspaceRoot: string): string {
-  return path.join(workspaceRoot, DESIGN_DIR);
+  const current = path.join(workspaceRoot, DESIGN_DIR);
+  if (lstatSync(current, { throwIfNoEntry: false })) return current;
+  const legacy = path.join(workspaceRoot, LEGACY_DESIGN_DIR);
+  return lstatSync(legacy, { throwIfNoEntry: false })?.isDirectory() &&
+    isCanvasFolder(legacy) ? legacy : current;
 }
 
 export function designDir(workspaceRoot: string, slug: string): string {
@@ -36,6 +47,10 @@ export async function resolveInside(allowedRoot: string, fromDir: string, refere
  * writes through a link out of the workspace's design/. Call it after the folder exists.
  */
 export async function assertInsideDesign(workspaceRoot: string, folder: string): Promise<void> {
-  const [realBase, realFolder] = await Promise.all([realpath(designRoot(workspaceRoot)), realpath(folder)]);
+  const base = designRoot(workspaceRoot);
+  const [realWorkspace, realBase, realFolder] = await Promise.all([realpath(workspaceRoot), realpath(base), realpath(folder)]);
+  if (realBase !== path.join(realWorkspace, path.basename(base))) {
+    throw new PathError(`${base} links outside its own folder`);
+  }
   if (!within(realBase, realFolder)) throw new PathError(`${folder} links outside ${designRoot(workspaceRoot)}`);
 }

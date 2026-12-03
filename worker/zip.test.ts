@@ -13,17 +13,17 @@ test('export then import round-trips a design and renames a taken slug', async (
   const result = await importDesign(to, zip)
   assert.equal(result.slug, 'minimal-2')
   assert.equal(
-    readFileSync(path.join(to, 'design/minimal-2/a.html'), 'utf8'),
-    readFileSync(path.join(from, 'design/minimal/a.html'), 'utf8')
+    readFileSync(path.join(to, 'orcanvas/minimal-2/a.html'), 'utf8'),
+    readFileSync(path.join(from, 'orcanvas/minimal/a.html'), 'utf8')
   )
-  assert.equal(JSON.parse(readFileSync(path.join(to, 'design/minimal-2/design.json'), 'utf8')).title, 'Minimal (2)')
+  assert.equal(JSON.parse(readFileSync(path.join(to, 'orcanvas/minimal-2/design.json'), 'utf8')).title, 'Minimal (2)')
   assert.equal(result.title, 'Minimal (2)')
 })
 
 test('export leaves out dot-folders such as the request history', async () => {
   const root = makeRoot(['minimal'])
-  mkdirSync(path.join(root, 'design/minimal/.requests'))
-  writeFileSync(path.join(root, 'design/minimal/.requests/x.md'), 'Fix the title\n')
+  mkdirSync(path.join(root, 'orcanvas/minimal/.requests'))
+  writeFileSync(path.join(root, 'orcanvas/minimal/.requests/x.md'), 'Fix the title\n')
   const { zip } = await exportDesign(root, 'minimal')
   const names = readZip(zip).map((entry) => entry.name)
   assert.ok(names.includes('minimal/design.json'))
@@ -37,8 +37,8 @@ test('import leaves out dot-folders, as zips exported before that fix still carr
     { name: 'minimal/.requests/x.md', data: Buffer.from('Fix the title\n'), mtime: Date.now() }
   ])
   const { slug } = await importDesign(to, zip)
-  assert.ok(existsSync(path.join(to, 'design', slug, 'design.json')))
-  assert.ok(!existsSync(path.join(to, 'design', slug, '.requests')))
+  assert.ok(existsSync(path.join(to, 'orcanvas', slug, 'design.json')))
+  assert.ok(!existsSync(path.join(to, 'orcanvas', slug, '.requests')))
 })
 
 test('import refuses an entry that leaves the folder', async () => {

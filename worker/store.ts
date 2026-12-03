@@ -100,6 +100,7 @@ export async function isInitialized(root: string): Promise<boolean> {
 export async function initCanvas(root: string): Promise<boolean> {
   const dir = designRoot(root);
   await mkdir(dir, { recursive: true });
+  await assertInsideDesign(root, dir);
   await refreshGuide(root);
   const marker = path.join(dir, CANVAS_ENTRY);
   try {
@@ -152,10 +153,13 @@ export async function writeIfChanged(file: string, text: string): Promise<void> 
  */
 export async function refreshGuide(root: string): Promise<void> {
   const base = designRoot(root);
+  await mkdir(base, { recursive: true });
+  await assertInsideDesign(root, base);
   const canvas = path.join(base, ".canvas");
   await mkdir(canvas, { recursive: true });
   await assertInsideDesign(root, canvas);
-  await writeIfChanged(path.join(canvas, "GUIDE.md"), DESIGN_GUIDE);
+  const guide = DESIGN_GUIDE(path.basename(base));
+  await writeIfChanged(path.join(canvas, "GUIDE.md"), guide);
   // Generated files stay out of git status: the CLI bundle is rewritten on every plugin update. A .gitignore
   // the person edited is left as it is; only a missing one is written.
   const ignore = path.join(canvas, ".gitignore");
@@ -166,8 +170,8 @@ export async function refreshGuide(root: string): Promise<void> {
   const readme = path.join(base, README_FILE);
   const current = await readOrNull(readme);
   const isOrcaGuide = current !== null && (current.startsWith(GUIDE_START) || current.startsWith(LEGACY_GUIDE_START));
-  if (current === DESIGN_GUIDE || (current !== null && !isOrcaGuide)) return;
-  await writeFileAtomic(readme, DESIGN_GUIDE);
+  if (current === guide || (current !== null && !isOrcaGuide)) return;
+  await writeFileAtomic(readme, guide);
 }
 
 export type ManifestRead = { manifest: Manifest; error: null } | { manifest: null; error: string };

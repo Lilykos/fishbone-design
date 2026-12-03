@@ -623,7 +623,7 @@ test('the tweak footer has one primary action: asking for tweaks, then Apply onc
   const toggle = c.$$('.dc-tweak')[2]!.querySelector('input[type="checkbox"]') as HTMLInputElement
   toggle.checked = false
   toggle.dispatchEvent(new c.dom.win.Event('change', { bubbles: true }) as unknown as Event)
-  assert.deepEqual(primary(), ['Apply to design files…'])
+  assert.deepEqual(primary(), ['Send tweaks…'])
   assert.deepEqual(quiet(), ['Reset', 'Ask the agent for tweaks'])
   assert.ok(c.$$('.dc-tweak-quiet .dc-btn').every((b) => b.classList.contains('dc-ghost')), 'the text buttons are quiet')
   // Reset puts the one primary action back.
@@ -633,6 +633,15 @@ test('the tweak footer has one primary action: asking for tweaks, then Apply onc
   // The footer's text starts on the same left edge as the tweak rows' text.
   const win = c.dom.win as unknown as { getComputedStyle(node: Element): { paddingLeft: string } }
   assert.equal(win.getComputedStyle(foot).paddingLeft, win.getComputedStyle(c.$('.dc-tweaks')!).paddingLeft)
+})
+
+test('an empty tweak list cannot send values and can ask for controls', async () => {
+  const c = await mount({ comments: [], tweaks: [] })
+  click(c.byName('Tweaks'))
+  const send = c.byName('Send tweaks…') as HTMLButtonElement
+  const ask = c.byName('Ask the agent for tweaks') as HTMLButtonElement
+  assert.equal(send.disabled, true)
+  assert.equal(ask.disabled, false)
 })
 
 const spots = (c: Mounted) => c.$$('.dc-board').map((b) => `${b.style.left},${b.style.top}`)

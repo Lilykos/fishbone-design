@@ -228,7 +228,7 @@ export function createList(actions: ListActions): List {
       row.send.append(action === "send" ? t("panelSend") : t("panelOpen"));
     }
     row.send.setAttribute("aria-label", action === "send" ? t("panelSendAria", { title: design.title }) : t("panelOpenAria", { title: design.title }));
-    row.root.title = design.error ?? `${design.workspaceName}/design/${design.slug}`;
+    row.root.title = design.error ?? `${design.workspaceName} · ${design.slug}`;
     const detail = spec.line ? spec.line.text : design.error ? t("designUnreadable") : "";
     row.open.setAttribute("aria-label", [t("panelOpenAria", { title: design.title }), detail, kind !== "item" && design.openComments ? counted("openComments", design.openComments) : ""].filter(Boolean).join(", "));
     // The note sits in the row's text column so it reads with its row.

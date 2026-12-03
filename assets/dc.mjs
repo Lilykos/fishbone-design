@@ -8812,7 +8812,9 @@ function usesVariable(html, name) {
 }
 
 // shared/design.ts
-var DESIGN_DIR = "design";
+var DESIGN_DIR = "orcanvas";
+var LEGACY_DESIGN_DIR = "design";
+var CANVAS_FILE = "canvas.json";
 var MANIFEST_FILE = "design.json";
 var COMMENTS_FILE = "comments.json";
 var README_FILE = "README.md";
@@ -8958,12 +8960,21 @@ function formatTweaks(manifest, values) {
 }
 
 // worker/paths.ts
+import { lstatSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import path from "node:path";
 var PathError = class extends Error {
 };
+function isCanvasFolder(folder) {
+  return [CANVAS_ENTRY, CANVAS_FILE].some(
+    (marker) => lstatSync(path.join(folder, marker), { throwIfNoEntry: false })?.isFile()
+  );
+}
 function designRoot(workspaceRoot) {
-  return path.join(workspaceRoot, DESIGN_DIR);
+  const current = path.join(workspaceRoot, DESIGN_DIR);
+  if (lstatSync(current, { throwIfNoEntry: false })) return current;
+  const legacy = path.join(workspaceRoot, LEGACY_DESIGN_DIR);
+  return lstatSync(legacy, { throwIfNoEntry: false })?.isDirectory() && isCanvasFolder(legacy) ? legacy : current;
 }
 function designDir(workspaceRoot, slug) {
   return path.join(designRoot(workspaceRoot), slug);
@@ -8981,7 +8992,11 @@ async function resolveInside(allowedRoot, fromDir, reference) {
   return realTarget;
 }
 async function assertInsideDesign(workspaceRoot, folder) {
-  const [realBase, realFolder] = await Promise.all([realpath(designRoot(workspaceRoot)), realpath(folder)]);
+  const base2 = designRoot(workspaceRoot);
+  const [realWorkspace, realBase, realFolder] = await Promise.all([realpath(workspaceRoot), realpath(base2), realpath(folder)]);
+  if (realBase !== path.join(realWorkspace, path.basename(base2))) {
+    throw new PathError(`${base2} links outside its own folder`);
+  }
   if (!within(realBase, realFolder)) throw new PathError(`${folder} links outside ${designRoot(workspaceRoot)}`);
 }
 
@@ -8992,20 +9007,21 @@ import path3 from "node:path";
 
 // worker/guide.ts
 var sizes = Object.entries(SIZE_PRESETS).map(([name, size]) => `${name} ${size.width}x${size.height}`).join(", ");
-var CLI2 = "node design/.canvas/dc.mjs";
 var GUIDE_START = "# Designs\n\nThis folder holds designs shown on Orcanvas in Orca.";
 var LEGACY_GUIDE_START = "# Designs\n\nThis folder holds designs shown on the Design canvas in Orca.";
-var DESIGN_GUIDE = `# Designs
+function DESIGN_GUIDE(folder = DESIGN_DIR) {
+  const CLI2 = `node ${folder}/${CLI_FILE}`;
+  return `# Designs
 
 This folder holds designs shown on Orcanvas in Orca. The user looks at them there,
 points at elements and writes comments, and asks you to revise.
 
 ## The canvas CLI
 
-Run these from the folder that contains \`design/\`. When your workspace is the \`design/\` folder itself,
+Run these from the folder that contains \`${folder}/\`. When your workspace is the \`${folder}/\` folder itself,
 drop the prefix and use \`node .canvas/dc.mjs\` instead. Each prints JSON and exits 0 (ok), 1 (usage) or 2 (invalid).
 
-- \`${CLI2} create <slug> '<json>'\`: makes \`design/<slug>/\` with design.json and a placeholder page per
+- \`${CLI2} create <slug> '<json>'\`: makes \`${folder}/<slug>/\` with design.json and a placeholder page per
   artboard, which you then overwrite. The JSON is \`{"title", "kind", "description"?, "artboards": [{"id",
   "title", "width", "height"?, "group"?, "file"?}]}\`; \`file\` defaults to \`<id>.html\`.
 - \`${CLI2} list\`: the designs, with artboard and open-comment counts.
@@ -9018,12 +9034,12 @@ drop the prefix and use \`node .canvas/dc.mjs\` instead. Each prints JSON and ex
 
 ## Layout
 
-- \`design/<slug>/design.json\`: the design's manifest.
-- \`design/<slug>/<artboard>.html\`: one self-contained HTML page per artboard.
-- \`design/<slug>/comments.json\`: the user's comments, written by the canvas. Only mark comments resolved (below).
-- \`design/<slug>/${TWEAKS_FILE}\` and \`${TWEAKS_CSS}\`: the tweak values the user set, written by the canvas. Don't edit them.
-- \`design/canvas.design.json\`: opens the canvas in Orca. Leave it as it is.
-- \`design/<slug>/.requests/\`: what the canvas asked you, one file per request.
+- \`${folder}/<slug>/design.json\`: the design's manifest.
+- \`${folder}/<slug>/<artboard>.html\`: one self-contained HTML page per artboard.
+- \`${folder}/<slug>/comments.json\`: the user's comments, written by the canvas. Only mark comments resolved (below).
+- \`${folder}/<slug>/${TWEAKS_FILE}\` and \`${TWEAKS_CSS}\`: the tweak values the user set, written by the canvas. Don't edit them.
+- \`${folder}/canvas.design.json\`: opens the canvas in Orca. Leave it as it is.
+- \`${folder}/<slug>/.requests/\`: what the canvas asked you, one file per request.
 
 \`design.json\`:
 
@@ -9093,6 +9109,7 @@ Comments arrive as a message listing each comment's number, artboard, the elemen
 mark the comments resolved with \`${CLI2} resolve\`, with one line per comment on what you changed
 for it. Don't edit comments.json by hand.
 `;
+}
 
 // worker/store.ts
 import { fileURLToPath } from "node:url";
@@ -9295,6 +9312,7 @@ function serialize(key, task) {
 async function initCanvas(root) {
   const dir = designRoot(root);
   await mkdir(dir, { recursive: true });
+  await assertInsideDesign(root, dir);
   await refreshGuide(root);
   const marker = path3.join(dir, CANVAS_ENTRY);
   try {
@@ -9329,10 +9347,13 @@ async function writeIfChanged(file, text) {
 }
 async function refreshGuide(root) {
   const base2 = designRoot(root);
+  await mkdir(base2, { recursive: true });
+  await assertInsideDesign(root, base2);
   const canvas = path3.join(base2, ".canvas");
   await mkdir(canvas, { recursive: true });
   await assertInsideDesign(root, canvas);
-  await writeIfChanged(path3.join(canvas, "GUIDE.md"), DESIGN_GUIDE);
+  const guide = DESIGN_GUIDE(path3.basename(base2));
+  await writeIfChanged(path3.join(canvas, "GUIDE.md"), guide);
   const ignore = path3.join(canvas, ".gitignore");
   if (await readOrNull(ignore) === null) await writeFileAtomic(ignore, "*\n");
   const asset = cliAsset();
@@ -9341,8 +9362,8 @@ async function refreshGuide(root) {
   const readme = path3.join(base2, README_FILE);
   const current = await readOrNull(readme);
   const isOrcaGuide = current !== null && (current.startsWith(GUIDE_START) || current.startsWith(LEGACY_GUIDE_START));
-  if (current === DESIGN_GUIDE || current !== null && !isOrcaGuide) return;
-  await writeFileAtomic(readme, DESIGN_GUIDE);
+  if (current === guide || current !== null && !isOrcaGuide) return;
+  await writeFileAtomic(readme, guide);
 }
 async function readManifest(root, slug) {
   const file = path3.join(designDir(root, slug), MANIFEST_FILE);
@@ -9515,7 +9536,7 @@ async function unusedVariables(root, slug, manifest) {
 }
 
 // tools/dc.ts
-var USAGE = `node design/.canvas/dc.mjs <command>
+var USAGE = `node ${DESIGN_DIR}/${CLI_FILE} <command>
   create <slug> '<json>'            {"title","kind","description"?,"artboards":[{"id","title","width","height"?,"group"?,"file"?}]}
   list                              designs with artboard and open-comment counts
   read <slug> [--all]               manifest, open comments (--all: resolved too) and tweak values
@@ -9533,9 +9554,11 @@ var usage = (message) => new Exit(1, { ok: false, error: message, usage: USAGE }
 var invalid = (message, extra = {}) => new Exit(2, { ok: false, error: message, ...extra });
 function findRoot(from) {
   const self = fileURLToPath2(import.meta.url);
-  if (self.endsWith(path4.sep + path4.join(DESIGN_DIR, CLI_FILE))) return path4.dirname(path4.dirname(path4.dirname(self)));
+  if ([DESIGN_DIR, LEGACY_DESIGN_DIR].some((folder) => self.endsWith(path4.sep + path4.join(folder, CLI_FILE)))) {
+    return path4.dirname(path4.dirname(path4.dirname(self)));
+  }
   for (let dir = path4.resolve(from); ; dir = path4.dirname(dir)) {
-    if (existsSync(path4.join(dir, DESIGN_DIR)) && path4.basename(dir) !== DESIGN_DIR) return dir;
+    if (existsSync(designRoot(dir))) return dir;
     if (path4.dirname(dir) === dir) return path4.resolve(from);
   }
 }
@@ -9589,7 +9612,8 @@ async function create(root, args) {
   const input = createInput.safeParse(parseJson(args[1], "the design JSON"));
   if (!input.success) throw invalid(`Invalid design: ${issues(input.error)}`);
   const dir = designDir(root, slug);
-  if (existsSync(dir)) throw invalid(`${DESIGN_DIR}/${slug}/ already exists. Pick another slug, or edit that design.`);
+  const folder = path4.basename(designRoot(root));
+  if (existsSync(dir)) throw invalid(`${folder}/${slug}/ already exists. Pick another slug, or edit that design.`);
   const manifest = {
     version: 1,
     title: input.data.title,
@@ -9607,8 +9631,8 @@ async function create(root, args) {
   }
   return {
     ok: true,
-    message: `Created ${DESIGN_DIR}/${slug}/. It shows on Orcanvas now. Replace each placeholder page with the design; conventions are in ${DESIGN_DIR}/README.md.`,
-    files: checked.data.artboards.map((artboard) => `${DESIGN_DIR}/${slug}/${artboard.file}`)
+    message: `Created ${folder}/${slug}/. It shows on Orcanvas now. Replace each placeholder page with the design; conventions are in ${folder}/README.md.`,
+    files: checked.data.artboards.map((artboard) => `${folder}/${slug}/${artboard.file}`)
   };
 }
 async function list(root) {

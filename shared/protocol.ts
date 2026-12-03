@@ -43,6 +43,11 @@ export interface ImportResult {
   kept: string[];
 }
 
+export type LaunchChoice = { agent?: string; nativePicker?: boolean };
+export type LaunchResult =
+  | { cancelled: true }
+  | { cancelled?: false; terminalId: string; request: string; agent: string };
+
 declare module "orca" {
   interface PluginRequests {
     /** Which workspace holds the canvas entry with this text (by its id, else exact text). */
@@ -107,7 +112,7 @@ export type RequestKind = "comments" | "tweaks" | "apply-tweaks" | "fix" | "new"
 
 declare module "orca" {
   interface PluginRequests {
-    "dc.agents": { input: WsInput & { slug?: string }; output: { rows: AgentRow[]; preferred: string | null; workspaceName?: string | null } };
+    "dc.agents": { input: WsInput & { slug?: string }; output: { rows: AgentRow[]; preferred: string | null; workspaceName?: string | null; nativePicker?: boolean } };
     /** Opens the design's design.json in an editor tab of Orca. */
     "dc.openManifest": { input: DesignInput; output: Record<string, never> };
     "dc.send": {
@@ -115,12 +120,12 @@ declare module "orca" {
       output: { terminalId: string; request: string };
     };
     "dc.launch": {
-      input: DesignInput & { kind: RequestKind; text: string; agent: string };
-      output: { terminalId: string; request: string };
+      input: DesignInput & LaunchChoice & { kind: RequestKind; text: string };
+      output: LaunchResult;
     };
     "dc.start": {
-      input: WsInput & { brief: string; kind?: string; agent: string };
-      output: { terminalId: string; request: string };
+      input: WsInput & LaunchChoice & { brief: string; kind?: string };
+      output: LaunchResult;
     };
   }
 }

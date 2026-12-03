@@ -3,6 +3,7 @@
 // several agents, or none.
 import type { Anchor, Comment, Manifest } from "../shared/design";
 import type { AgentRow, RequestKind } from "../shared/protocol";
+import { DEFAULT_AGENTS, type DefaultAgent } from "../shared/settings";
 import { button, el } from "./dom";
 import { describeFailure } from "./errors";
 import { icon } from "./icons";
@@ -10,6 +11,9 @@ import { t } from "./i18n";
 
 /** The option value that resumes the design's recorded agent session (the worker does the resume). */
 export const RESUME = "__resume__";
+const START_PREFIX = "__start__:";
+const PICK_AGENT = "__pick_agent__";
+const START_AGENTS = DEFAULT_AGENTS.filter((agent) => agent !== "ask");
 
 export interface SheetModel {
   options: { terminalId: string; label: string }[];
@@ -87,10 +91,14 @@ export function commentsSummary(manifest: Manifest | null, comments: readonly Co
 }
 
 /** Where a new design goes, for the New design card: the same agent choice as the send sheet. */
-export function newDesignTarget(rows: readonly AgentRow[], workspaceName: string | null): string {
+export function newDesignTarget(rows: readonly AgentRow[], workspaceName: string | null, defaultAgent: DefaultAgent = "claude"): string {
   const model = sheetModel(rows, null);
   const where = workspaceName ?? "";
-  if (model.offerLaunch) return workspaceName ? t("newDesignTargetNew", { agent: "Claude", workspace: where }) : t("sendSheetLeadNew", { agent: "Claude" });
+  if (model.offerLaunch) {
+    if (defaultAgent === "ask") return t("newDesignTargetChoose");
+    const agent = agentTitle(defaultAgent);
+    return workspaceName ? t("newDesignTargetNew", { agent, workspace: where }) : t("sendSheetLeadNew", { agent });
+  }
   const name = pickedName(model, rows, model.selected);
   if (name) return t("sendSheetLead", { agent: name });
   return t("newDesignTargetChoose");
@@ -119,8 +127,10 @@ export interface SheetOptions {
   preferred: string | null;
   /** The terminal the person already picked beside the Send button, when it is one of the options. */
   choose?: string;
+  defaultAgent?: DefaultAgent;
   onSend(terminalId: string): Promise<void>;
   onLaunch(agent: string): Promise<void>;
+  onPickAgent?(): Promise<boolean>;
 }
 
 const TITLES: Record<RequestKind, string> = {
@@ -133,7 +143,7 @@ const TITLES: Record<RequestKind, string> = {
 
 /** Swaps a button's content for a pulsing dot and a busy label; `restore` puts its own content back. */
 function showBusy(control: HTMLButtonElement, label: string): Node[] {
-  const idle = [...control.childNodes].map((node) => node.cloneNode(true));
+  const idle = [...control.childNodes];
   const dot = el("span", "dc-dot");
   dot.setAttribute("aria-hidden", "true");
   control.textContent = "";
@@ -197,57 +207,80 @@ export function openSendSheet(options: SheetOptions): Promise<boolean> {
     // Runs one action. Cancel and Escape stay blocked until it settles: a send that is cancelled but
     // still delivered would be sent again. The sheet takes focus while it waits, so Tab stays inside.
     // On failure the message sits above the buttons and focus goes back to the button.
-    const run = async (control: HTMLButtonElement, busyLabel: string, select: HTMLSelectElement | null, action: () => Promise<void>) => {
-      options.onConfirm?.();
+    const run = async (
+      control: HTMLButtonElement,
+      busyLabel: string,
+      select: HTMLSelectElement,
+      action: () => Promise<void | boolean>,
+      picking: boolean,
+    ) => {
+      if (!picking) options.onConfirm?.();
       const idle = showBusy(control, busyLabel);
       control.disabled = true;
       cancel.disabled = true;
-      if (select) select.disabled = true;
+      select.disabled = true;
       sheet.setAttribute("aria-busy", "true");
       state.busy = true;
       error.textContent = "";
       sheet.focus();
       try {
-        await action();
-        finish(true);
+        const sent = (await action()) !== false;
+        if (sent && picking) options.onConfirm?.();
+        finish(sent);
       } catch (failure) {
         state.busy = false;
         sheet.removeAttribute("aria-busy");
         showIdle(control, idle);
         control.disabled = false;
         cancel.disabled = false;
-        if (select) select.disabled = false;
+        select.disabled = false;
         error.innerHTML = icon("alert");
         error.append(document.createTextNode(t("sendSheetFailed", { error: describeFailure(failure) })));
         control.focus();
       }
     };
 
-    if (model.offerLaunch) {
-      subline.textContent = sendLead(model, options.rows, null);
-      row.append(el("span", "dc-spacer"), cancel);
-      const launch = button(t("sendSheetLaunch"), "sparkles", () => void run(launch, t("sendSheetStarting"), null, () => options.onLaunch("claude")), "dc-btn dc-primary");
-      row.append(launch);
-    } else {
-      const select = el("select");
-      select.id = "dc-sheet-agent";
-      const agentName = el("label", "dc-hint", t("sendSheetTo"));
-      agentName.setAttribute("for", select.id);
-      if (!model.selected) select.append(new Option(t("sendSheetChoose"), "", true, true));
-      for (const option of model.options) select.append(new Option(option.label, option.terminalId, false, option.terminalId === model.selected));
-      const send = button(t("sendSheetSend"), "send", () => void run(send, t("sendSheetSending"), select, () => options.onSend(select.value)), "dc-btn dc-primary");
-      send.disabled = !model.canSend;
-      // The picked agent's name under the title, and the note when it is busy with another task.
-      const update = () => {
-        const picked = options.rows.find((candidate) => candidate.terminalId === select.value);
-        send.disabled = !select.value;
-        subline.textContent = sendLead(model, options.rows, select.value || null);
-        queued.hidden = picked?.state !== "working";
-      };
-      select.addEventListener("change", update);
-      update();
-      row.append(agentName, select, cancel, send);
+    const defaultAgent = options.defaultAgent ?? "claude";
+    const selected = model.selected ?? (model.offerLaunch
+      ? options.onPickAgent ? PICK_AGENT : defaultAgent !== "ask" ? `${START_PREFIX}${defaultAgent}` : ""
+      : "");
+    const select = el("select");
+    select.id = "dc-sheet-agent";
+    const agentName = el("label", "dc-hint", t("sendSheetTo"));
+    agentName.setAttribute("for", select.id);
+    if (!selected) select.append(new Option(t("sendSheetChoose"), "", true, true));
+    for (const option of model.options) select.append(new Option(option.label, option.terminalId));
+    if (options.onPickAgent) select.append(new Option(t("sendSheetPickAgent"), PICK_AGENT));
+    else for (const agent of START_AGENTS) {
+      select.append(new Option(t("sendSheetNewAgent", { agent: agentTitle(agent) }), `${START_PREFIX}${agent}`));
     }
+    select.value = selected;
+    const newAgent = () => START_AGENTS.find((agent) => select.value === `${START_PREFIX}${agent}`);
+    const send = button("", "send", () => {
+      const start = newAgent();
+      const target = select.value;
+      const picking = target === PICK_AGENT && options.onPickAgent;
+      if (picking) void run(send, t("sendSheetPicking"), select, picking, true);
+      else void run(send, t(start ? "sendSheetStarting" : "sendSheetSending"), select, () =>
+        start ? options.onLaunch(start) : options.onSend(target),
+      false);
+    }, "dc-btn dc-primary");
+    const label = send.appendChild(el("span", "dc-send-label"));
+    const update = () => {
+      const start = newAgent();
+      const picked = options.rows.find((candidate) => candidate.terminalId === select.value);
+      send.disabled = !select.value;
+      const picking = select.value === PICK_AGENT;
+      label.textContent = picking ? t("sendSheetChooseAgentAction") : start ? t("sendSheetLaunch", { agent: agentTitle(start) }) : t("sendSheetSend");
+      subline.textContent = picking
+        ? t("sendSheetLeadPickAgent")
+        : start ? t("sendSheetLeadNew", { agent: agentTitle(start) })
+          : select.value ? sendLead(model, options.rows, select.value) : t("sendSheetLeadChoose");
+      queued.hidden = picked?.state !== "working";
+    };
+    select.addEventListener("change", update);
+    update();
+    row.append(agentName, select, cancel, send);
     sheet.append(row);
     veil.addEventListener("keydown", (event) => {
       event.stopPropagation();
@@ -257,6 +290,10 @@ export function openSendSheet(options: SheetOptions): Promise<boolean> {
     options.host.append(veil);
     (sheet.querySelector("select, .dc-primary") as HTMLElement | null)?.focus();
   });
+}
+
+function agentTitle(agent: (typeof START_AGENTS)[number]): string {
+  return agent === "codex" ? "Codex" : "Claude";
 }
 
 /** Keeps Tab and Shift+Tab inside the sheet: from its last control to its first, and back. */

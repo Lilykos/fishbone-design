@@ -38,7 +38,7 @@ async function boot(root: string, options: Boot = {}) {
 
 /** A design the agent has just drawn: one folder, boards[i] true when its page is written, false when it is still the placeholder. */
 function drawDesign(root: string, slug: string, title: string, boards: boolean[], comments?: unknown) {
-  const dir = path.join(root, 'design', slug)
+  const dir = path.join(root, 'orcanvas', slug)
   mkdirSync(dir, { recursive: true })
   const artboards = boards.map((_, i) => ({ id: `b${i + 1}`, title: `Board ${i + 1}`, file: `b${i + 1}.html`, width: 390, height: 844 }))
   writeFileSync(path.join(dir, 'design.json'), JSON.stringify({ version: 1, title, kind: 'prototype', artboards }))
@@ -78,7 +78,7 @@ test('dc.status reports the agent: idle, needs an answer, and working', async ()
   const root = makeRoot(['minimal'])
   await initCanvas(root)
   const old = new Date(Date.now() - 3_600_000)
-  for (const name of ['a.html', 'design.json', 'style.css', 'assets/p.png']) utimesSync(path.join(root, 'design/minimal', name), old, old)
+  for (const name of ['a.html', 'design.json', 'style.css', 'assets/p.png']) utimesSync(path.join(root, 'orcanvas/minimal', name), old, old)
   const { host, worker } = await boot(root, { agents: [agentRow('done', Date.now() - 3_600_000)] })
   assert.equal((await worker.request('dc.status', { ws: 'w1' })).banner.text, '1 design · Claude idle')
   host.respond('agents.list', { agents: [agentRow('waiting')] })
@@ -114,7 +114,7 @@ test('a design with every page written and the agent working on it is being revi
   await initCanvas(root)
   drawDesign(root, 'pricing', 'Pricing page', [true, true])
   const old = new Date(Date.now() - 3_600_000)
-  utimesSync(path.join(root, 'design/pricing/b2.html'), old, old)
+  utimesSync(path.join(root, 'orcanvas/pricing/b2.html'), old, old)
   const { worker } = await boot(root, { agents: [agentRow('working', Date.now() - 20_000)], storage: seenAMinuteAgo })
   const status = await worker.request('dc.status', { ws: 'w1' })
   assert.equal(status.drawing?.mode, 'revising')
@@ -169,7 +169,7 @@ test('designs that were there when the workspace was first seen are all caught u
 test('unsent comments alone put a design in Needs you without changed artboards', async () => {
   const root = makeRoot(['minimal'])
   await initCanvas(root)
-  writeFileSync(path.join(root, 'design/minimal/comments.json'), JSON.stringify(file(comment(1), comment(2))))
+  writeFileSync(path.join(root, 'orcanvas/minimal/comments.json'), JSON.stringify(file(comment(1), comment(2))))
   const { worker } = await boot(root)
   const state = await worker.request('dc.designState', { ws: 'w1', slug: 'minimal' })
   assert.equal(state.state, 'needs-you')
@@ -190,7 +190,7 @@ test('the person\'s own move is not a change by the agent', async () => {
   assert.deepEqual((await worker.request('dc.designState', { ws: 'w1', slug: 'minimal' })).reasons.changedArtboards, [])
   // The agent writing the page afterwards is.
   await new Promise((resolve) => setTimeout(resolve, 20))
-  writeFileSync(path.join(root, 'design/minimal/a.html'), '<html><body><main data-dc-id="main">New</main></body></html>')
+  writeFileSync(path.join(root, 'orcanvas/minimal/a.html'), '<html><body><main data-dc-id="main">New</main></body></html>')
   assert.deepEqual((await worker.request('dc.designState', { ws: 'w1', slug: 'minimal' })).reasons.changedArtboards, ['a'])
   await worker.deactivate()
 })
@@ -198,7 +198,7 @@ test('the person\'s own move is not a change by the agent', async () => {
 test('dc.rounds groups comments by the requests in .requests/', async () => {
   const root = makeRoot(['minimal'])
   await initCanvas(root)
-  const dir = path.join(root, 'design/minimal')
+  const dir = path.join(root, 'orcanvas/minimal')
   const stamp = (at: number) => new Date(at).toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')
   const first = Date.UTC(2026, 0, 2, 10, 0, 0)
   const second = Date.UTC(2026, 0, 2, 12, 0, 0)
@@ -279,7 +279,7 @@ async function finishedWithReview(settings?: Record<string, unknown>) {
   const old = new Date(Date.now() - 3_600_000)
   const opened = { ...seenAMinuteAgo['inbox:w1'], designs: { pricing: { openedAt: Date.now() - 30_000 } } }
   const { host, worker } = await boot(root, { agents: [agentRow('working')], storage: { 'inbox:w1': opened }, settings })
-  utimesSync(path.join(root, 'design/pricing/b2.html'), old, old)
+  utimesSync(path.join(root, 'orcanvas/pricing/b2.html'), old, old)
   await worker.emit('agent.status.changed', event('working'))
   host.respond('agents.list', { agents: [agentRow('done')] })
   await worker.emit('agent.status.changed', event('done'))
@@ -331,7 +331,7 @@ test('with no agent running, the banner names the agent the canvas recorded for 
   const root = makeRoot([])
   await initCanvas(root)
   drawDesign(root, 'pricing', 'Pricing page', [true], file(comment(1, { status: 'resolved', sentAt: Date.now() - 40_000, resolvedAt: Date.now() - 5_000 })))
-  writeFileSync(path.join(root, 'design/canvas.design.json'), JSON.stringify({ version: 1, agents: { pricing: 'claude:sess-1' } }))
+  writeFileSync(path.join(root, 'orcanvas/canvas.design.json'), JSON.stringify({ version: 1, agents: { pricing: 'claude:sess-1' } }))
   const { worker } = await boot(root, { storage: seenAMinuteAgo })
   assert.equal((await worker.request('dc.status', { ws: 'w1' })).banner.text, 'Claude revised Pricing page and resolved 1 of your comments.')
   await worker.deactivate()
@@ -344,7 +344,7 @@ const until = async (check: () => boolean, ms = 8_000) => {
 }
 const age = (root: string, slug: string, ...names: string[]) => {
   const old = new Date(Date.now() - 3_600_000)
-  for (const name of names) utimesSync(path.join(root, 'design', slug, name), old, old)
+  for (const name of names) utimesSync(path.join(root, 'orcanvas', slug, name), old, old)
 }
 
 test('an agent event refreshes by workspaceListId, and uses workspaceId only when it is absent', async () => {
@@ -385,7 +385,7 @@ test('a design the agent is drawing is Working in opened() and designState(), no
 test('the status carries every design\'s state, for re-sorting without dc.home', async () => {
   const root = makeRoot(['minimal'])
   await initCanvas(root)
-  writeFileSync(path.join(root, 'design/minimal/comments.json'), JSON.stringify(file(comment(1))))
+  writeFileSync(path.join(root, 'orcanvas/minimal/comments.json'), JSON.stringify(file(comment(1))))
   const { worker } = await boot(root)
   const status = await worker.request('dc.status', { ws: 'w1' })
   assert.deepEqual(status.designs.map((d) => [d.slug, d.state.state]), [['minimal', 'needs-you']])
@@ -408,7 +408,7 @@ test('the person\'s own writes to design.json do not make a design "being revise
   assert.equal(status.banner.text, 'Claude is working')
   // The agent writing a page afterwards is.
   await new Promise((r) => setTimeout(r, 20))
-  writeFileSync(path.join(root, 'design/pricing/b2.html'), '<html><body><main data-dc-id="m">New</main></body></html>')
+  writeFileSync(path.join(root, 'orcanvas/pricing/b2.html'), '<html><body><main data-dc-id="m">New</main></body></html>')
   assert.equal((await worker.request('dc.status', { ws: 'w1' })).drawing?.mode, 'revising')
   await worker.deactivate()
 })
@@ -429,8 +429,8 @@ test('revising reports how many of the current round\'s comments are resolved, a
   await initCanvas(root)
   const sentAt = Date.now() - 30_000
   drawDesign(root, 'pricing', 'Pricing page', [true, true], file(comment(1, { status: 'resolved', sentAt, resolvedAt: Date.now() - 5_000 }), comment(2, { status: 'sent', sentAt }), comment(3)))
-  mkdirSync(path.join(root, 'design/pricing/.requests'))
-  writeFileSync(path.join(root, 'design/pricing/.requests', `${stampOf(sentAt - 500)}-comments.md`), 'x')
+  mkdirSync(path.join(root, 'orcanvas/pricing/.requests'))
+  writeFileSync(path.join(root, 'orcanvas/pricing/.requests', `${stampOf(sentAt - 500)}-comments.md`), 'x')
   const { worker } = await boot(root, { agents: [agentRow('working', Date.now() - 20_000)], storage: seenAMinuteAgo })
   const status = await worker.request('dc.status', { ws: 'w1' })
   assert.equal(status.drawing?.mode, 'revising')
@@ -468,7 +468,7 @@ test('while the agent draws, a page it writes moves the progress on without any 
   const positions = () => worker.posts.filter((p) => p.event === 'dc.status').map((p) => (p.payload as any).status.drawing?.position)
   assert.deepEqual(positions(), [2])
   await new Promise((r) => setTimeout(r, 700))
-  writeFileSync(path.join(root, 'design/onboarding/b2.html'), '<html><body><main data-dc-id="m">Two</main></body></html>')
+  writeFileSync(path.join(root, 'orcanvas/onboarding/b2.html'), '<html><body><main data-dc-id="m">Two</main></body></html>')
   await until(() => positions().includes(3))
   assert.ok(positions().includes(3), `positions: ${positions()}`)
   await worker.deactivate()

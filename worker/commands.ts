@@ -2,7 +2,8 @@
 // /canvas and the Design pill.
 import path from "node:path";
 import type { OrcaWorkerApi } from "orca/worker";
-import { CANVAS_ENTRY, DESIGN_DIR } from "../shared/design";
+import { CANVAS_ENTRY } from "../shared/design";
+import { designRoot } from "./paths";
 import * as store from "./store";
 import { resolveWorkspace, type HostCaller } from "./workspace";
 
@@ -18,7 +19,7 @@ async function focused(host: HostCaller): Promise<string> {
 export async function openCanvas(host: HostCaller, workspaceId: string): Promise<void> {
   const { root, cwd } = await resolveWorkspace(host, workspaceId);
   await store.initCanvas(root);
-  const entry = path.relative(cwd, path.join(root, DESIGN_DIR, CANVAS_ENTRY)).split(path.sep).join("/");
+  const entry = path.relative(cwd, path.join(designRoot(root), CANVAS_ENTRY)).split(path.sep).join("/");
   await host.call("editor.open", { workspaceId, path: entry });
 }
 

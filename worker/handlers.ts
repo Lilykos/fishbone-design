@@ -84,11 +84,11 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
   const unwatch = new Map<string, () => void>();
   const inbox = createInbox(orca, host, deps);
 
-  function handle<S extends z.ZodType, R>(name: string, schema: S, fn: (input: z.infer<S>, root: string) => Promise<R>): void {
-    orca.panels.handle(name as never, (async (raw: unknown) => {
+  function handle<S extends z.ZodType, R>(name: string, schema: S, fn: (input: z.infer<S>, root: string, signal?: AbortSignal) => Promise<R>): void {
+    orca.panels.handle(name as never, (async (raw: unknown, context?: { signal: AbortSignal }) => {
       try {
         const input = schema.parse(raw) as z.infer<S> & { ws: string };
-        return await fn(input, await resolveRoot(host, input.ws));
+        return await fn(input, await resolveRoot(host, input.ws), context?.signal);
       } catch (error) {
         const failure = translate(error) as { code?: string; message?: string };
         orca.log(`${name} failed: ${failure.code ?? "error"} ${failure.message ?? String(failure)}`);
@@ -279,6 +279,7 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
   handle("dc.agents", ws.extend({ slug: slugSchema.optional() }), async ({ ws: workspaceId, slug }, root) => ({
     rows: (await agents.listAgents(host, workspaceId)).filter((row) => row.agent !== null && row.terminalId !== null),
     preferred: slug ? ((await store.readDesignAgents(root))[slug] ?? null) : null,
+    nativePicker: host.has?.(agents.NATIVE_PICKER_METHOD) === true,
     // The name the panel shows for the workspace ("project · name"), not the worktree's folder.
     workspaceName: workspaceDisplayName((await listWorkspaceRows(host)).find((row) => row.id === workspaceId)),
   }));
@@ -304,22 +305,23 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
       agents.send(host, { workspaceId, root, cwd: (await resolveWorkspace(host, workspaceId)).cwd, slug: slug ?? null, kind, text, terminalId }, deps.now()),
   );
 
+  const launchChoice = { agent: z.string().min(1).max(64).optional(), nativePicker: z.boolean().optional() };
   handle(
     "dc.launch",
     design.extend({
       kind: z.enum(["comments", "tweaks", "apply-tweaks", "fix", "new"]),
       text: z.string().min(1).max(200_000),
-      agent: z.string().min(1).max(40),
+      ...launchChoice,
     }),
-    async ({ ws: workspaceId, slug, kind, text, agent }, root) =>
-      agents.launch(host, { workspaceId, root, cwd: (await resolveWorkspace(host, workspaceId)).cwd, agent, slug, kind, text }, deps.now()),
+    async ({ ws: workspaceId, ...input }, root, signal) =>
+      agents.launch(host, { ...input, workspaceId, root, cwd: (await resolveWorkspace(host, workspaceId)).cwd, signal }, deps.now()),
   );
 
   handle(
     "dc.start",
-    ws.extend({ brief: z.string().trim().min(1).max(20_000), kind: designKindSchema.optional(), agent: z.string().min(1).max(40) }),
-    async ({ ws: workspaceId, brief, kind, agent }, root) =>
-      agents.start(host, { workspaceId, root, cwd: (await resolveWorkspace(host, workspaceId)).cwd, agent, text: newDesignPrompt(brief, kind) }, deps.now()),
+    ws.extend({ brief: z.string().trim().min(1).max(20_000), kind: designKindSchema.optional(), ...launchChoice }),
+    async ({ ws: workspaceId, brief, kind, ...choice }, root, signal) =>
+      agents.start(host, { ...choice, workspaceId, root, cwd: (await resolveWorkspace(host, workspaceId)).cwd, text: newDesignPrompt(brief, kind), signal }, deps.now()),
   );
 
   // Where the agent is, what it is drawing, and what needs the person (see shared/inbox.ts).

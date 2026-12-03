@@ -1,5 +1,5 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
-import { type Anchor, type Comment, type CommentStatus, type DesignKind, isOpen, type MoveStyle, type Rect, type TextTarget } from "../shared/design";
+import { type Anchor, type Comment, type CommentStatus, DESIGN_DIR, type DesignKind, isOpen, type MoveStyle, type Rect, type TextTarget } from "../shared/design";
 import { applyTweaksPrompt, commentsPrompt, fixDesignPrompt, tweaksPrompt } from "../shared/prompts";
 import { commentsSummary, pickedName, sheetModel } from "./send-sheet";
 import type { AgentRow, RequestKind } from "../shared/protocol";
@@ -2470,11 +2470,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const changed = Object.keys(prune(tweaks, tweakValues)).length > 0;
     const running = agentStatus === "running" || agentStatus === "initializing";
     // Changed values: writing them in is the one primary action, with Reset and asking as text buttons; untouched: asking is the primary one.
-    placeChildren(tweakActions, [changed ? applyButton : suggestButton]);
-    placeChildren(tweakQuiet, changed ? [resetButton, suggestButton] : []);
+    const empty = tweaks.length === 0;
+    placeChildren(tweakActions, [changed || empty ? applyButton : suggestButton]);
+    placeChildren(tweakQuiet, changed ? [resetButton, suggestButton] : empty ? [suggestButton] : []);
     applyButton.disabled = !changed;
-    suggestButton.classList.toggle("dc-primary", !changed);
-    suggestButton.classList.toggle("dc-ghost", changed);
+    suggestButton.classList.toggle("dc-primary", !changed && !empty);
+    suggestButton.classList.toggle("dc-ghost", changed || empty);
     suggestButton.disabled = !slug || !design?.manifest;
     tweakHint.textContent = running ? t("agentBusyHint", { agent: agentName() }) : tweaks.length ? t("tweaksHint") : "";
     tweaksTab.textContent = t("tweaks");
@@ -2653,7 +2654,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** The page's CSS is the agent's, so writing values into the design is the agent's job. */
   async function applyTweaks(): Promise<void> {
-    if (!slug || !design?.manifest) return;
+    if (!slug || !design?.manifest || !Object.keys(prune(declaredTweaks(), tweakValues)).length) return;
     applyButton.disabled = true;
     try {
       await persistTweaks();
@@ -2720,7 +2721,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         await api.openManifest(slug);
         return;
       }
-      const file = `design/${slug}/design.json`;
+      const file = `${DESIGN_DIR}/${slug}/design.json`;
       await win?.navigator.clipboard?.writeText(file);
       toast(t("designJsonPath", { path: file }));
     } catch (error) {

@@ -1,7 +1,8 @@
 // Maps an Orca workspace id to its folder on this host, asked of Orca rather than trusted from a frame.
-import { existsSync } from "node:fs";
 import path from "node:path";
+import { DESIGN_DIR, LEGACY_DESIGN_DIR } from "../shared/design";
 import { workspaceLabel } from "../shared/workspace-label";
+import { isCanvasFolder } from "./paths";
 
 export interface WorkspaceRow {
   id: string;
@@ -16,7 +17,8 @@ export interface WorkspaceRow {
 
 /** The slice of the worker host API this module needs, so tests can pass a fake. */
 export interface HostCaller {
-  call(method: string, params?: unknown): Promise<unknown>;
+  call(method: string, params?: unknown, options?: { signal?: AbortSignal }): Promise<unknown>;
+  has?(method: string): boolean;
 }
 
 const TTL_MS = 10_000;
@@ -46,7 +48,7 @@ export function workspaceDisplayName(row: Pick<WorkspaceRow, "name" | "project">
  * workspace when no workspace holds it, so a workspace can be design/ itself: then it is the parent.
  */
 export function designHome(workspacePath: string): string {
-  if (path.basename(workspacePath) === "design" && existsSync(path.join(workspacePath, "canvas.design.json"))) {
+  if ([DESIGN_DIR, LEGACY_DESIGN_DIR].includes(path.basename(workspacePath)) && isCanvasFolder(workspacePath)) {
     return path.dirname(workspacePath);
   }
   return workspacePath;

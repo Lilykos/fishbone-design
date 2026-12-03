@@ -112,7 +112,7 @@ test('the sheet leads with where it goes, and the explanation is plain words beh
   await pending
 })
 
-test('with no agent, only Start Claude is offered', async () => {
+test('with no agent, the send sheet can launch Codex instead of the default Claude', async () => {
   let launched = ''
   const pending = open({
     rows: [],
@@ -120,11 +120,30 @@ test('with no agent, only Start Claude is offered', async () => {
       launched = agent
     },
   })
-  assert.equal(host.querySelector('select'), null)
+  const select = host.querySelector('select')!
   assert.deepEqual(buttons().map((b) => b.textContent?.trim()), ['Cancel', 'Start Claude and send'])
-  byLabel('Start Claude and send').click()
+  const codex = [...select.options].find((option) => option.textContent === 'New Codex session')!
+  select.value = codex.value
+  select.dispatchEvent(new Event('change'))
+  byLabel('Start Codex and send').click()
   assert.equal(await pending, true)
-  assert.equal(launched, 'claude')
+  assert.equal(launched, 'codex')
+})
+
+test('cancelling the native picker leaves the draft unconfirmed', async () => {
+  let pickerOpened = false
+  let confirmed = false
+  const pending = open({
+    onConfirm() { confirmed = true },
+    onPickAgent: async () => {
+      pickerOpened = true
+      return false
+    },
+  })
+  byLabel('Choose agent…').click()
+  assert.equal(await pending, false)
+  assert.equal(pickerOpened, true)
+  assert.equal(confirmed, false)
 })
 
 test('while onSend is pending, Cancel is disabled and Escape does not close the sheet', async () => {
