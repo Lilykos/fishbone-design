@@ -33,7 +33,7 @@ export function readTheme(): ThemeColors {
     accent: css("--orca-primary", "#2563eb"),
     accentForeground: css("--orca-primary-foreground", "#ffffff"),
     statusSuccess: dark ? "#3fb27f" : "#1f8a5b",
-    statusWarning: dark ? "#d8a23a" : "#b7791f",
+    statusWarning: dark ? "#e2b052" : "#a86f00",
     statusDanger: css("--orca-destructive", "#dc2626"),
   };
 }

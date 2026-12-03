@@ -241,6 +241,8 @@ const BADGE_SPACE = 25;
 const CHANGED_SPACE = 62;
 /** The "Changed" tags and the "Claude resolved" pill go away by themselves this long after the design was opened. */
 const CHANGED_MS = 10 * 60_000;
+/** `dc.opened` waits this long after the last change of the design. */
+const OPENED_DELAY_MS = 1500;
 /** The move grip (6 px) and the gap after it, in a label. */
 const GRIP_SPACE = 14;
 /** The label's horizontal padding on each side, in screen px (its hover pill). */
@@ -426,7 +428,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   stage.append(viewport, dock);
   const side = el("div", "dc-side");
   const sideHead = el("div", "dc-side-head");
-  const commentsTab = button(t("review"), null, () => setSide("comments"), "dc-tab");
+  const commentsTab = button(t("review"), null, () => (seenReview(), setSide("comments")), "dc-tab");
   const tweaksTab = button(t("tweaks"), null, () => setSide("tweaks"), "dc-tab");
   const resolvedToggle = el("label", "dc-check");
   const resolvedBox = el("input");
@@ -500,6 +502,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   /** The design's comments as rounds, from the worker; null until it answered (or where it cannot). */
   let rounds: { slug: string; data: CommentRounds } | null = null;
   let roundsKey = "";
+  /** dc.rounds could not be read: the Review tab keeps its plain sections. */
+  let roundsFailed = false;
   /** Artboards the agent changed since the person last looked, with the timer that drops each tag. */
   const changedBoards = new Map<string, ReturnType<typeof setTimeout>>();
   /** Comments the agent resolved since the person last opened the design, and when that stops being news. */
@@ -507,6 +511,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   let resolvedNewsTimer: ReturnType<typeof setTimeout> | null = null;
   /** The design (and its version) the worker was last told was opened. */
   let openedMark = "";
+  let openedPending: { wanted: string; mark: string } | null = null;
+  let openedTimer: ReturnType<typeof setTimeout> | null = null;
+  let agoTimer: ReturnType<typeof setInterval> | null = null;
   let wsStatus: WorkspaceStatus | null = null;
   /** Set once a design's panel default has been applied, so later refreshes leave the panel alone. */
   let sideDecided = false;
@@ -1426,14 +1433,24 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       items: round.comments.map((comment) => live.get(comment.id)).filter((comment): comment is Comment => !!comment && comment.status !== "pending"),
     }));
     const placed = new Set(groups.flatMap((group) => group.items.map((comment) => comment.id)));
-    const orphans = comments.filter((comment) => comment.status !== "pending" && !placed.has(comment.id)).sort((a, b) => a.number - b.number);
-    if (orphans.length) groups.push({ n: (groups.at(-1)?.n ?? 0) + 1, sentAt: Math.max(...orphans.map((comment) => comment.sentAt ?? comment.resolvedAt ?? comment.createdAt)), items: orphans });
+    // Only the worker's rounds make a Round group. A comment in none (resolved by the person while unsent,
+    // or everything before the rounds have answered) goes under a plain group with no "sent" time.
+    const loose = comments.filter((comment) => comment.status !== "pending" && !placed.has(comment.id)).sort((a, b) => a.number - b.number);
     for (const group of groups) {
       if (group.items.length === 0) continue;
       heading(t("roundN", { n: String(group.n) }), t("roundSent", { time: ago(group.sentAt) }), group.n);
       for (const comment of group.items) {
         shown++;
         sideList.append(buildItem(comment, comment.status === "resolved"));
+      }
+    }
+    for (const [statusName, title] of [["sent", t("sectionSent")], ["resolved", t("sectionResolved")]] as const) {
+      const items = loose.filter((comment) => comment.status === statusName);
+      if (items.length === 0) continue;
+      heading(title, String(items.length));
+      for (const comment of items) {
+        shown++;
+        sideList.append(buildItem(comment, statusName === "resolved"));
       }
     }
     return shown;
@@ -1450,7 +1467,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       ["resolved", t("sectionResolved")],
     ];
     let shown = 0;
-    const thread = rounds && rounds.slug === slug && design?.manifest ? rounds.data : null;
+    // Before dc.rounds answers the thread is drawn from the comments alone, so the layout does not jump when it does.
+    const answered = rounds && rounds.slug === slug ? rounds.data : null;
+    const thread = api.rounds && design?.manifest && (answered || !roundsFailed) ? (answered ?? { notSent: [], rounds: [] }) : null;
     if (thread) shown = renderThread(thread);
     else for (const [statusName, title] of sections) {
       const items = comments.filter(
@@ -1913,7 +1932,17 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   /** A manual open or close: remembered for the workspace, and the design's own default no longer applies. */
+  /** The person opened the Review tab: "Claude resolved N · review" has been seen. */
+  function seenReview(): void {
+    if (resolvedNews === 0) return;
+    resolvedNews = 0;
+    if (resolvedNewsTimer) clearTimeout(resolvedNewsTimer);
+    resolvedNewsTimer = null;
+    renderPill();
+  }
+
   function userSide(tab: "comments" | "tweaks" | null): void {
+    if (tab === "comments") seenReview();
     sideManual = tab !== null;
     options.onSideChange?.(sideManual);
     setSide(tab);
@@ -2751,12 +2780,36 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (!api.opened || !next.manifest) return;
     const mark = `${wanted}\0${next.version}`;
     if (mark === openedMark) return;
-    openedMark = mark;
-    api.opened(wanted).then(
+    openedPending = { wanted, mark };
+    scheduleOpened();
+  }
+
+  /** A trailing 1.5 s delay, so a burst of changes is one call; nothing is sent while the editor is hidden. */
+  function scheduleOpened(): void {
+    if (openedTimer) clearTimeout(openedTimer);
+    openedTimer = setTimeout(flushOpened, OPENED_DELAY_MS);
+  }
+
+  function flushOpened(): void {
+    openedTimer = null;
+    const pendingOpen = openedPending;
+    if (!pendingOpen || destroyed || !api.opened) return;
+    if (pendingOpen.wanted !== slug) {
+      openedPending = null;
+      return;
+    }
+    // Hidden: it waits for the editor to be shown (syncHidden schedules it again).
+    if (doc.hidden) return;
+    openedPending = null;
+    openedMark = pendingOpen.mark;
+    api.opened(pendingOpen.wanted).then(
       (state) => {
-        if (!destroyed && slug === wanted) keepNews(state);
+        if (!destroyed && slug === pendingOpen.wanted) keepNews(state);
       },
-      () => {},
+      () => {
+        // A failed call is tried again with the next load.
+        if (openedMark === pendingOpen.mark) openedMark = "";
+      },
     );
   }
 
@@ -2769,10 +2822,15 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       (data) => {
         if (destroyed || slug !== wanted) return;
         rounds = { slug: wanted, data };
+        roundsFailed = false;
         renderSide();
       },
       () => {
         if (roundsKey === key) roundsKey = "";
+        if (!destroyed && slug === wanted && !rounds) {
+          roundsFailed = true;
+          renderSide();
+        }
       },
     );
   }
@@ -3580,8 +3638,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     unseen.clear();
     resetNews();
     rounds = null;
+    roundsFailed = false;
     roundsKey = "";
     openedMark = "";
+    openedPending = null;
+    if (openedTimer) clearTimeout(openedTimer);
+    openedTimer = null;
     sentBatch = null;
     settled = true;
     if (finishTimer) clearTimeout(finishTimer);
@@ -3974,7 +4036,19 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   resizeObserver.observe(viewport);
 
   // The agent's status dot stops pulsing while the editor is in the background.
-  const syncHidden = () => root.classList.toggle("dc-hidden", doc.hidden);
+  const syncHidden = () => {
+    root.classList.toggle("dc-hidden", doc.hidden);
+    if (!doc.hidden && openedPending) scheduleOpened();
+    // The "sent … ago" labels may have gone stale while hidden.
+    if (!doc.hidden && thread_visible()) renderSide();
+  };
+  /** Every minute the "sent 20 min ago" labels are redrawn while the Review tab is showing. */
+  function thread_visible(): boolean {
+    return !doc.hidden && sideOpen() && sideTab === "comments" && !!rounds;
+  }
+  agoTimer = setInterval(() => {
+    if (thread_visible()) renderSide();
+  }, 60_000);
   doc.addEventListener("visibilitychange", syncHidden);
   syncHidden();
 
@@ -4165,6 +4239,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       if (sentFlashTimer) clearTimeout(sentFlashTimer);
       if (reviewTimer) clearTimeout(reviewTimer);
       resetNews();
+      if (openedTimer) clearTimeout(openedTimer);
+      if (agoTimer) clearInterval(agoTimer);
       if (expectTimer) clearTimeout(expectTimer);
       resizeObserver.disconnect();
       for (const board of boards.values()) stopStall(board);

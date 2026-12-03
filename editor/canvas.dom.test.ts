@@ -935,6 +935,8 @@ const sentOne = (n: number, body: string, resolution?: string) => ({ ...makeComm
 
 test('opening a design calls opened once, and the artboards it says changed carry a Changed tag', async () => {
   const c = await mount({ openedState: reasons({ changedArtboards: ['pricing'], resolved: 2 }) })
+  assert.equal(c.fake.called('opened').length, 0, 'it waits 1.5 s')
+  await c.settle(1600)
   assert.equal(c.fake.called('opened').length, 1)
   assert.deepEqual(c.fake.called('opened')[0]!.args, ['landing'])
   const tags = c.$$('.dc-changed').filter((node) => !node.hidden)
@@ -946,6 +948,7 @@ test('opening a design calls opened once, and the artboards it says changed carr
 
 test('a Changed tag goes when the person presses that board, and the pill says what changed meanwhile', async () => {
   const c = await mount({ openedState: reasons({ changedArtboards: ['pricing', 'home'], resolved: 2 }) })
+  await c.settle(1600)
   const pill = c.$('.dc-toolbar .dc-pill:not(.dc-chip)') as HTMLElement
   assert.equal(pill.textContent, 'The agent resolved 2 · review')
   assert.equal(pill.dataset.tone, 'done')
@@ -993,12 +996,12 @@ test('the Review tab is a thread: not sent yet first, then each round with the a
   assert.ok(!cards[2]!.classList.contains('dc-dim'))
 })
 
-test('a thread card reveals its comment; a comment sent since the rounds were read still shows', async () => {
+test('a thread card reveals its comment; a comment sent since the rounds were read still shows, outside any round', async () => {
   const sent = sentOne(1, 'Sent one')
   const fresh = sentOne(2, 'Marked sent a moment ago')
   const c = await mount({ comments: [sent, fresh], rounds: { notSent: [], rounds: [{ n: 1, sentAt: Date.now() - 60_000, request: null, comments: [sent] }] } })
   assert.equal(c.$$('.dc-item').length, 2)
-  assert.deepEqual(c.$$('.dc-side-section').map((node) => node.dataset.round), ['1', '2'])
+  assert.deepEqual(c.$$('.dc-side-section').map((node) => node.dataset.round), ['1', undefined], 'the loose one is not a Round')
   click(c.$$('.dc-item')[0]!)
   await c.settle(300)
   assert.ok(popoverNode(c), 'the comment opens on the canvas')
@@ -1020,4 +1023,39 @@ test('unsent pins and cards take the Pin colour setting', async () => {
   const c = await mount()
   c.handle.setPinColor('#6d28d9')
   assert.equal(c.root.style.getPropertyValue('--dc-pin'), '#6d28d9')
+})
+
+test('a comment in no round goes under a plain Resolved group with no sent time; only dc.rounds makes a Round', async () => {
+  const sent = sentOne(1, 'Sent one')
+  const byPerson = { ...makeComment(2, 'resolved', 'Resolved while unsent'), resolvedAt: Date.now() }
+  const c = await mount({ comments: [sent, byPerson], rounds: { notSent: [], rounds: [{ n: 1, sentAt: Date.now() - 60_000, request: null, comments: [sent] }] } })
+  assert.deepEqual(c.$$('.dc-side-section').map((node) => node.textContent), ['Round 1sent 1 min ago', 'Resolved1'])
+  assert.equal(c.$$('.dc-side-section')[1]!.dataset.round, undefined)
+})
+
+test('before dc.rounds answers the thread is drawn from the comments alone, without a Round', async () => {
+  const sent = sentOne(1, 'Sent one')
+  let release!: () => void
+  const c = await mount({ comments: [sent, makeComment(2, 'pending', 'Draft')], roundsHold: new Promise<void>((resolve) => (release = resolve)), rounds: { notSent: [], rounds: [{ n: 1, sentAt: Date.now(), request: null, comments: [sent] }] } })
+  assert.deepEqual(c.$$('.dc-side-section').map((node) => node.textContent), ['Not sent yet1', 'Sent to the agent1'])
+  release()
+  await c.settle()
+  assert.deepEqual(c.$$('.dc-side-section').map((node) => node.textContent), ['Not sent yet1', 'Round 1sent just now'])
+})
+
+test('opening the Review tab clears the Claude resolved pill; a failed opened is tried again', async () => {
+  const c = await mount({ comments: [], openedState: reasons({ resolved: 2 }) })
+  await c.settle(1600)
+  const pill = c.$('.dc-toolbar .dc-pill:not(.dc-chip)') as HTMLElement
+  assert.equal(pill.hidden, false)
+  click(c.byName('Review'))
+  assert.equal(pill.hidden, true)
+  c.fake.failNext('opened', new Error('down'))
+  c.fake.state.version++
+  c.handle.refresh(['landing'], false)
+  await c.settle(1700)
+  c.fake.state.version++
+  c.handle.refresh(['landing'], false)
+  await c.settle(1700)
+  assert.ok(c.fake.called('opened').length >= 3, 'the failed call was retried')
 })

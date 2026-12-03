@@ -119,6 +119,8 @@ export interface FakeState {
   openedState?: DesignState['reasons']
   /** What `rounds` answers; without it the request fails, as where the worker cannot say. */
   rounds?: CommentRounds
+  /** `rounds` waits for this before answering. */
+  roundsHold?: Promise<void>
 }
 
 export interface Call {
@@ -220,6 +222,7 @@ export function makeFake(overrides: Partial<FakeState> = {}): Fake {
     },
     rounds: async (slug) => {
       await record('rounds', slug)
+      if (state.roundsHold) await state.roundsHold
       if (!state.rounds) throw new Error('rounds are not faked')
       return state.rounds
     },
