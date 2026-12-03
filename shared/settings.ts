@@ -27,9 +27,9 @@ export type DesignList = (typeof DESIGN_LISTS)[number];
  */
 export const PIN_CHOICES = {
   terracotta: "#c2512f",
-  violet: "#6d28d9",
-  magenta: "#be185d",
-  graphite: "#475569",
+  magenta: "#b8327a",
+  violet: "#7c4dd6",
+  teal: "#0e7c86",
 } as const;
 export type PinChoice = keyof typeof PIN_CHOICES;
 export const PIN_CHOICE_NAMES = Object.keys(PIN_CHOICES) as PinChoice[];
