@@ -3,6 +3,7 @@ import { type Anchor, type Comment, type CommentStatus, type DesignKind, isOpen,
 import { applyTweaksPrompt, commentsPrompt, fixDesignPrompt, tweaksPrompt } from "../shared/prompts";
 import { commentsSummary, pickedName, sheetModel } from "./send-sheet";
 import type { AgentRow, RequestKind } from "../shared/protocol";
+import type { CommentRound, CommentRounds, DesignState, WorkspaceStatus } from "../shared/inbox";
 import { createKindControl, DEFAULT_KIND, KIND_PLACEHOLDER_KEY, promptKind, type StartKind } from "../shared/kinds";
 import type { ArtboardView, DesignList, DesignSummary, DesignView } from "../shared/views";
 import {
@@ -74,6 +75,12 @@ export interface CanvasApi {
   updateComment(slug: string, id: string, patch: { body?: string; status?: CommentStatus }): Promise<Comment>;
   deleteComment(slug: string, id: string): Promise<void>;
   markSent(slug: string, ids: string[]): Promise<void>;
+  /** The person looked at the design: it leaves "needs you". Answers its state as it was just before (the artboards that changed, the comments resolved). */
+  opened?(slug: string): Promise<DesignState>;
+  /** The design's state since `since` without recording anything. */
+  designState?(slug: string, since?: number): Promise<DesignState>;
+  /** The design's comments as a thread: not sent yet, then each round. */
+  rounds?(slug: string): Promise<CommentRounds>;
   /** Writes a moved element's style into its page; rejects when the page changed since `expected`. */
   moveElement(slug: string, artboardId: string, dcId: string, style: MoveStyle, expected: string): Promise<{ source: string; version: string }>;
   /** Replaces one text node's text in its page; rejects when the page changed since `expected`. */
@@ -119,6 +126,8 @@ export interface CanvasOptions {
   notify?(title: string, body: string): void;
   /** How often to look for changes on disk. */
   pollMs?: number;
+  /** The Pin colour setting as a CSS colour, for the pins of comments not sent yet. */
+  pinColor?: string;
   /** The kind the new-design card begins on (the "Start new designs as" setting); high fidelity when not given. */
   startKind?: StartKind;
 }
@@ -129,6 +138,10 @@ export interface CanvasHandle {
   setAgentStatus(status: AgentStatus, title?: string): void;
   /** The pill beside the design title (for example "Claude resolved 2 · review"); null clears it. */
   setStatePill(text: string | null, tone?: "needs" | "live" | "done" | "quiet"): void;
+  /** What the worker's `dc.status` says: the header pill follows it ("Claude is revising · 1 of 3"). */
+  setWorkspaceStatus(status: WorkspaceStatus | null): void;
+  /** The Pin colour setting changed. */
+  setPinColor(color: string): void;
   /** Orca: opens the new-design card (the "Orcanvas: New design…" command). */
   startNew(): void;
   /** Files changed on disk (Orca pushes this): re-read the list and/or the shown design now. */
@@ -151,6 +164,8 @@ interface LabelNodes {
   /** On the label: how many elements of this page the hovered tweak drives. */
   badge: HTMLSpanElement;
   size: HTMLSpanElement;
+  /** "Changed": the agent changed this page since the person last looked. */
+  changed: HTMLSpanElement;
 }
 
 interface Board {
@@ -222,6 +237,10 @@ const WHOLE_BOARD_ZOOM = 0.25;
 const BOARD_OPEN_SHARE = 0.4;
 /** The tweak-count badge (17 px) and the gap before it, in a label. */
 const BADGE_SPACE = 25;
+/** The "Changed" tag and the gap before it, in a label. */
+const CHANGED_SPACE = 62;
+/** The "Changed" tags and the "Claude resolved" pill go away by themselves this long after the design was opened. */
+const CHANGED_MS = 10 * 60_000;
 /** The move grip (6 px) and the gap after it, in a label. */
 const GRIP_SPACE = 14;
 /** The label's horizontal padding on each side, in screen px (its hover pill). */
@@ -358,8 +377,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   statePill.hidden = true;
   const chip = el("span", "dc-pill dc-chip");
   chip.hidden = true;
-  const historyButton = button(t("historySoon"), "history", () => {}, "dc-btn dc-icon");
-  historyButton.disabled = true;
+  const historyButton = button(t("history"), "history", () => showHistory(), "dc-btn dc-icon");
   const moreButton = button(t("more"), "more", () => toggleMore(), "dc-btn dc-icon");
   moreButton.setAttribute("aria-haspopup", "menu");
   moreButton.setAttribute("aria-expanded", "false");
@@ -477,6 +495,19 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   let showResolved = false;
   let sideTab: "comments" | "tweaks" = "comments";
   let sideManual: boolean | null = options.initialSide ?? null;
+  /** The pin colour of comments not sent yet. */
+  let pinPaint = options.pinColor ?? "";
+  /** The design's comments as rounds, from the worker; null until it answered (or where it cannot). */
+  let rounds: { slug: string; data: CommentRounds } | null = null;
+  let roundsKey = "";
+  /** Artboards the agent changed since the person last looked, with the timer that drops each tag. */
+  const changedBoards = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Comments the agent resolved since the person last opened the design, and when that stops being news. */
+  let resolvedNews = 0;
+  let resolvedNewsTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The design (and its version) the worker was last told was opened. */
+  let openedMark = "";
+  let wsStatus: WorkspaceStatus | null = null;
   /** Set once a design's panel default has been applied, so later refreshes leave the panel alone. */
   let sideDecided = false;
   /** The tweak values on screen; ahead of the server's while a save is pending. */
@@ -530,6 +561,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   let modal: HTMLDivElement | null = null;
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
   let layoutQueued = false;
+  applyPinColor();
 
   // ---- Small helpers -----------------------------------------------------------------------
 
@@ -927,7 +959,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const reloadText = el("span", "");
     reload.append(reloadIcon, reloadText);
     const badge = el("span", "dc-count");
-    return { name, status, statusText, reload, reloadIcon, reloadText, badge, size: el("span", "") };
+    const changed = el("span", "dc-changed", t("changedTag"));
+    changed.hidden = true;
+    return { name, status, statusText, reload, reloadIcon, reloadText, badge, size: el("span", ""), changed };
   }
 
   function placedNow(): Placed[] {
@@ -975,7 +1009,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const reloadLabel = t(stuck === "broken" ? "boardReload" : "boardReloadPage");
     // The status takes its width before the title is fitted; when it does not fit, or the artboard is too small for words, only the alert icon shows.
     const fullStatus = stuck ? LABEL_GAP + STATUS_ICON_PX + 6 + measure(statusText) + LABEL_GAP + measure(reloadLabel) + STATUS_CHROME_PX : 0;
-    const reserved = (board.tweakCounts ? BADGE_SPACE : 0) + (mode === "move" ? GRIP_SPACE : 0);
+    const tagged = changedBoards.has(artboard.id);
+    const reserved = (board.tweakCounts ? BADGE_SPACE : 0) + (mode === "move" ? GRIP_SPACE : 0) + (tagged ? CHANGED_SPACE : 0);
     // Orca: a label takes at least LABEL_MIN_PX, overflowing into the gap, but stops short of the next label in its row.
     const room = Math.max(0, labelRoom(onScreen, nextLabelPx(placedNow(), artboard.id, view.zoom)) - reserved - LABEL_PAD);
     const statusShape = stuck ? (numberOnly || fullStatus > room ? "icon" : "full") : null;
@@ -1024,6 +1059,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       nodes.badge.textContent = String(n);
       nodes.badge.classList.toggle("dc-on", n > 0);
     }
+    nodes.changed.hidden = !tagged || hideName || statusShape === "icon";
     nodes.size.hidden = !showSize;
     nodes.size.textContent = size;
     board.labelZoom = view.zoom;
@@ -1144,7 +1180,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     wrap.dataset.board = artboard.id;
     const label = el("div", "dc-board-label");
     const nodes = buildLabelNodes();
-    label.append(nodes.name, nodes.status, nodes.reload, nodes.badge, nodes.size);
+    label.append(nodes.name, nodes.status, nodes.reload, nodes.badge, nodes.size, nodes.changed);
     const loading = el("div", "dc-board-loading");
     loading.setAttribute("aria-hidden", "true");
     wrap.append(label, loading);
@@ -1169,7 +1205,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       stalled: false,
       stallTimer: null,
     };
-    label.addEventListener("pointerdown", (event) => startBoardDrag(board, event));
+    label.addEventListener("pointerdown", (event) => {
+      clearChanged(artboard.id);
+      startBoardDrag(board, event);
+    });
     // The name is the focus target: Space clicks it (detail 0) and rings the board, as a press does; Enter zooms to it.
     nodes.name.addEventListener("click", (event) => {
       if (event.detail === 0) highlightBoard(artboard.id);
@@ -1274,7 +1313,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
           path: comment.anchor.path,
           rect: comment.anchor.rect,
         }));
-      post(board, { type: "pins", pins, selectedId });
+      post(board, { type: "pins", pins, selectedId, ...(pinPaint ? { pendingColor: pinPaint } : {}) });
     }
   }
 
@@ -1287,6 +1326,119 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   const toldSaved = new Set<string>();
 
+  /** One comment as a card of the side list: its pin number, where it sits, the note, and the agent's resolution under it. */
+  function buildItem(comment: Comment, dim = false): HTMLElement {
+    const item = el("div", "dc-item");
+    item.dataset.comment = comment.id;
+    const hit = el("button", "dc-item-hit");
+    item.classList.toggle("dc-draft", comment.status === "pending");
+    hit.type = "button";
+    const expanded = expandedItems.has(comment.id);
+    if (popover?.state.kind === "existing" && popover.state.id === comment.id) item.classList.add("dc-on");
+    if (flash.has(comment.id)) item.classList.add("dc-flash");
+    const artboard = design?.artboards.find((candidate) => candidate.id === comment.anchor.artboardId);
+    const num = el("span", `dc-num ${comment.status}`, String(comment.number));
+    num.append(el("span", "dc-sr", t(`status_${comment.status}`)));
+    // The breadcrumb line: where the note sits (element, then artboard), then the note itself.
+    const head = el("div", "dc-item-head");
+    const metaText = elementName(t, comment.anchor);
+    let where = metaText;
+    if (artboard) where = `${metaText} · ${artboard.title}`;
+    else where = `${metaText} · ${comment.anchor.artboardId} (${t("artboardRemoved")})`;
+    const whereNode = el("span", "dc-item-where", where);
+    whereNode.title = where;
+    head.append(whereNode);
+    if (unseen.has(comment.id)) head.append(el("span", "dc-new", t("newBadge")));
+    if (dim) {
+      const done = el("span", "dc-item-done");
+      done.insertAdjacentHTML("beforeend", icon("check"));
+      done.append(el("span", "dc-sr", t("status_resolved")));
+      head.append(done);
+    }
+    const bodyNode = el("div", "dc-item-body", comment.body);
+    const text = el("div", "dc-item-text");
+    text.append(head, bodyNode);
+    hit.append(num, text);
+    if (comment.resolution) {
+      const note = el("div", "dc-item-meta dc-resolved-note");
+      note.title = comment.resolution;
+      note.append(el("span", "dc-check-mark", "✓"), el("b", "", `${speaker()}:`), doc.createTextNode(` ${comment.resolution}`));
+      text.append(note);
+    }
+    item.append(hit);
+    // Long bodies are clamped to three lines; the selected comment and "Show more" open them.
+    const long = comment.body.length > 160 || comment.body.split("\n").length > 3;
+    if (long) {
+      item.classList.toggle("dc-expanded", expanded);
+      const more = el("button", "dc-btn dc-mini dc-item-more", t(expanded ? "showLess" : "showMore"));
+      more.type = "button";
+      more.setAttribute("aria-expanded", String(expanded));
+      more.addEventListener("click", (event) => {
+        event.stopPropagation();
+        if (expandedItems.has(comment.id)) expandedItems.delete(comment.id);
+        else expandedItems.add(comment.id);
+        renderSide();
+      });
+      item.append(more);
+    }
+    item.addEventListener("click", () => revealComment(comment.id));
+    item.classList.toggle("dc-dim", dim);
+    return item;
+  }
+
+  /** "just now", "20 min ago", "3 hr. ago", "2 d ago". */
+  function ago(ms: number): string {
+    const minutes = Math.max(0, Math.round((Date.now() - ms) / 60_000));
+    if (minutes < 1) return t("agoNow");
+    if (minutes < 60) return t("agoMin", { n: String(minutes) });
+    if (minutes < 1440) return t("agoHour", { n: String(Math.round(minutes / 60)) });
+    return t("agoDay", { n: String(Math.round(minutes / 1440)) });
+  }
+
+  /**
+   * The Review tab as a thread: the comments not sent yet first, then each round the person sent,
+   * oldest first. The cards are the live comments (the rounds only say how they were grouped), so a
+   * status that changed since the rounds were read shows at once.
+   */
+  function renderThread(data: CommentRounds): number {
+    const live = new Map(comments.map((comment) => [comment.id, comment]));
+    const heading = (title: string, extra: string, round?: number) => {
+      const node = el("div", "dc-side-section", title);
+      if (round !== undefined) {
+        node.dataset.round = String(round);
+        node.tabIndex = -1;
+      }
+      node.append(el("span", round === undefined ? "dc-count-n" : "dc-count-n dc-when", extra), el("span", "dc-rule"));
+      sideList.append(node);
+    };
+    let shown = 0;
+    const notSent = comments.filter((comment) => comment.status === "pending").sort((a, b) => a.number - b.number);
+    if (notSent.length) {
+      heading(t("sectionPending"), String(notSent.length));
+      for (const comment of notSent) {
+        shown++;
+        sideList.append(buildItem(comment));
+      }
+    }
+    const groups: { n: number; sentAt: number; items: Comment[] }[] = data.rounds.map((round: CommentRound) => ({
+      n: round.n,
+      sentAt: round.sentAt,
+      items: round.comments.map((comment) => live.get(comment.id)).filter((comment): comment is Comment => !!comment && comment.status !== "pending"),
+    }));
+    const placed = new Set(groups.flatMap((group) => group.items.map((comment) => comment.id)));
+    const orphans = comments.filter((comment) => comment.status !== "pending" && !placed.has(comment.id)).sort((a, b) => a.number - b.number);
+    if (orphans.length) groups.push({ n: (groups.at(-1)?.n ?? 0) + 1, sentAt: Math.max(...orphans.map((comment) => comment.sentAt ?? comment.resolvedAt ?? comment.createdAt)), items: orphans });
+    for (const group of groups) {
+      if (group.items.length === 0) continue;
+      heading(t("roundN", { n: String(group.n) }), t("roundSent", { time: ago(group.sentAt) }), group.n);
+      for (const comment of group.items) {
+        shown++;
+        sideList.append(buildItem(comment, comment.status === "resolved"));
+      }
+    }
+    return shown;
+  }
+
   function renderSide(): void {
     const scrollTop = sideList.scrollTop;
     const focused = (doc.activeElement as HTMLElement | null)?.closest?.<HTMLElement>(".dc-item")?.dataset.comment;
@@ -1298,7 +1450,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       ["resolved", t("sectionResolved")],
     ];
     let shown = 0;
-    for (const [statusName, title] of sections) {
+    const thread = rounds && rounds.slug === slug && design?.manifest ? rounds.data : null;
+    if (thread) shown = renderThread(thread);
+    else for (const [statusName, title] of sections) {
       const items = comments.filter(
         (comment) => comment.status === statusName && (statusName !== "resolved" || showResolved || unseen.has(comment.id)),
       );
@@ -1308,55 +1462,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       sideList.append(heading);
       for (const comment of items) {
         shown++;
-        const item = el("div", "dc-item");
-        item.dataset.comment = comment.id;
-        const hit = el("button", "dc-item-hit");
-        item.classList.toggle("dc-draft", statusName === "pending");
-        hit.type = "button";
-        const expanded = expandedItems.has(comment.id);
-        if (popover?.state.kind === "existing" && popover.state.id === comment.id) item.classList.add("dc-on");
-        if (flash.has(comment.id)) item.classList.add("dc-flash");
-        const artboard = design?.artboards.find((candidate) => candidate.id === comment.anchor.artboardId);
-        const num = el("span", `dc-num ${comment.status}`, String(comment.number));
-        num.append(el("span", "dc-sr", t(`status_${comment.status}`)));
-        // The breadcrumb line: where the note sits (element, then artboard), then the note itself.
-        const head = el("div", "dc-item-head");
-        const metaText = elementName(t, comment.anchor);
-        let where = metaText;
-        if (artboard) where = `${metaText} · ${artboard.title}`;
-        else where = `${metaText} · ${comment.anchor.artboardId} (${t("artboardRemoved")})`;
-        const whereNode = el("span", "dc-item-where", where);
-        whereNode.title = where;
-        head.append(whereNode);
-        if (unseen.has(comment.id)) head.append(el("span", "dc-new", t("newBadge")));
-        const bodyNode = el("div", "dc-item-body", comment.body);
-        const text = el("div", "dc-item-text");
-        text.append(head, bodyNode);
-        hit.append(num, text);
-        if (comment.resolution) {
-          const note = el("div", "dc-item-meta dc-resolved-note");
-          note.title = comment.resolution;
-          note.append(el("span", "dc-check-mark", "✓"), doc.createTextNode(` ${comment.resolution}`));
-          text.append(note);
-        }
-        item.append(hit);
-        // Long bodies are clamped to three lines; the selected comment and "Show more" open them.
-        const long = comment.body.length > 160 || comment.body.split("\n").length > 3;
-        if (long) {
-          item.classList.toggle("dc-expanded", expanded);
-          const more = el("button", "dc-btn dc-mini dc-item-more", t(expanded ? "showLess" : "showMore"));
-          more.type = "button";
-          more.setAttribute("aria-expanded", String(expanded));
-          more.addEventListener("click", (event) => {
-            event.stopPropagation();
-            if (expandedItems.has(comment.id)) expandedItems.delete(comment.id);
-            else expandedItems.add(comment.id);
-            renderSide();
-          });
-          item.append(more);
-        }
-        item.addEventListener("click", () => revealComment(comment.id));
-        sideList.append(item);
+        sideList.append(buildItem(comment));
       }
     }
     flash.clear();
@@ -1385,6 +1491,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     commentBadge.textContent = count ? String(count) : "";
     sendHint.textContent = running && count ? t("agentBusyHint", { agent: name }) : "";
     renderReview();
+    renderPill();
     const open = comments.filter(isOpen).length;
     const items = open + declaredTweaks().length;
     sideBadge.textContent = items ? String(items) : "";
@@ -1398,6 +1505,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   function refreshComments(): void {
     renderSide();
+    if (slug) loadRounds(slug);
     sendPins();
     if (popover?.state.kind === "existing" && !comments.some((comment) => popover?.state.kind === "existing" && comment.id === popover.state.id)) {
       closePopover();
@@ -2597,6 +2705,129 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     statePill.dataset.tone = tone;
   }
 
+  // ---- What the agent changed ------------------------------------------------------------
+
+  function resetNews(): void {
+    for (const timer of changedBoards.values()) clearTimeout(timer);
+    changedBoards.clear();
+    resolvedNews = 0;
+    if (resolvedNewsTimer) clearTimeout(resolvedNewsTimer);
+    resolvedNewsTimer = null;
+  }
+
+  /** The person has looked at this artboard (or acted on it): its "Changed" tag goes. */
+  function clearChanged(boardId: string): void {
+    const timer = changedBoards.get(boardId);
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    changedBoards.delete(boardId);
+    const board = boards.get(boardId);
+    if (board) boardLabel(board);
+    renderPill();
+  }
+
+  /** What `dc.opened` said had changed since the person last looked: tags for ten minutes, or until they touch the board. */
+  function keepNews(state: DesignState): void {
+    for (const id of state.reasons.changedArtboards) {
+      const was = changedBoards.get(id);
+      if (was !== undefined) clearTimeout(was);
+      changedBoards.set(id, setTimeout(() => clearChanged(id), CHANGED_MS));
+      const board = boards.get(id);
+      if (board) boardLabel(board);
+    }
+    if (state.reasons.resolved > 0) {
+      resolvedNews += state.reasons.resolved;
+      if (resolvedNewsTimer) clearTimeout(resolvedNewsTimer);
+      resolvedNewsTimer = setTimeout(() => {
+        resolvedNews = 0;
+        renderPill();
+      }, CHANGED_MS);
+    }
+    renderPill();
+  }
+
+  /** Tells the worker the person is looking at this design (it leaves "needs you"), and keeps what had changed. */
+  function noteOpened(wanted: string, next: DesignView): void {
+    if (!api.opened || !next.manifest) return;
+    const mark = `${wanted}\0${next.version}`;
+    if (mark === openedMark) return;
+    openedMark = mark;
+    api.opened(wanted).then(
+      (state) => {
+        if (!destroyed && slug === wanted) keepNews(state);
+      },
+      () => {},
+    );
+  }
+
+  function loadRounds(wanted: string): void {
+    if (!api.rounds) return;
+    const key = `${wanted}\0${comments.map((comment) => `${comment.id}:${comment.status}:${comment.resolution ?? ""}`).join("|")}`;
+    if (key === roundsKey) return;
+    roundsKey = key;
+    api.rounds(wanted).then(
+      (data) => {
+        if (destroyed || slug !== wanted) return;
+        rounds = { slug: wanted, data };
+        renderSide();
+      },
+      () => {
+        if (roundsKey === key) roundsKey = "";
+      },
+    );
+  }
+
+  /** The history button: the Review tab, scrolled to the rounds. */
+  function showHistory(): void {
+    if (!rounds || rounds.data.rounds.length === 0) {
+      toast(t("historyEmpty"));
+      return;
+    }
+    setSide("comments");
+    const first = sideList.querySelector<HTMLElement>("[data-round]");
+    first?.scrollIntoView?.({ block: "start" });
+    first?.focus?.({ preventScroll: true });
+  }
+
+  /**
+   * The header pill: the agent revising now (live, from `dc.status`), else what it changed that the person
+   * has not looked at, else the comments not sent yet; nothing when idle and clean.
+   */
+  function renderPill(): void {
+    const agent = speaker();
+    const drawing = wsStatus && wsStatus.agent.state === "working" && wsStatus.drawing?.slug === slug ? wsStatus.drawing : null;
+    if (drawing) {
+      if (drawing.mode === "creating") {
+        setStatePill(t("pillDrawing", { agent, position: String(drawing.position), total: String(drawing.total) }), "live");
+      } else {
+        const done = drawing.comments ? drawing.comments.done : drawing.artboards.filter((item) => item.state === "done").length;
+        const total = drawing.comments ? drawing.comments.total : drawing.total;
+        setStatePill(done > 0 || drawing.comments ? t("pillRevising", { agent, done: String(done), total: String(total) }) : t("pillRevisingNow", { agent }), "live");
+      }
+      return;
+    }
+    if (resolvedNews > 0) {
+      setStatePill(t(resolvedNews === 1 ? "pillResolved_one" : "pillResolved_other", { agent, count: String(resolvedNews) }), "done");
+      return;
+    }
+    if (changedBoards.size > 0) {
+      setStatePill(t(changedBoards.size === 1 ? "pillChanged_one" : "pillChanged_other", { agent, count: String(changedBoards.size) }), "done");
+      return;
+    }
+    const unsent = pending().length;
+    setStatePill(unsent > 0 ? t("pillUnsent", { count: String(unsent) }) : null, "quiet");
+  }
+
+  /** Who to name in a sentence that starts with the agent: "Claude", else its terminal's name, else "The agent". */
+  function speaker(): string {
+    return wsStatus?.agent.name || agentTitle || t("bannerAgentFallback");
+  }
+
+  function applyPinColor(): void {
+    if (pinPaint) root.style.setProperty("--dc-pin", pinPaint);
+    else root.style.removeProperty("--dc-pin");
+  }
+
   function renderPicker(): void {
     const designs = list?.designs ?? [];
     const current = designs.find((summary) => summary.slug === slug);
@@ -3347,6 +3578,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     chosenName = null;
     comments = [];
     unseen.clear();
+    resetNews();
+    rounds = null;
+    roundsKey = "";
+    openedMark = "";
     sentBatch = null;
     settled = true;
     if (finishTimer) clearTimeout(finishTimer);
@@ -3377,6 +3612,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       design = next;
       if (design && design.slug === next.slug) noteResolutions(comments, next.comments);
       comments = next.comments;
+      noteOpened(wanted, next);
       if (finishTimer) summarizeFinish();
       else maybeFinished();
       // Values the user is still changing win over the saved ones.
@@ -3506,6 +3742,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         resize(board, message.height);
         break;
       case "pick":
+        clearChanged(board.view.id);
         if (mode === "comment") {
           const current = popover?.state.kind === "new" && popover.state.boardId === board.view.id ? popover.state : null;
           if (current) {
@@ -3523,6 +3760,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         openPopover({ kind: "existing", id: message.id, boardId: board.view.id, viewport: message.viewport, editing: false });
         break;
       case "board-press":
+        clearChanged(board.view.id);
         focusSoon(board.view.id);
         break;
       case "board-open":
@@ -3883,6 +4121,15 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       if (listChanged || (slug !== null && slugs.includes(slug))) void tick();
     },
     setStatePill,
+    setWorkspaceStatus(status) {
+      wsStatus = status;
+      renderPill();
+    },
+    setPinColor(color) {
+      pinPaint = color;
+      applyPinColor();
+      sendPins();
+    },
     setAgentStatus(next, title) {
 
       agentStatus = next;
@@ -3917,6 +4164,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       if (finishTimer) clearTimeout(finishTimer);
       if (sentFlashTimer) clearTimeout(sentFlashTimer);
       if (reviewTimer) clearTimeout(reviewTimer);
+      resetNews();
       if (expectTimer) clearTimeout(expectTimer);
       resizeObserver.disconnect();
       for (const board of boards.values()) stopStall(board);

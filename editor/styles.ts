@@ -192,6 +192,8 @@ export const CANVAS_CSS = `
 .dc-board-label:hover, .dc-board-label:focus-within { color: var(--dc-fg); background: var(--dc-surface2); }
 .dc-board-label.dc-label-off { padding: 0; gap: 0; }
 .dc-board-label [hidden] { display: none !important; }
+.dc-changed { font-size: 10.5px; line-height: 16px; padding: 0 5px; border-radius: 4px; align-self: center;
+  background: color-mix(in srgb, var(--dc-warning) 16%, transparent); color: color-mix(in srgb, var(--dc-warning) 75%, var(--dc-fg)); }
 .dc-board-name { font: inherit; font-weight: 600; color: var(--dc-fg); background: none; border: 0; padding: 0; margin: 0; cursor: inherit; border-radius: 3px; }
 .dc-board-name:focus-visible, .dc-board-reload:focus-visible { outline: 2px solid var(--dc-accent); outline-offset: 1px; }
 .dc-root[data-mode="move"] .dc-board-label::before { content: ""; flex: none; align-self: center; width: 6px; height: 9px; opacity: .6;
@@ -372,6 +374,12 @@ export const CANVAS_CSS = `
 .dc-item-text { flex: 1; min-width: 0; }
 .dc-item:has(.dc-item-hit:focus-visible) { outline: 2px solid var(--orca-ring, var(--dc-accent)); outline-offset: -2px; }
 .dc-item-hit:focus-visible { outline: 0; }
+.dc-item.dc-dim .dc-num, .dc-item.dc-dim .dc-item-body { opacity: .6; }
+.dc-item-done { margin-left: auto; display: inline-flex; color: var(--dc-success); }
+.dc-item-done svg { width: 13px; height: 13px; }
+.dc-when { font-weight: 400; }
+.dc-side-section:focus-visible { outline: 2px solid var(--orca-ring, var(--dc-accent)); outline-offset: 2px; border-radius: 4px; }
+.dc-resolved-note b { font-weight: 600; margin-right: 2px; }
 .dc-item-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dc-item-more { margin: 2px 0 0 25px; width: auto; height: 22px; }
 .dc-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
@@ -380,7 +388,7 @@ export const CANVAS_CSS = `
 .dc-num { flex: none; }
 .dc-num { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px 10px 10px 2px;
   color: #fff; font-weight: 600; font-size: 11px; transition: background-color 200ms ease; }
-.dc-num.pending { background: ${PIN_COLORS.pending}; } .dc-num.sent { background: ${PIN_COLORS.sent}; }
+.dc-num.pending { background: var(--dc-pin, ${PIN_COLORS.pending}); } .dc-num.sent { background: ${PIN_COLORS.sent}; }
 .dc-num.resolved { background: #fff; color: ${PIN_COLORS.resolved}; box-shadow: inset 0 0 0 1.5px ${PIN_COLORS.resolved}; }
 .dc-item-body { margin-top: 1px; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .dc-item.dc-on .dc-item-body, .dc-item.dc-expanded .dc-item-body { display: block; -webkit-line-clamp: unset; }

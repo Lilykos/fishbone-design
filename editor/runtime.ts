@@ -657,7 +657,7 @@ export const RUNTIME_SOURCE = String.raw`(function () {
       ".pin.big{font-size:9.5px}",
       ".still .pin{transition:background-color 200ms ease,opacity 200ms ease}",
       ".pin.selected,.pin:hover{z-index:2}.pin.selected{--k:1.25}",
-      ".pin.pending{background:" + COLORS.pending + "}.pin.sent{background:" + COLORS.sent + "}",
+      ".pin.pending{background:var(--pin-pending," + COLORS.pending + ")}.pin.sent{background:" + COLORS.sent + "}",
       ".pin.resolved{background:#fff;color:" + COLORS.resolved + ";border-color:" + COLORS.resolved + "}",
       ".pin.resolved.resolving{background:" + COLORS.resolved + ";color:#fff;border-color:#fff}",
       ".pin.leaving{opacity:0;--k:.8;pointer-events:none}",
@@ -927,6 +927,7 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     } else if (data.type === "pins") {
       pins = Array.isArray(data.pins) ? data.pins : [];
       selectedId = data.selectedId || null;
+      if (host && typeof data.pendingColor === "string" && /^#[0-9a-fA-F]{3,8}$/.test(data.pendingColor)) host.style.setProperty("--pin-pending", data.pendingColor);
     } else if (data.type === "guides") {
       guides = !!data.on;
     } else if (data.type === "zoom") {

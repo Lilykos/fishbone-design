@@ -2,6 +2,7 @@
 // because one answer is capped at 1 MiB.
 import type { Anchor, CommentStatus, DesignKind, MoveStyle, TextTarget } from "../shared/design";
 import { CHUNK, type AgentRow, type RequestKind } from "../shared/protocol";
+import type { CommentRounds, DesignState } from "../shared/inbox";
 import type { TweakValues } from "../shared/tweaks";
 import type { ArtboardView, DesignView } from "../shared/views";
 import type { CanvasApi } from "./canvas";
@@ -140,6 +141,9 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = { cu
     deleteComment: async (slug, id) => {
       await call("dc.comment.delete", { slug, id });
     },
+    opened: (slug) => call("dc.opened", { slug }),
+    designState: (slug, since) => call("dc.designState", { slug, ...(since !== undefined ? { since } : {}) }),
+    rounds: (slug) => call("dc.rounds", { slug }),
     markSent: async (slug, ids) => {
       await call("dc.comment.markSent", { slug, ids });
     },

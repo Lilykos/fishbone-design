@@ -839,7 +839,7 @@ test('the header holds the title picker, the facts chip and the right-hand butto
   assert.ok(header.querySelector('.dc-picker'))
   assert.equal(header.querySelector('.dc-chip')!.textContent, '2 artboards · High fidelity')
   assert.equal(header.querySelectorAll('[data-tool]').length, 0, 'no tools in the header')
-  assert.equal(c.byName('History (coming soon)').hasAttribute('disabled'), true)
+  assert.equal(c.byName('History').hasAttribute('disabled'), false)
   assert.ok(c.byName('More'))
   assert.ok(c.byName('Side panel'))
   const dock = c.$('.dc-dock')!
@@ -849,7 +849,7 @@ test('the header holds the title picker, the facts chip and the right-hand butto
 })
 
 test('the state pill takes no room until setStatePill gives it text, and clears again', async () => {
-  const c = await mount()
+  const c = await mount({ comments: [makeComment(3, 'resolved', 'Fix the typo')] })
   const pill = c.$('.dc-toolbar .dc-pill:not(.dc-chip)') as HTMLElement
   assert.equal(pill.hidden, true)
   c.handle.setStatePill('Claude resolved 2 · review', 'needs')
@@ -924,4 +924,100 @@ test('with no designs the empty canvas shows the three steps and both ways in, w
   assert.ok(c.root.classList.contains('dc-none'))
   click(start.querySelector('.dc-cta .dc-primary')!)
   assert.ok(c.$('[data-testid="design-canvas-new"]'), 'New design opens the brief card')
+})
+
+// ---- Redesign wave 2b: canvas review data ----
+
+const reasons = (over: Partial<{ unsent: number; resolved: number; changedArtboards: string[]; isNew: boolean }> = {}) => ({ unsent: 0, resolved: 0, changedArtboards: [], isNew: false, ...over })
+const status = (over: Record<string, unknown>) =>
+  ({ ws: 'w', agent: { state: 'working', agent: 'claude', name: 'Claude', terminalId: 't', since: 1 }, drawing: null, counts: { designs: 1, toSend: 0, needsYou: 0, working: 1 }, banner: {}, designs: [], ...over }) as never
+const sentOne = (n: number, body: string, resolution?: string) => ({ ...makeComment(n, resolution ? 'resolved' : 'sent', body), sentAt: Date.now() - 20 * 60_000, ...(resolution ? { resolution, resolvedAt: Date.now() } : {}) })
+
+test('opening a design calls opened once, and the artboards it says changed carry a Changed tag', async () => {
+  const c = await mount({ openedState: reasons({ changedArtboards: ['pricing'], resolved: 2 }) })
+  assert.equal(c.fake.called('opened').length, 1)
+  assert.deepEqual(c.fake.called('opened')[0]!.args, ['landing'])
+  const tags = c.$$('.dc-changed').filter((node) => !node.hidden)
+  assert.equal(tags.length, 1)
+  assert.equal(tags[0]!.textContent, 'Changed')
+  assert.ok(c.$('[data-board="pricing"] .dc-changed') && !(c.$('[data-board="pricing"] .dc-changed') as HTMLElement).hidden)
+  assert.equal((c.$('[data-board="home"] .dc-changed') as HTMLElement).hidden, true)
+})
+
+test('a Changed tag goes when the person presses that board, and the pill says what changed meanwhile', async () => {
+  const c = await mount({ openedState: reasons({ changedArtboards: ['pricing', 'home'], resolved: 2 }) })
+  const pill = c.$('.dc-toolbar .dc-pill:not(.dc-chip)') as HTMLElement
+  assert.equal(pill.textContent, 'The agent resolved 2 · review')
+  assert.equal(pill.dataset.tone, 'done')
+  c.handle.setWorkspaceStatus(status({ agent: { state: 'idle', agent: 'claude', name: 'Claude', terminalId: 't', since: 1 } }))
+  assert.equal(pill.textContent, 'Claude resolved 2 · review')
+  fromPage(c, 'pricing', { type: 'board-press' })
+  assert.equal((c.$('[data-board="pricing"] .dc-changed') as HTMLElement).hidden, true)
+  assert.equal((c.$('[data-board="home"] .dc-changed') as HTMLElement).hidden, false)
+})
+
+test('the pill follows dc.status: revising with the comments done, then the unsent count, then nothing', async () => {
+  const c = await mount({ comments: [makeComment(1, 'pending', 'a'), makeComment(2, 'pending', 'b'), makeComment(3, 'pending', 'c')] })
+  const pill = c.$('.dc-toolbar .dc-pill:not(.dc-chip)') as HTMLElement
+  assert.equal(pill.textContent, '3 not sent yet')
+  assert.equal(pill.dataset.tone, 'quiet')
+  const drawing = { slug: 'landing', title: 'Landing page', mode: 'revising', artboards: [], position: 1, total: 2, comments: { done: 1, total: 3 } }
+  c.handle.setWorkspaceStatus(status({ drawing }))
+  assert.equal(pill.textContent, 'Claude is revising · 1 of 3')
+  assert.equal(pill.dataset.tone, 'live')
+  c.handle.setWorkspaceStatus(status({ agent: { state: 'idle', agent: 'claude', name: 'Claude', terminalId: 't', since: 1 } }))
+  assert.equal(pill.textContent, '3 not sent yet')
+})
+
+test('the pill is empty when idle and clean', async () => {
+  const c = await mount({ comments: [] })
+  assert.equal((c.$('.dc-toolbar .dc-pill:not(.dc-chip)') as HTMLElement).hidden, true)
+})
+
+test('the Review tab is a thread: not sent yet first, then each round with the agent’s note', async () => {
+  const done = sentOne(1, 'Headline is too long', 'Cut it down.')
+  const open = sentOne(2, 'Default to yearly')
+  const draft = makeComment(3, 'pending', 'Toggle is too small')
+  const c = await mount({
+    comments: [done, open, draft],
+    rounds: { notSent: [draft], rounds: [{ n: 1, sentAt: Date.now() - 20 * 60_000, request: 'r.md', comments: [done, open] }] },
+  })
+  const heads = c.$$('.dc-side-section').map((node) => node.textContent)
+  assert.deepEqual(heads, ['Not sent yet1', 'Round 1sent 20 min ago'])
+  const cards = c.$$('.dc-item')
+  assert.deepEqual(cards.map((card) => card.dataset.comment), [draft.id, done.id, open.id])
+  assert.ok(cards[0]!.classList.contains('dc-draft'))
+  assert.ok(cards[1]!.classList.contains('dc-dim'), 'resolved is dimmed')
+  assert.ok(cards[1]!.querySelector('.dc-item-done'), 'with a check')
+  assert.equal(cards[1]!.querySelector('.dc-resolved-note')!.textContent, '✓The agent: Cut it down.')
+  assert.ok(!cards[2]!.classList.contains('dc-dim'))
+})
+
+test('a thread card reveals its comment; a comment sent since the rounds were read still shows', async () => {
+  const sent = sentOne(1, 'Sent one')
+  const fresh = sentOne(2, 'Marked sent a moment ago')
+  const c = await mount({ comments: [sent, fresh], rounds: { notSent: [], rounds: [{ n: 1, sentAt: Date.now() - 60_000, request: null, comments: [sent] }] } })
+  assert.equal(c.$$('.dc-item').length, 2)
+  assert.deepEqual(c.$$('.dc-side-section').map((node) => node.dataset.round), ['1', '2'])
+  click(c.$$('.dc-item')[0]!)
+  await c.settle(300)
+  assert.ok(popoverNode(c), 'the comment opens on the canvas')
+})
+
+test('the history button opens the Review tab at the rounds, or says there are none', async () => {
+  const sent = sentOne(1, 'Sent one')
+  const c = await mount({ comments: [sent], rounds: { notSent: [], rounds: [{ n: 1, sentAt: Date.now(), request: null, comments: [sent] }] }, tweaks: [] })
+  click(c.byName('History'))
+  assert.ok(c.$('.dc-side [data-round="1"]'))
+  assert.equal(c.dom.document.activeElement, c.$('[data-round="1"]'))
+  unmount(m)
+  const none = await mount({ comments: [] })
+  click(none.byName('History'))
+  assert.ok(none.$('.dc-toast'))
+})
+
+test('unsent pins and cards take the Pin colour setting', async () => {
+  const c = await mount()
+  c.handle.setPinColor('#6d28d9')
+  assert.equal(c.root.style.getPropertyValue('--dc-pin'), '#6d28d9')
 })

@@ -4,7 +4,7 @@ import "../shared/protocol";
 import type { AgentRow } from "../shared/protocol";
 import { createApi, type SendRequest } from "./api";
 import { newDesignTarget, openSendSheet, RESUME, sheetModel } from "./send-sheet";
-import { readSettings } from "../shared/settings";
+import { pinColor, readSettings } from "../shared/settings";
 import { type AgentStatus, mountCanvas } from "./canvas";
 import { pickZip } from "./files";
 import { paintSkeleton } from "./skeleton";
@@ -110,7 +110,8 @@ async function boot(): Promise<void> {
       // "Show the request before sending" off: a request goes straight to the agent that is already chosen (the one that drew the design, or the only one).
       // With no such agent there is still a decision to make, so the sheet opens.
       if (!(await readSettings(orca)).showRequestBeforeSending) {
-        const chosen = sheetModel(rows, preferred).selected;
+        // An agent the person picked beside the Send button is the one they chose.
+        const chosen = req.terminalId ?? sheetModel(rows, preferred).selected;
         if (chosen) {
           onConfirm?.();
           const target = chosen === RESUME ? {} : { terminalId: chosen };
@@ -170,6 +171,7 @@ async function boot(): Promise<void> {
     theme: readTheme(),
     initialSlug: currentSlug,
     startKind: settings.startKind,
+    pinColor: pinColor(settings.pinColor),
     onSlugChange(slug) {
       currentSlug = slug;
       void orca.storage.set(`last:${ws}`, slug ?? null).catch(() => {});
@@ -177,6 +179,8 @@ async function boot(): Promise<void> {
   });
 
   orca.on("theme", () => handle.setTheme(readTheme()));
+  // The Pin colour setting applies as soon as it changes.
+  orca.settings?.onDidChange?.(() => void readSettings(orca).then((next) => handle.setPinColor(pinColor(next.pinColor))));
   // "Orcanvas: New design…" leaves a note in storage; it may arrive before or after the canvas opens.
   const pendingKey = `pendingNew:${ws}`;
   const takePending = async () => {
@@ -221,6 +225,11 @@ async function boot(): Promise<void> {
     if (change.ws === ws) handle.refresh(change.slugs, change.list);
   });
   await request("dc.watch", { ws });
+  // The agent's state and drawing progress, for the header pill: once now, then as the worker pushes it.
+  orca.plugin.on("dc.status", (change) => {
+    if (change.ws === ws) handle.setWorkspaceStatus(change.status);
+  });
+  void request("dc.status", { ws }).then((status) => handle.setWorkspaceStatus(status), () => {});
 
   // The agent's state drives the canvas's status chip.
   const updateStatus = async () => {
