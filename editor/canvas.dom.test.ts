@@ -1143,3 +1143,46 @@ test('P9: History with the Review tab already showing flashes the latest round',
   click(c.byName('History'))
   assert.ok(round.classList.contains('dc-round-flash'))
 })
+
+test('M2: the dock drops guides and zoom first, then Hand and Preview, and never draws over the panel', async () => {
+  const c = await mount()
+  await c.settle(100)
+  const dock = c.$('.dc-dock') as HTMLElement
+  const viewportEl = c.$('.dc-viewport') as HTMLElement
+  const widths = [330, 260, 200]
+  Object.defineProperty(dock, 'offsetWidth', { configurable: true, get: () => widths[Number(dock.dataset.compact ?? 0)] })
+  floatSide(c)
+  const side = c.$('.dc-side')!
+  if (!side.classList.contains('dc-closed')) click(c.byName('Side panel'))
+  const open = () => { if (!side.classList.contains('dc-closed')) click(c.byName('Side panel')); click(c.byName('Side panel')) }
+  Object.defineProperty(viewportEl, 'clientWidth', { configurable: true, get: () => 620 })
+  open()
+  assert.equal(dock.dataset.compact, '1', 'room 304: guides and zoom readout go')
+  Object.defineProperty(viewportEl, 'clientWidth', { configurable: true, get: () => 560 })
+  open()
+  assert.equal(dock.dataset.compact, '2', 'room 244: Hand and Preview go too')
+  assert.ok(!c.root.classList.contains('dc-dock-away'))
+  // M3: below that the dock gives way to the header's zoom buttons.
+  Object.defineProperty(viewportEl, 'clientWidth', { configurable: true, get: () => 420 })
+  open()
+  assert.ok(c.root.classList.contains('dc-dock-away'))
+  const head = c.byName('Zoom in')
+  assert.equal(head.hidden, false)
+  const before = zoom(c)
+  click(head)
+  assert.ok(parseInt(zoom(c)!) > parseInt(before!), `${before} → ${zoom(c)}`)
+})
+
+test('M2: opening a floating panel at the last Fit fits the design to what is left', async () => {
+  const c = await mount()
+  await c.settle(100)
+  floatSide(c)
+  const side = c.$('.dc-side')!
+  if (!side.classList.contains('dc-closed')) click(c.byName('Side panel'))
+  press(c, c.root, '0')
+  await c.settle(400)
+  const full = parseInt(zoom(c)!)
+  click(c.byName('Side panel'))
+  await c.settle(400)
+  assert.ok(parseInt(zoom(c)!) < full, `${full}% → ${zoom(c)}`)
+})

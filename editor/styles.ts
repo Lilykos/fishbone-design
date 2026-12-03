@@ -66,6 +66,9 @@ export const CANVAS_CSS = `
 .dc-dock[data-warm] .dc-btn[data-tip]:hover::after { transition-delay: 0s; transition-duration: 0s; }
 .dc-unloaded .dc-dock { opacity: .5; }
 .dc-dock-away .dc-dock { opacity: 0; pointer-events: none; }
+.dc-head-zoom[hidden] { display: none; }
+.dc-dock[data-compact] .dc-zoom, .dc-dock[data-compact] .dc-guides-sep, .dc-dock[data-compact] .dc-guides { display: none; }
+.dc-dock[data-compact="2"] [data-tool="hand"], .dc-dock[data-compact="2"] [data-tool="preview"] { display: none; }
 .dc-spacer { flex: 1; }
 /* Keyboard focus and press feedback. The ring follows Orca's; the press scales the content, so a tooltip stays put. */
 .dc-root :is(button, select, input, summary):not(.dc-menu-pick, .dc-switch input, .dc-input, .dc-textarea, .dc-menu-field, .dc-menu-filter):focus-visible { outline: 2px solid var(--orca-ring, var(--dc-accent)); outline-offset: 1px; }
@@ -174,7 +177,7 @@ export const CANVAS_CSS = `
 .dc-btn.dc-primary { transition: background-color 150ms; }
 .dc-item.dc-flash { animation: dc-flash 600ms ease-out; }
 @keyframes dc-flash { from { box-shadow: 0 0 0 2px color-mix(in srgb, var(--dc-accent) 35%, transparent); } to { box-shadow: 0 0 0 2px transparent; } }
-[data-round].dc-round-flash { animation: dc-flash 900ms ease-out 2; border-radius: var(--dc-radius); }
+[data-round].dc-round-flash { animation: dc-flash 900ms ease-out; border-radius: var(--dc-radius); }
 @media (prefers-reduced-motion: reduce) { .dc-item.dc-flash, .dc-dot, [data-round].dc-round-flash { animation: none; } [data-round].dc-round-flash { box-shadow: 0 0 0 2px color-mix(in srgb, var(--dc-accent) 35%, transparent); } }
 .dc-body { position: relative; flex: 1; display: flex; min-height: 0; }
 .dc-viewport { position: relative; flex: 1; overflow: hidden; cursor: default; touch-action: none;

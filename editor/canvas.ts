@@ -377,6 +377,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   zoomLabel.textContent = "100%";
   const zoomIn = button(t("zoomIn"), "plus", () => zoomStep(1), "dc-btn dc-icon");
   const fitButton = button(t("fit"), "fit", () => fitGlide(), "dc-btn dc-icon");
+  // Compact zoom controls for the header, shown when the dock has no room beside the panel.
+  const headZoom = [
+    button(t("zoomOutHead"), "minus", () => zoomStep(-1), "dc-btn dc-icon dc-head-zoom"),
+    button(t("zoomInHead"), "plus", () => zoomStep(1), "dc-btn dc-icon dc-head-zoom"),
+    button(t("fitHead"), "fit", () => fitGlide(), "dc-btn dc-icon dc-head-zoom"),
+  ];
+  for (const node of headZoom) node.hidden = true;
   const guidesButton = button(t("guides"), "grid", () => setGuides(!guides), "dc-btn dc-icon dc-guides");
   const status = el("span", "dc-status");
   // The design's state ("Claude resolved 2 · review"): a later batch fills it through setStatePill; empty it takes no room.
@@ -393,7 +400,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   sideButton.append(sideBadge);
   sideButton.setAttribute("aria-expanded", "false");
   guidesButton.setAttribute("aria-pressed", "false");
-  toolbar.append(picker, statePill, chip, el("span", "dc-spacer"), status, historyButton, moreButton, sideButton);
+  toolbar.append(picker, statePill, chip, el("span", "dc-spacer"), status, ...headZoom, historyButton, moreButton, sideButton);
   const dock = el("div", "dc-dock");
   dock.setAttribute("role", "toolbar");
   dock.setAttribute("aria-label", t("tools"));
@@ -684,11 +691,21 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     return { width: Math.max(1, size.width - coveredWidth()), height: size.height };
   }
 
-  /** Centres the dock in the visible part of the canvas; out of the way when that is narrower than the dock. */
+  /**
+   * Centres the dock in the visible part of the canvas and keeps it clear of the panel: when it does not fit,
+   * guides and the zoom readout go first, then Hand and Preview; when even that does not fit it gives way to
+   * the header's zoom buttons.
+   */
   function placeDock(): void {
     const covered = coveredWidth();
     stage.style.setProperty("--dc-covered", `${covered}px`);
-    root.classList.toggle("dc-dock-away", covered > 0 && viewport.clientWidth - covered < dock.offsetWidth + 16);
+    const room = viewport.clientWidth - covered - 16;
+    let level = 0;
+    dock.removeAttribute("data-compact");
+    while (level < 2 && dock.offsetWidth > room) dock.dataset.compact = String(++level);
+    const away = dock.offsetWidth > room;
+    root.classList.toggle("dc-dock-away", away);
+    for (const node of headZoom) node.hidden = !away;
   }
 
   /** A box inside a board's page, in viewport pixels. */
@@ -2022,6 +2039,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       unseen.clear();
       renderSide();
     }
+    // Still at the last Fit: the design follows the visible area (a docked panel resizes the canvas, a floating one covers it).
+    const wasOpen = sideOpen();
+    const refit = !userMoved && (tab !== null) !== wasOpen && [...boards.values()].some((board) => board.placed);
     // Closed, the panel slides shut and is inert: its controls can take no focus or clicks while hidden.
     side.classList.toggle("dc-closed", tab === null);
     side.toggleAttribute("inert", tab === null);
@@ -2033,6 +2053,15 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     sideButton.classList.toggle("dc-on", tab !== null);
     sideButton.setAttribute("aria-expanded", String(tab !== null));
     placeDock();
+    if (refit) {
+      if (sideOverlays() || (!sideOpen() && win?.getComputedStyle(side).position === "absolute")) fitGlide();
+      else {
+        // Docked: the canvas resizes over the panel's slide, and each resize re-fits.
+        fitFollows = true;
+        if (fitFollowsTimer) clearTimeout(fitFollowsTimer);
+        fitFollowsTimer = setTimeout(() => (fitFollows = false), 400);
+      }
+    }
     sendTweakScan();
   }
 
@@ -2738,7 +2767,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const loaded = !!design?.manifest;
     for (const [, node] of tools) node.disabled = !loaded;
     renderChip();
-    for (const node of [zoomOut, zoomLabel, zoomIn, fitButton, guidesButton]) node.disabled = !loaded;
+    for (const node of [zoomOut, zoomLabel, zoomIn, fitButton, guidesButton, ...headZoom]) node.disabled = !loaded;
     root.classList.toggle("dc-unloaded", !loaded);
     // A disabled Comment button must not stay marked on.
     if (!loaded && mode !== "move") setMode("move");
@@ -2882,7 +2911,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       first.classList.remove("dc-round-flash");
       void first.offsetWidth;
       first.classList.add("dc-round-flash");
-      win?.setTimeout(() => first.classList.remove("dc-round-flash"), 1400);
+      win?.setTimeout(() => first.classList.remove("dc-round-flash"), 1000);
     }
   }
 
@@ -4063,11 +4092,14 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   // Orca: UP re-fit on every resize, so opening the side panel changed the zoom. Once a design is
   // on screen, a resize keeps the zoom and the point at the centre.
   let lastSize = viewportSize();
+  let fitFollows = false;
+  let fitFollowsTimer: ReturnType<typeof setTimeout> | null = null;
   const resizeObserver = new win.ResizeObserver(() => {
     stopGlide();
     const size = viewportSize();
     const shown = [...boards.values()].some((board) => board.placed);
-    if (shown && (lastSize.width > 0 || lastSize.height > 0)) {
+    if (shown && fitFollows) fit();
+    else if (shown && (lastSize.width > 0 || lastSize.height > 0)) {
       setView(keepCentered(view, contentBounds(), lastSize, size), true);
     } else if (!userMoved) fit();
     else positionPopover();
