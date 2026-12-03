@@ -224,6 +224,8 @@ const BADGE_SPACE = 25;
 const GRIP_SPACE = 14;
 /** The label's horizontal padding on each side, in screen px (its hover pill). */
 const LABEL_PAD = 8;
+/** Fit and the jumps to a board leave 72 px at the bottom for the dock: the 48 px margin plus this. */
+const DOCK_RESERVE = 24;
 
 /** The string each element tag is called by, for a designer; a tag not listed is "Element". */
 const ELEMENT_NAMES: Record<string, string> = {
@@ -347,7 +349,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   zoomLabel.textContent = "100%";
   const zoomIn = button(t("zoomIn"), "plus", () => zoomStep(1), "dc-btn dc-icon");
   const fitButton = button(t("fit"), "fit", () => fitGlide(), "dc-btn dc-icon");
-  const guidesButton = button(t("guides"), "grid", () => setGuides(!guides), "dc-btn dc-icon");
+  const guidesButton = button(t("guides"), "grid", () => setGuides(!guides), "dc-btn dc-icon dc-guides");
   const status = el("span", "dc-status");
   // The design's state ("Claude resolved 2 · review"): a later batch fills it through setStatePill; empty it takes no room.
   const statePill = el("span", "dc-pill");
@@ -375,7 +377,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     zoomLabel,
     zoomIn,
     fitButton,
-    el("span", "dc-sep"),
+    el("span", "dc-sep dc-guides-sep"),
     guidesButton,
   );
   // Warm tooltips: once one has shown, the next button's appears at once for a moment.
@@ -802,7 +804,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   /** The Fit button glides; afterwards the view follows the window again, as Fit always did. */
   function fitGlide(): void {
     const { width, height } = viewportSize();
-    glide(fitView(contentBounds(), width, height), 240, () => {
+    glide(fitView(contentBounds(), width, height - DOCK_RESERVE), 240, () => {
       userMoved = false;
     });
   }
@@ -817,7 +819,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   function fit(): void {
     stopGlide();
     const { width, height } = viewportSize();
-    setView(fitView(contentBounds(), width, height), false);
+    setView(fitView(contentBounds(), width, height - DOCK_RESERVE), false);
     userMoved = false;
   }
 
@@ -1233,7 +1235,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     highlightBoard(boardId);
     const { width, height } = viewportSize();
     const top = { ...board.placed, height: Math.min(board.placed.height, height / view.zoom) };
-    glide(centerOn(view, top, width, height));
+    glide(centerOn(view, top, width, height - DOCK_RESERVE - 48));
   }
 
   /** Glides to one artboard at 100%, or fitted to the viewport when it does not fit at 100%. */
@@ -1423,7 +1425,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const open = () => openPopover({ kind: "existing", id, boardId: board.view.id, viewport: rect, editing: false });
     // The view moves only when the element is out of sight, and then by the least amount that
     // brings it in (the side panel is not part of the viewport, so it is already left out).
-    const next = revealRect(view, target, width, height, 48);
+    const next = revealRect(view, target, width, height - DOCK_RESERVE, 48);
     if (next.x === view.x && next.y === view.y) open();
     else glide(next, 240, open, open);
   }
@@ -1710,6 +1712,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     sendConfirmed = false;
     renderSide();
     try {
+      if (chosenAgent) {
+        const found = await api.sendAgents?.().catch(() => null);
+        if (found) dropGoneAgent(sheetModel(found.rows, found.preferred));
+      }
       await api.sendToAgent(
         commentsPrompt(slug, design?.manifest ?? null, batch),
         "comments",
@@ -1787,6 +1793,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     broadcast({ type: "guides", on });
   }
 
+  /** True on narrow editors, where the open side panel floats over the canvas. */
+  function sideOverlays(): boolean {
+    return sideOpen() && win?.getComputedStyle(side).position === "absolute";
+  }
+
   function sideOpen(): boolean {
     return !side.classList.contains("dc-closed");
   }
@@ -1821,7 +1832,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   /** Entering Preview with the whole design under 50%: glide to the board under the pointer, else the first board. */
   function previewZoom(): void {
     const { width, height } = viewportSize();
-    if (view.zoom >= 0.5 || fitView(contentBounds(), width, height).zoom >= 0.5) return;
+    if (view.zoom >= 0.5 || fitView(contentBounds(), width, height - DOCK_RESERVE).zoom >= 0.5) return;
     let target: Board | undefined;
     if (pointer) {
       const rect = viewport.getBoundingClientRect();
@@ -1874,6 +1885,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       else if (menu) closeMenu();
       else if (modal) closeModal();
       else if (popover) closePopover();
+      else if (sideOverlays()) userSide(null);
       else if (mode === "comment") setMode("move");
       else return false;
     } else return false;
@@ -2866,6 +2878,14 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     );
   }
 
+  /** The picked agent is forgotten once it is no longer in the list (its terminal closed). */
+  function dropGoneAgent(model: { options: { terminalId: string }[] } | null): void {
+    if (!chosenAgent || !model || model.options.some((option) => option.terminalId === chosenAgent)) return;
+    chosenAgent = null;
+    chosenName = null;
+    renderSide();
+  }
+
   /** The agents the send sheet would list, so the person can pick one before pressing Send. */
   async function toggleSendMenu(): Promise<void> {
     if (popup?.anchor === sendCaret) return closePopup();
@@ -2877,6 +2897,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
     if (destroyed || popup?.anchor === sendCaret) return;
     const model = found ? sheetModel(found.rows, found.preferred) : null;
+    dropGoneAgent(model);
     const current = chosenAgent ?? null;
     const entries: PopupEntry[] = (model?.options ?? []).map((option) => ({
       label: option.label,
@@ -3320,6 +3341,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     slug = next;
     options.onSlugChange(next);
     design = null;
+    chosenAgent = null;
+    chosenName = null;
     comments = [];
     unseen.clear();
     sentBatch = null;
@@ -3663,6 +3686,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (popup && !popup.node.contains(target) && !popup.anchor.contains(target)) closePopup();
   };
   doc.addEventListener("pointerdown", closeMenuOutside, true);
+  // A press on the canvas puts away a side panel that floats over it.
+  viewport.addEventListener("pointerdown", () => {
+    if (sideOverlays()) userSide(null);
+  }, true);
   win.addEventListener("blur", closeMenu);
   // A slider dragged past its row keeps the outlines until it is let go.
   tweakList.addEventListener("mouseleave", () => {

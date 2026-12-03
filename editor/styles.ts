@@ -306,6 +306,9 @@ export const CANVAS_CSS = `
   .dc-btn.dc-collapsible .dc-label { display: none; }
   .dc-btn.dc-collapsible[data-tip]::after { display: block; }
 }
+@container (max-width: 480px) {
+  .dc-dock .dc-zoom, .dc-dock .dc-guides-sep, .dc-dock .dc-guides { display: none; }
+}
 @container (max-width: 760px) {
   .dc-status { min-width: 0; max-width: 120px; }
   .dc-chip { display: none; }
