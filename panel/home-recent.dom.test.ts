@@ -2,7 +2,7 @@
 // (see test-home.ts), so these tests run in order and each leaves it as the next expects.
 import { Window } from 'happy-dom'
 import { assert, test } from 'orca/testing'
-import { design, loadHome, type Home } from './test-home.ts'
+import { design, loadHome, stateOf, type Home } from './test-home.ts'
 
 let loaded: Promise<Home> | undefined
 const other = (slug: string, title: string) => ({ ...design(slug, title), ws: 'w2', workspaceName: 'docs', project: 'Docs' })
@@ -75,4 +75,25 @@ test('a design that cannot be read shows a warning mark and says why, not a thum
   assert.equal(row.querySelector('.thumb iframe'), null)
   assert.equal(row.querySelector('.open')!.getAttribute('aria-label'), "Open Broken design, This design can't be read")
   assert.equal(home.$$('.design .warn').length, 1, 'only the broken design is marked')
+})
+
+test('a design that cannot be read in Needs you has nothing to send: its reason is the error, and its action is Open', async () => {
+  const home = await panel()
+  const reason = 'broken/design.json is not valid JSON: Unexpected end of JSON input'
+  const broken = { ...design('broken', 'Broken design', 0, stateOf({ unsent: 3 })), error: reason }
+  home.state.designs = [broken, ...home.state.designs.filter((d) => d.slug !== 'broken')]
+  await home.changed()
+  const row = home.$$('section[aria-label="Needs you"] .design').find((r) => r.querySelector('.t')!.textContent === 'Broken design')!
+  assert.equal(row.querySelector('.unread')!.textContent, "Can't be read. design.json has a syntax error.")
+  assert.ok(!/not sent/.test(row.textContent!), 'the reason line is the error only')
+  const action = row.querySelector('.btn.sm') as HTMLButtonElement
+  assert.equal(action.hidden, false)
+  assert.equal(action.textContent, 'Open')
+  assert.equal(action.getAttribute('aria-label'), 'Open Broken design')
+  action.click()
+  await home.dom.settle()
+  assert.deepEqual(home.requests.filter((r) => r.name === 'dc.open').at(-1)!.input, { ws: 'w1', slug: 'broken' })
+  assert.equal(home.requests.filter((r) => r.name === 'dc.start' || r.name === 'dc.send').length, 0, 'nothing is sent')
+  home.state.designs = home.state.designs.filter((d) => d.slug !== 'broken')
+  await home.changed()
 })

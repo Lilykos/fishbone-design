@@ -168,7 +168,8 @@ back.setAttribute("aria-label", t("panelBackToDesigns"));
 const composeSlot = el("div");
 composeScreen.append(back, el("h2", "compose-title", t("panelNewDesign")), composeSlot);
 
-document.body.append(top, menu.node, bannerHost, notice, loadNote, list.node, firstRun, composeScreen);
+// The first run comes before the list, so with no design here its explanation and composer lead and the other workspaces sit under them.
+document.body.append(top, menu.node, bannerHost, notice, loadNote, firstRun, list.node, composeScreen);
 
 // ---- Rendering ----
 const statusOf = (): WorkspaceStatus | null => (chosenWs ? statuses.get(chosenWs) ?? null : null);

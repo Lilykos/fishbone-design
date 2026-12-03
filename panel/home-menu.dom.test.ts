@@ -69,11 +69,11 @@ test('Drawn by and Start as open their choices in place', async () => {
 test('the pin colours are four swatches, one checked', async () => {
   const home = await panel()
   const swatches = home.$$('.menu .sw')
-  assert.deepEqual(swatches.map((s) => s.getAttribute('aria-label')), ['Terracotta', 'Violet', 'Magenta', 'Graphite'])
+  assert.deepEqual(swatches.map((s) => s.getAttribute('aria-label')), ['Terracotta', 'Magenta', 'Violet', 'Teal'])
   assert.deepEqual(swatches.map((s) => s.getAttribute('aria-checked')), ['true', 'false', 'false', 'false'])
-  swatches[1]!.click()
+  swatches[2]!.click()
   assert.deepEqual(home.settingWrites.at(-1), ['pinColor', 'violet'])
-  assert.deepEqual(home.$$('.menu .sw').map((s) => s.getAttribute('aria-checked')), ['false', 'true', 'false', 'false'])
+  assert.deepEqual(home.$$('.menu .sw').map((s) => s.getAttribute('aria-checked')), ['false', 'false', 'true', 'false'])
 })
 
 test('Escape closes the menu and puts focus back on the gear; so does a click outside', async () => {

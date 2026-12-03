@@ -41,6 +41,17 @@ test('every pin colour keeps white text at 4.5:1', () => {
   for (const [name, hex] of Object.entries(PIN_CHOICES)) assert.ok(1.05 / (luminance(hex) + 0.05) >= 4.5, name)
 })
 
+test('the pin colours are the four swatches of the mockup, in its order: orange, pink, purple, teal', () => {
+  assert.deepEqual(Object.entries(PIN_CHOICES), [
+    ['terracotta', '#c2512f'],
+    ['magenta', '#b8327a'],
+    ['violet', '#7c4dd6'],
+    ['teal', '#0e7c86'],
+  ])
+  // A pin colour saved under the retired name reads as the default.
+  assert.equal(normalizeSettings({ pinColor: 'graphite' }).pinColor, 'terracotta')
+})
+
 test('missing or invalid values read as their defaults', () => {
   assert.deepEqual(normalizeSettings(undefined), DEFAULT_SETTINGS)
   assert.deepEqual(normalizeSettings({ designsList: 'tiles', pinColor: 'red', showOtherWorkspaces: 'yes', startKind: 'sketch' }), DEFAULT_SETTINGS)

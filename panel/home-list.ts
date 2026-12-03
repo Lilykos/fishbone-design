@@ -44,7 +44,9 @@ interface Row {
   thumb: HTMLElement;
   tx: HTMLElement;
   side: HTMLElement;
+  /** The row's action button: Send, or Open for a design that can't be read. */
   send: HTMLButtonElement;
+  action: "send" | "open";
   note: HTMLElement;
   design: HomeDesign;
 }
@@ -145,7 +147,7 @@ export function createList(actions: ListActions): List {
     const note = el("div", "note error");
     note.hidden = true;
     root.append(open, side, send);
-    const row = { root, open, thumb, tx, side, send, note, design: undefined as unknown as HomeDesign };
+    const row = { root, open, thumb, tx, side, send, action: "send" as "send" | "open", note, design: undefined as unknown as HomeDesign };
     open.addEventListener("click", () => {
       note.hidden = true;
       const design = row.design;
@@ -157,7 +159,8 @@ export function createList(actions: ListActions): List {
     send.addEventListener("click", () => {
       note.hidden = true;
       const design = row.design;
-      void actions.send(design).catch((error) => {
+      const act = row.action === "open" ? actions.open(design) : actions.send(design);
+      void act.catch((error) => {
         note.textContent = t("panelOpenFailed", { title: design.title, reason: describeFailure(error) });
         note.hidden = false;
       });
@@ -173,6 +176,8 @@ export function createList(actions: ListActions): List {
     /** The workspace's name, under the title: where a row is not under a heading that names it. */
     where?: string;
     send?: boolean;
+    /** The row's action is Open rather than Send (a design that can't be read has nothing to send). */
+    open?: boolean;
   }
 
   function lineNode(line: Line): HTMLElement {
@@ -214,8 +219,15 @@ export function createList(actions: ListActions): List {
     row.tx.replaceChildren(...parts);
     row.side.hidden = kind !== "mini";
     row.side.textContent = kind === "mini" ? ago(design.updatedAt) : "";
-    row.send.hidden = !spec.send;
-    row.send.setAttribute("aria-label", t("panelSendAria", { title: design.title }));
+    row.send.hidden = !(spec.send || spec.open);
+    const action = spec.open ? "open" : "send";
+    if (row.action !== action) {
+      row.action = action;
+      row.send.textContent = "";
+      if (action === "send") row.send.insertAdjacentHTML("afterbegin", icon("send", 12));
+      row.send.append(action === "send" ? t("panelSend") : t("panelOpen"));
+    }
+    row.send.setAttribute("aria-label", action === "send" ? t("panelSendAria", { title: design.title }) : t("panelOpenAria", { title: design.title }));
     row.root.title = design.error ?? `${design.workspaceName}/design/${design.slug}`;
     const detail = spec.line ? spec.line.text : design.error ? t("designUnreadable") : "";
     row.open.setAttribute("aria-label", [t("panelOpenAria", { title: design.title }), detail, kind !== "item" && design.openComments ? counted("openComments", design.openComments) : ""].filter(Boolean).join(", "));
@@ -259,7 +271,15 @@ export function createList(actions: ListActions): List {
     const needing = current.filter((design) => design.state.state === "needs-you");
     needs.box.hidden = !hasCurrent || needing.length === 0;
     needs.count.textContent = String(needing.length);
-    rowsFor(needing.map((design) => ({ kind: "item", design, line: needsLine(design.state), send: design.state.reasons.unsent > 0, ...(chosen ? {} : { where: whereOf(design) }) })), used, needsList);
+    rowsFor(
+      needing.map((design): Spec => {
+        // A design that can't be read has nothing to send: its reason is the error (on the row already), and its action is Open.
+        const action = design.error ? { open: true } : { line: needsLine(design.state), send: design.state.reasons.unsent > 0 };
+        return { kind: "item", design, ...action, ...(chosen ? {} : { where: whereOf(design) }) };
+      }),
+      used,
+      needsList,
+    );
 
     const busy = current.filter((design) => design.state.state === "working");
     working.count.textContent = busy.length ? String(busy.length) : "";

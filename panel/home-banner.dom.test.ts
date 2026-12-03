@@ -69,6 +69,20 @@ test('Later puts the banner off until the next change, and remembers it', async 
   assert.equal(banner(home)!.className, 'banner needs')
 })
 
+test('a review says when the agent finished: when the design last changed, or when its agent state began', async () => {
+  const home = await panel()
+  // With no agent running, the review's design changed four minutes ago, so the card says the agent finished then.
+  home.state.designs = home.state.designs.map((d) => (d.slug === 'pricing' ? { ...d, updatedAt: Date.now() - 4 * 60_000 } : d))
+  await home.changed()
+  const none = { state: 'none' as const, agent: null, name: '', terminalId: null, since: null }
+  await home.pushStatus(statusFor('w1', home.state.designs, { agent: none, banner: { ...review, text: 'The agent revised Pricing page and resolved 2 of your comments.' } }))
+  assert.equal(banner(home)!.querySelector('.who .text')!.textContent, 'The agent finished 4 min ago')
+  assert.equal(banner(home)!.querySelector('.who .side')!.textContent, 'Round 2')
+  // A name Orca knows is used in place of the fallback.
+  await home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('done', Date.now() - 2 * 60_000), banner: { ...review, text: 'Codex revised Pricing page and resolved 2 of your comments.' } }))
+  assert.equal(banner(home)!.querySelector('.who .text')!.textContent, 'Claude finished 2 min ago')
+})
+
 test('while the agent draws, the banner is the checklist of artboards, with Watch on canvas and no Stop', async () => {
   const home = await panel()
   const checkout = design('checkout', 'Checkout flow', 0, stateOf({}, true))

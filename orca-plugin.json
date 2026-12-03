@@ -168,15 +168,15 @@
         "default": "terracotta",
         "enum": [
           "terracotta",
-          "violet",
           "magenta",
-          "graphite"
+          "violet",
+          "teal"
         ],
         "enumLabels": [
           "Terracotta",
-          "Violet",
           "Magenta",
-          "Graphite"
+          "Violet",
+          "Teal"
         ]
       },
       {

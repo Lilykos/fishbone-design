@@ -78,6 +78,12 @@ function checklist(artboards: readonly { id: string; title: string; state: "done
   return list;
 }
 
+/** When the design a review sentence is about last changed (the newest of the review designs when it names none); null when there is none. */
+function reviewedAt(designs: readonly HomeDesign[], slug: string | null): number | null {
+  const reviewed = designs.filter((design) => (slug ? design.slug === slug : design.state.state === "needs-you"));
+  return reviewed.length > 0 ? Math.max(...reviewed.map((design) => design.updatedAt)) : null;
+}
+
 /** Paints the banner for a workspace into `host`. */
 export function renderBanner(host: HTMLElement, input: BannerInput, actions: BannerActions): void {
   const { status, designs, now } = input;
@@ -111,7 +117,9 @@ export function renderBanner(host: HTMLElement, input: BannerInput, actions: Ban
     const who = el("div", "who");
     const mark = el("span", "text marked");
     mark.innerHTML = agentMark(agent.agent);
-    mark.append(agent.state === "done" && agent.since !== null ? t("panelFinished", { agent: name, when: ago(agent.since, now) }) : name);
+    // When the agent finished: when its state began while it reads done; otherwise when the design it reviewed last changed.
+    const finished = agent.state === "done" && agent.since !== null ? agent.since : reviewedAt(designs, banner.slug);
+    mark.append(finished !== null ? t("panelFinished", { agent: name, when: ago(finished, now) }) : name);
     who.append(mark);
     if (banner.round !== null) who.append(el("span", "side num", t("panelRound", { n: String(banner.round) })));
     const acts = el("div", "acts");
