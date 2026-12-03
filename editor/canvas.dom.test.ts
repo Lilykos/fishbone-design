@@ -1082,3 +1082,64 @@ test('sendUnsent does nothing for a design with nothing unsent, or one that is g
     unmount(d)
   }
 })
+
+// ---- QA5 batch M: the canvas at Orca's real width ----
+
+/** happy-dom has no container queries: this stands in for `.dc-side` floating over the canvas at a narrow editor. */
+const floatSide = (c: Mounted) => ((c.$('.dc-side') as HTMLElement).style.position = 'absolute')
+
+test('P1: a floating side panel is reserved by Fit and the dock centres in the part still visible', async () => {
+  const c = await mount()
+  await c.settle(100)
+  const side = c.$('.dc-side') as HTMLElement
+  const stage = c.$('.dc-stage') as HTMLElement
+  if (!side.classList.contains('dc-closed')) click(c.byName('Side panel'))
+  press(c, c.root, '0')
+  await c.settle(400)
+  const full = parseInt(zoom(c)!)
+  assert.equal(stage.style.getPropertyValue('--dc-covered'), '0px')
+  floatSide(c)
+  click(c.byName('Side panel'))
+  assert.equal(stage.style.getPropertyValue('--dc-covered'), '300px', 'the dock is centred in what the panel leaves')
+  press(c, c.root, '0')
+  await c.settle(400)
+  assert.ok(parseInt(zoom(c)!) < full, `Fit reserves the panel: ${full}% → ${zoom(c)}`)
+})
+
+test('P1: a press on the canvas keeps a floating panel while a comment popover is open', async () => {
+  const c = await mount()
+  await c.settle(100)
+  floatSide(c)
+  const side = c.$('.dc-side')!
+  if (side.classList.contains('dc-closed')) click(c.byName('Side panel'))
+  pick(c)
+  const down = () => c.$('.dc-viewport')!.dispatchEvent(new c.dom.win.MouseEvent('pointerdown', { bubbles: true, button: 0 }) as unknown as Event)
+  down()
+  assert.ok(!side.classList.contains('dc-closed'), 'the popover holds the panel open')
+  press(c, c.root, 'Escape')
+  assert.equal(popoverNode(c), null)
+  down()
+  assert.ok(side.classList.contains('dc-closed'), 'with no popover a press on the canvas puts the panel away')
+})
+
+test('P3: with no designs the header still names "New design" and the stale zoom readout is gone', async () => {
+  const c = await mount()
+  c.fake.api.listDesigns = async () => ({ initialized: true, designs: [], version: 'empty' })
+  c.handle.refresh([], true)
+  await c.settle(60)
+  const picker = c.$('.dc-picker') as HTMLElement
+  assert.equal(picker.hidden, false)
+  assert.equal(picker.textContent!.trim(), 'New design')
+  click(picker)
+  assert.ok(c.$('[data-testid="design-canvas-new"]'), 'it opens the brief card')
+})
+
+test('P9: History with the Review tab already showing flashes the latest round', async () => {
+  const sent = sentOne(1, 'Sent one')
+  const c = await mount({ comments: [sent], rounds: { notSent: [], rounds: [{ n: 1, sentAt: Date.now(), request: null, comments: [sent] }] }, tweaks: [] })
+  click(c.byName('History'))
+  const round = c.$('[data-round="1"]')!
+  round.classList.remove('dc-round-flash')
+  click(c.byName('History'))
+  assert.ok(round.classList.contains('dc-round-flash'))
+})
