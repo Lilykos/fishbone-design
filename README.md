@@ -35,8 +35,11 @@ More on the canvas:
   selecting and commenting, so the design works as it would in a browser.
 - **Navigate:** scroll to pan, `Cmd/Ctrl`+scroll to zoom, `+` and `-` to zoom, `0` to fit, `1` for 100%, `Shift+G` for the layout grid.
   `Cmd/Ctrl+Z` undoes moves, resizes and text edits.
-- **Designs:** **Orcanvas: New design…** opens the canvas on its new-design card. The **Orcanvas** panel lists
-  recent designs from every workspace with live thumbnails (as a grid or a list), and imports exported zips.
+- **Designs:** **Orcanvas: New design…** opens the canvas on its new-design card. The **Orcanvas** panel is an inbox:
+  a banner says what the agent is doing, **Needs you** lists designs with comments to send or changes to review,
+  **Working** shows what is being drawn, and **All designs** lists the rest with live thumbnails (as a list or a
+  grid), with the other workspaces' designs one row away. **+ New** opens the composer, the gear opens the
+  settings, and exported zips can be imported.
 
 ## Settings
 

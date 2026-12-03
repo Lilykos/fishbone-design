@@ -2,19 +2,48 @@
 // home.ts builds its page when it loads and a module loads once per process, so each test file gets
 // one panel and drives it through `state` and `changed()`.
 import { installDom, type TestDom, type WindowClass } from '../editor/test-dom.ts'
+import type { AgentState, DesignState, DrawingProgress, HomeDesign, HomeWorkspace, WorkspaceStatus } from '../shared/protocol.ts'
 
-export const WORKSPACES = [
+/** A design nothing is waiting on. */
+export const calm = (): DesignState => ({ state: 'all', reasons: { unsent: 0, resolved: 0, changedArtboards: [], isNew: false }, lastOpenedAt: null })
+/** A design in Needs you (or, with `working`, in Working). */
+export const stateOf = (reasons: Partial<DesignState['reasons']>, working = false): DesignState => {
+  const full = { unsent: 0, resolved: 0, changedArtboards: [] as string[], isNew: false, ...reasons }
+  const waiting = full.unsent > 0 || full.resolved > 0 || full.changedArtboards.length > 0
+  return { state: working ? 'working' : waiting ? 'needs-you' : 'all', reasons: full, lastOpenedAt: null }
+}
+
+/** What dc.status says for a workspace, idle by default. `designs` are that workspace's, for the counts and the facts line. */
+export function statusFor(ws: string, designs: readonly HomeDesign[] = [], over: Partial<WorkspaceStatus> & { agentState?: AgentState; drawing?: DrawingProgress | null } = {}): WorkspaceStatus {
+  const mine = designs.filter((d) => d.ws === ws)
+  const toSend = mine.reduce((n, d) => n + d.state.reasons.unsent, 0)
+  const state = over.agentState ?? 'idle'
+  const agent = over.agent ?? { state, agent: state === 'none' ? null : 'claude', name: state === 'none' ? '' : 'Claude', terminalId: state === 'none' ? null : 'term-1', since: null }
+  const facts = [`${mine.length} design${mine.length === 1 ? '' : 's'}`, ...(toSend ? [`${toSend} to send`] : []), state === 'none' ? 'No agent running' : `Claude ${state === 'done' ? 'finished' : 'idle'}`].join(' · ')
+  return {
+    ws,
+    agent,
+    drawing: over.drawing ?? null,
+    counts: { designs: mine.length, toSend, needsYou: mine.filter((d) => d.state.state === 'needs-you').length, working: mine.filter((d) => d.state.state === 'working').length },
+    banner: over.banner ?? { kind: 'facts', tone: 'neutral', text: facts, short: 'Orcanvas', slug: null, round: null },
+    designs: mine.map((d) => ({ slug: d.slug, state: d.state })),
+  }
+}
+
+export const WORKSPACES: Omit<HomeWorkspace, 'status'>[] = [
   { ws: 'w1', name: 'main', project: 'Shop' },
   { ws: 'w2', name: 'docs', project: 'Docs' },
 ]
 
-export const design = (slug: string, title: string, openComments = 0) => ({
-  ws: 'w1', workspaceName: 'main', project: 'Shop', slug, title, kind: 'prototype', artboards: 2, openComments, updatedAt: Date.now() - 3 * 3_600_000, error: null as string | null,
+export const design = (slug: string, title: string, openComments = 0, state: DesignState = calm()): HomeDesign => ({
+  ws: 'w1', workspaceName: 'main', project: 'Shop', slug, title, kind: 'prototype', artboards: 2, openComments, updatedAt: Date.now() - 3 * 3_600_000, error: null as string | null, state,
 })
 
 export interface HomeState {
-  workspaces: typeof WORKSPACES
-  designs: ReturnType<typeof design>[]
+  workspaces: Omit<HomeWorkspace, 'status'>[]
+  designs: HomeDesign[]
+  /** What dc.status answers for a workspace, when a test wants something other than idle. */
+  statuses: Record<string, WorkspaceStatus>
   storage: Map<string, unknown>
   /** Makes storage writes reject, as when the host has no storage. */
   storageFails: boolean
@@ -34,6 +63,10 @@ export interface Home {
   $$(selector: string): HTMLElement[]
   /** Tells the panel the designs changed (the worker's dc.changed) and waits for it to redraw. */
   changed(): Promise<void>
+  /** The worker pushes a workspace's status (dc.status) and the panel redraws. */
+  pushStatus(status: WorkspaceStatus): Promise<void>
+  /** The worker says a design's state changed (dc.state). */
+  pushState(ws: string, slug: string, state: DesignState): Promise<void>
   /** The settings written through `orca.settings.set`, in order. */
   settingWrites: Array<[string, unknown]>
   /** The person changed a setting in Orca Settings: it is applied and the panel is told. */
@@ -44,12 +77,12 @@ export interface Home {
 
 export async function loadHome(WindowCtor: WindowClass, initial: Partial<HomeState> = {}): Promise<Home> {
   const dom = installDom(WindowCtor, { width: 320, height: 800 })
-  const state: HomeState = { workspaces: WORKSPACES, designs: [], storage: new Map(), storageFails: false, focused: null, settings: {}, ...initial }
+  const state: HomeState = { workspaces: WORKSPACES, designs: [], statuses: {}, storage: new Map(), storageFails: false, focused: null, settings: {}, ...initial }
   const requests: Home['requests'] = []
   const writes: Home['writes'] = []
   const settingWrites: Home['settingWrites'] = []
   const settingListeners: Array<() => void> = []
-  const listeners = new Map<string, () => void>()
+  const listeners = new Map<string, (payload?: unknown) => void>()
   const hostListeners = new Map<string, () => void>()
   ;(globalThis as unknown as Record<string, unknown>).orca = {
     storage: {
@@ -72,12 +105,12 @@ export async function loadHome(WindowCtor: WindowClass, initial: Partial<HomeSta
     plugin: {
       request: async (name: string, input: unknown) => {
         requests.push({ name, input })
-        if (name === 'dc.home') return { workspaces: state.workspaces, designs: state.designs }
+        if (name === 'dc.home') return { workspaces: state.workspaces.map((w) => ({ ...w, status: state.statuses[w.ws] ?? statusFor(w.ws, state.designs) })), designs: state.designs }
         if (name === 'dc.focused') return { ws: state.focused }
         if (name === 'dc.agents') return { rows: [] }
         return {}
       },
-      on: (event: string, listener: () => void) => void listeners.set(event, listener),
+      on: (event: string, listener: (payload?: unknown) => void) => void listeners.set(event, listener),
     },
     on: (event: string, listener: () => void) => void hostListeners.set(event, listener),
   }
@@ -98,6 +131,14 @@ export async function loadHome(WindowCtor: WindowClass, initial: Partial<HomeSta
     $$: (selector) => [...dom.document.querySelectorAll(selector)] as HTMLElement[],
     async changed() {
       listeners.get('dc.changed')!()
+      await dom.settle(10)
+    },
+    async pushStatus(status) {
+      listeners.get('dc.status')!({ ws: status.ws, status })
+      await dom.settle(10)
+    },
+    async pushState(ws, slug, designState) {
+      listeners.get('dc.state')!({ ws, slug, state: designState })
       await dom.settle(10)
     },
     async emit(event) {

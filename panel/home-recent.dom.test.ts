@@ -1,64 +1,78 @@
-// Recent in a DOM, once a workspace is chosen: its designs first under its name, the others in a
-// disclosure (closed until opened), and a design that can't be read is marked. One panel is loaded for
-// the whole file (see test-home.ts), so these tests run in order and each leaves it as the next expects.
+// The designs of other workspaces, and a design that can't be read. One panel is loaded for the whole file
+// (see test-home.ts), so these tests run in order and each leaves it as the next expects.
 import { Window } from 'happy-dom'
 import { assert, test } from 'orca/testing'
 import { design, loadHome, type Home } from './test-home.ts'
 
 let loaded: Promise<Home> | undefined
 const other = (slug: string, title: string) => ({ ...design(slug, title), ws: 'w2', workspaceName: 'docs', project: 'Docs' })
-// Two designs share a title, one in each workspace.
+// Two designs share a title, one in each workspace. No workspace is focused.
 const panel = () => (loaded ??= loadHome(Window, { designs: [design('landing', 'Landing page'), other('landing', 'Landing page'), design('checkout', 'Checkout flow')] }))
 const fire = (home: Home, node: Element, type: string) => node.dispatchEvent(new home.dom.win.Event(type, { bubbles: true }) as unknown as Event)
-const others = (home: Home) => home.$('.others') as HTMLDetailsElement
+const allRows = (home: Home) => home.$$('section[aria-label="All designs"] .design')
 
-test('before a workspace is chosen, Recent is one flat list with no disclosure', async () => {
+test('before a workspace is chosen, the list is flat and each row says where it is', async () => {
   const home = await panel()
-  assert.equal(home.$$('.list .design').length, 3)
-  assert.equal(others(home).hidden, true)
-  assert.equal(home.$('.ws-heading')!.hidden, true)
+  assert.equal(allRows(home).length, 3)
+  assert.equal(home.$('.more')!.hidden, true)
+  assert.deepEqual(allRows(home).map((row) => row.querySelector('.s')!.textContent), ['Shop · main', 'Docs · docs', 'Shop · main'])
 })
 
-test('the chosen workspace comes first under its name; the others sit in a closed disclosure', async () => {
+test('the chosen workspace\'s designs come first; the others are one row away, closed until opened', async () => {
   const home = await panel()
   const picker = home.$('#f-ws') as HTMLSelectElement
   picker.value = 'w1'
   fire(home, picker, 'change')
-  assert.equal(home.$('.ws-heading')!.textContent, 'Shop · main')
-  const current = home.$$('.list .design').filter((card) => !card.closest('.others'))
-  assert.deepEqual(current.map((card) => card.querySelector('b')!.textContent), ['Landing page', 'Checkout flow'])
-  // The heading above names the workspace, so a card under it shows only its age (R8).
-  assert.equal(current[0]!.querySelector('.ws'), null, 'no repeated workspace under the heading')
-  assert.match(current[0]!.querySelector('.sub')!.textContent!, /^\d+ hr\. ago$/)
-  assert.equal(others(home).hidden, false)
-  assert.equal(others(home).open, false)
-  assert.equal(home.$('.others > summary')!.textContent, 'Other workspaces (1)')
-  // The other workspace's copy of the same title says where it is.
-  const [copy] = home.$$('.others .list .design')
-  assert.equal(copy!.querySelector('b')!.textContent, 'Landing page')
-  assert.equal(copy!.querySelector('.ws')!.textContent, 'Docs · docs')
+  assert.deepEqual(allRows(home).map((row) => row.querySelector('.t')!.textContent), ['Landing page', 'Checkout flow'])
+  // The workspace is in the header, so the rows under it don't repeat it.
+  assert.equal(allRows(home)[0]!.querySelector('.s'), null)
+  const more = home.$('.more')!
+  assert.equal(more.hidden, false)
+  assert.equal(more.textContent, '1 design in another workspace')
+  assert.equal(more.getAttribute('aria-expanded'), 'false')
+  assert.equal(home.$('.others')!.hidden, true)
 })
 
-test('opening the disclosure is remembered in storage', async () => {
+test('opening the other workspaces lists their designs under the workspace\'s name, and is remembered', async () => {
   const home = await panel()
-  others(home).open = true
-  fire(home, others(home), 'toggle')
+  home.$('.more')!.click()
   assert.deepEqual(home.writes.filter(([key]) => key === 'home:othersOpen'), [['home:othersOpen', true]])
-  others(home).open = false
-  fire(home, others(home), 'toggle')
+  assert.equal(home.$('.more')!.getAttribute('aria-expanded'), 'true')
+  assert.equal(home.$('.others .ws-heading')!.textContent, 'Docs · docs')
+  assert.deepEqual(home.$$('.others .design .t').map((t) => t.textContent), ['Landing page'])
+  home.$('.more')!.click()
   assert.equal(home.state.storage.get('home:othersOpen'), false)
+  assert.equal(home.$('.others')!.hidden, true)
 })
 
-test('a design that cannot be read shows a warning mark and its reason as the tooltip, not a thumbnail', async () => {
+test('a filter finds designs in the other workspaces too, without changing what is remembered', async () => {
+  const home = await panel()
+  home.$('section[aria-label="All designs"] .ib')!.click()
+  const filter = home.$('.filter') as HTMLInputElement
+  assert.equal(filter.hidden, false)
+  filter.value = 'docs'
+  fire(home, filter, 'input')
+  assert.deepEqual(allRows(home).map((row) => row.querySelector('.t')!.textContent), [])
+  assert.equal(home.$('section[aria-label="All designs"] .empty-line')!.textContent, 'No designs match.')
+  assert.equal(home.$('.others')!.hidden, false)
+  assert.equal(home.state.storage.get('home:othersOpen'), false)
+  filter.value = ''
+  fire(home, filter, 'input')
+  home.$('section[aria-label="All designs"] .ib')!.click()
+  assert.equal(home.$('.filter')!.hidden, true)
+})
+
+test('a design that cannot be read shows a warning mark and says why, not a thumbnail', async () => {
   const home = await panel()
   const reason = 'broken/design.json is not valid JSON: Unexpected end of JSON input'
   home.state.designs = [{ ...design('broken', 'Broken design'), error: reason }, ...home.state.designs]
   await home.changed()
-  const card = home.$$('.list .design').find((c) => c.querySelector('b')!.textContent === 'Broken design')!
-  assert.equal(card.title, reason)
-  // The reason also says so on the card, under the title, not only in the tooltip (R8).
-  assert.equal(card.querySelector('b')!.nextElementSibling!.textContent, "Can't be read. design.json has a syntax error.")
-  assert.equal(card.querySelector('.thumb .warn')!.getAttribute('aria-label'), "This design can't be read")
-  assert.equal(card.querySelector('.thumb iframe'), null)
-  assert.equal(home.$$('.list .design .warn').length, 1, 'only the broken design is marked')
+  const row = allRows(home).find((r) => r.querySelector('.t')!.textContent === 'Broken design')!
+  assert.equal(row.title, reason)
+  // The reason is on the row, under the title, not only in the tooltip (R8).
+  assert.equal(row.querySelector('.unread')!.textContent, "Can't be read. design.json has a syntax error.")
+  assert.equal(row.querySelector('.thumb .warn')!.getAttribute('aria-label'), "This design can't be read")
+  assert.equal(row.querySelector('.thumb iframe'), null)
+  assert.equal(row.querySelector('.open')!.getAttribute('aria-label'), "Open Broken design, This design can't be read")
+  assert.equal(home.$$('.design .warn').length, 1, 'only the broken design is marked')
 })

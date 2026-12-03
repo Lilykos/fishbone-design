@@ -59,7 +59,7 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultAgent: "claude",
   startKind: DEFAULT_KIND,
   openCanvasOnCreate: true,
-  designsList: "grid",
+  designsList: "list",
   showOtherWorkspaces: true,
   pinColor: "terracotta",
   showRequestBeforeSending: true,

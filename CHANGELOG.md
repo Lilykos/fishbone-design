@@ -7,6 +7,10 @@
   artboard), which designs need you, and one sentence for the panel banner, the status bar and notifications.
   The worker now also subscribes to `agent.status.changed`.
 - **Comment rounds:** a design's comments grouped by the request that carried them.
+- **Panel rebuilt as an inbox:** the logo and workspace picker, a banner (neutral, violet while the agent draws,
+  amber when something needs you), the sections Needs you / Working / All designs, a focused "+ New" composer,
+  a first-run screen, and a settings menu under the gear. The designs list defaults to rows. The panel no longer
+  keeps its own grid/list or other-workspaces choices: the grid/list choice is the "Designs list" setting.
 
 ## 0.2.0
 

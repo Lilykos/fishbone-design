@@ -1,102 +1,173 @@
-// The Design home panel in a DOM. One panel is loaded for the whole file (see test-home.ts), so these
-// tests run in order and each leaves it as the next expects.
+// The Orcanvas panel in a DOM: the header, the sections, the "+ New" composer and first run. One panel is
+// loaded for the whole file (see test-home.ts), so these tests run in order and each leaves it as the next expects.
 import { Window } from 'happy-dom'
 import { assert, test } from 'orca/testing'
-import { design, loadHome, type Home } from './test-home.ts'
-
-const skip = (test as unknown as { skip: typeof test }).skip
+import { design, loadHome, stateOf, type Home } from './test-home.ts'
 
 let loaded: Promise<Home> | undefined
-const panel = () => (loaded ??= loadHome(Window, { designs: [design('landing', 'Landing page', 2), design('checkout', 'Checkout flow'), design('docs', 'Docs site', 1)] }))
+const mine = () => [
+  design('pricing', 'Pricing page', 0, stateOf({ resolved: 2 })),
+  design('onboarding', 'Onboarding flow', 3, stateOf({ unsent: 3 })),
+  design('checkout', 'Checkout flow', 0, stateOf({}, true)),
+  design('verbatim', 'Verbatim · Identity directions'),
+]
+const panel = () => (loaded ??= loadHome(Window, { designs: mine(), focused: 'w1' }))
 const fire = (home: Home, node: Element, type: string) => node.dispatchEvent(new home.dom.win.Event(type, { bubbles: true }) as unknown as Event)
-const createButton = (home: Home) => home.$$('button').find((b) => b.textContent === 'Create') as HTMLButtonElement
-const pressedViews = (home: Home) => home.$$('.views button').filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.dataset.view)
+const section = (home: Home, name: string) => home.$$(`section[aria-label="${name}"] .design`)
+const titles = (rows: HTMLElement[]) => rows.map((row) => row.querySelector('.t')!.textContent)
+const createButton = (home: Home) => home.$('.gorow .btn.pri') as HTMLButtonElement
+const type = (home: Home, text: string) => {
+  const brief = home.$('textarea') as HTMLTextAreaElement
+  brief.value = text
+  fire(home, brief, 'input')
+}
 
-test('Recent renders a card per design with its title and open comments', async () => {
+test('the header has the mark, the name, the workspace picker, the gear and + New', async () => {
   const home = await panel()
-  const cards = home.$$('.list .design')
-  assert.deepEqual(cards.map((card) => card.querySelector('b')!.textContent), ['Landing page', 'Checkout flow', 'Docs site'])
-  // The workspace and the time are on lines of their own, so two designs with one title can be told apart.
-  assert.equal(cards[0]!.querySelector('.ws')!.textContent, 'Shop · main')
-  assert.match(cards[0]!.querySelector('.when')!.textContent!, /^3 hr\. ago · 2 open comments$/)
-  assert.equal(cards[1]!.getAttribute('aria-label'), 'Open Checkout flow')
-  assert.equal(home.$('.head h2')!.textContent, 'Recent')
+  assert.ok(home.$('.top .logo svg'), 'the logo is drawn inline')
+  assert.equal(home.$('.nm b')!.textContent, 'Orcanvas')
+  assert.equal(home.$('.wspick .label')!.textContent, 'Shop · main')
+  assert.deepEqual([...(home.$('#f-ws') as HTMLSelectElement).options].map((o) => o.text), ['Choose a workspace to start in.', 'Shop · main', 'Docs · docs'])
+  assert.equal(home.$('.top .ib')!.getAttribute('aria-label'), 'Settings')
+  assert.equal(home.$('.new')!.textContent, 'New')
 })
 
-test('the grid and list buttons switch the layout and remember it in storage', async () => {
+test('Needs you, Working and All designs list the workspace\'s designs, with why and when', async () => {
   const home = await panel()
-  assert.equal(home.$('.list')!.className, 'list grid')
-  assert.deepEqual(pressedViews(home), ['grid'])
-  home.$('.views [data-view="list"]')!.click()
-  assert.equal(home.$('.list')!.className, 'list rows')
-  assert.deepEqual(pressedViews(home), ['list'])
-  assert.deepEqual(home.writes.filter(([key]) => key === 'home:view'), [['home:view', 'list']])
-  assert.equal(home.$$('.list .design').length, 3, 'the cards are kept')
-  home.$('.views [data-view="grid"]')!.click()
-  assert.equal(home.$('.list')!.className, 'list grid')
-  assert.equal(home.state.storage.get('home:view'), 'grid')
+  assert.deepEqual(titles(section(home, 'Needs you')), ['Pricing page', 'Onboarding flow'])
+  assert.equal(home.$('section[aria-label="Needs you"] .c')!.textContent, '2')
+  const [pricing, onboarding] = section(home, 'Needs you')
+  assert.equal(pricing!.querySelector('.s')!.textContent, '2 comments resolved')
+  assert.equal(pricing!.querySelector('.s .d')!.className, 'd done')
+  assert.equal(onboarding!.querySelector('.s')!.textContent, '3 comments not sent yet')
+  assert.equal(onboarding!.querySelector('.s .d')!.className, 'd pin')
+  assert.equal((pricing!.querySelector('.btn.sm') as HTMLElement).hidden, true, 'the Send button is only for comments not sent yet')
+  assert.equal((onboarding!.querySelector('.btn.sm') as HTMLElement).hidden, false)
+  assert.deepEqual(titles(section(home, 'Working')), ['Checkout flow'])
+  assert.equal(section(home, 'Working')[0]!.querySelector('.s')!.textContent, 'Working')
+  // Every design is in All designs, as a row with its age.
+  const all = section(home, 'All designs')
+  assert.deepEqual(titles(all), ['Pricing page', 'Onboarding flow', 'Checkout flow', 'Verbatim · Identity directions'])
+  assert.equal(home.$('section[aria-label="All designs"] .c')!.textContent, '4')
+  assert.equal(all[0]!.querySelector('.w')!.textContent, '3 h ago')
+  assert.equal(all[0]!.className.includes('mini'), true)
 })
 
-test('a storage that cannot be written does not stop the view from switching', async () => {
+test('a row opens its design on the canvas, and Send opens it for sending', async () => {
   const home = await panel()
-  home.state.storageFails = true
-  home.$('.views [data-view="list"]')!.click()
+  const [pricing, onboarding] = section(home, 'Needs you')
+  ;(pricing!.querySelector('.open') as HTMLElement).click()
   await home.dom.settle()
-  assert.equal(home.$('.list')!.className, 'list rows')
-  home.state.storageFails = false
-  home.$('.views [data-view="grid"]')!.click()
+  assert.deepEqual(home.requests.filter((r) => r.name === 'dc.open').at(-1)!.input, { ws: 'w1', slug: 'pricing' })
+  ;(onboarding!.querySelector('.btn.sm') as HTMLElement).click()
+  await home.dom.settle()
+  assert.deepEqual(home.requests.filter((r) => r.name === 'dc.open').at(-1)!.input, { ws: 'w1', slug: 'onboarding' })
+  assert.deepEqual(home.state.storage.get('openIntent:w1'), { slug: 'onboarding', intent: 'send' }, 'the canvas is told to show the send flow')
 })
 
-test('Create is disabled until a workspace is chosen, and does nothing with an empty brief', async () => {
+test('the workspace picker shows that workspace\'s designs and the facts line says what is there', async () => {
   const home = await panel()
-  const create = createButton(home)
-  assert.equal(create.disabled, true)
-  assert.match(home.$('.hint[style]')!.textContent!, /Choose a workspace/)
-  const select = home.$('#f-ws') as HTMLSelectElement
-  select.value = 'w1'
-  fire(home, select, 'change')
-  assert.equal(create.disabled, true, 'a workspace is chosen, but the brief is still empty')
-  create.click()
+  assert.equal(home.$('.facts .text')!.textContent, '4 designs · 3 to send · Claude idle')
+  const picker = home.$('#f-ws') as HTMLSelectElement
+  picker.value = 'w2'
+  fire(home, picker, 'change')
+  assert.equal(section(home, 'All designs').length, 0)
+  assert.equal(home.$('.wspick .label')!.textContent, 'Docs · docs')
+  assert.equal(home.$('.hello')!.hidden, false, 'a workspace with no design is a first run')
+  picker.value = 'w1'
+  fire(home, picker, 'change')
+  assert.equal(section(home, 'All designs').length, 4)
+})
+
+test('+ New opens the composer on its own screen, and Back returns to the list', async () => {
+  const home = await panel()
+  home.$('.new')!.click()
+  assert.equal(home.$('.composescreen')!.hidden, false)
+  assert.equal(home.$('.sections')!.hidden, true)
+  assert.equal(home.$('.bannerhost')!.hidden, true)
+  assert.equal(home.$('.compose-title')!.textContent, 'New design')
+  assert.equal(home.dom.document.activeElement, home.$('textarea'))
+  home.$('.back')!.click()
+  assert.equal(home.$('.composescreen')!.hidden, true)
+  assert.equal(home.$('.sections')!.hidden, false)
+  assert.equal(home.dom.document.activeElement, home.$('.new'))
+})
+
+test('Escape leaves the composer and keeps what was typed', async () => {
+  const home = await panel()
+  home.$('.new')!.click()
+  type(home, 'A pricing page')
+  home.$('textarea')!.dispatchEvent(new home.dom.win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }) as unknown as Event)
+  assert.equal(home.$('.composescreen')!.hidden, true)
+  home.$('.new')!.click()
+  assert.equal((home.$('textarea') as HTMLTextAreaElement).value, 'A pricing page')
+  type(home, '')
+  home.$('.back')!.click()
+})
+
+test('the composer explains wireframe and high fidelity, and starts on the setting\'s kind', async () => {
+  const home = await panel()
+  home.$('.new')!.click()
+  const kinds = home.$$('.kind')
+  assert.deepEqual(kinds.map((k) => k.querySelector('b')!.textContent), ['Wireframe', 'High fidelity', 'Other'])
+  assert.equal(kinds[0]!.querySelector('span')!.textContent, 'Grey boxes, quick to change')
+  assert.equal(kinds[1]!.querySelector('span')!.textContent, 'Real type, colour and copy')
+  assert.deepEqual(home.$$('.kind input').filter((i) => (i as HTMLInputElement).checked).map((i) => (i as HTMLInputElement).value), ['prototype'])
+  home.$('.back')!.click()
+})
+
+test('Create is disabled until there is text, and does nothing with an empty brief', async () => {
+  const home = await panel()
+  home.$('.new')!.click()
+  assert.equal(createButton(home).disabled, true)
+  type(home, '   ')
+  assert.equal(createButton(home).disabled, true, 'a brief of spaces is still empty')
+  createButton(home).click()
   await home.dom.settle()
   assert.equal(home.requests.filter((r) => r.name === 'dc.start' || r.name === 'dc.send').length, 0)
-})
-
-test('Create is disabled while the brief is empty, and enabled as soon as it has text', async () => {
-  const home = await panel()
-  const brief = home.$('textarea') as HTMLTextAreaElement
-  assert.equal(createButton(home).disabled, true)
-  brief.value = '   '
-  fire(home, brief, 'input')
-  assert.equal(createButton(home).disabled, true, 'a brief of spaces is still empty')
-  brief.value = 'A pricing page'
-  fire(home, brief, 'input')
+  type(home, 'A pricing page')
   assert.equal(createButton(home).disabled, false)
-  brief.value = ''
-  fire(home, brief, 'input')
+  type(home, '')
+  home.$('.back')!.click()
 })
 
-test('with a brief and a workspace, Create asks the worker to start the design', async () => {
+test('with a brief, Create starts the design, returns to the list and says it is on its way', async () => {
   const home = await panel()
-  const brief = home.$('textarea') as HTMLTextAreaElement
-  brief.value = '  A pricing page  '
-  fire(home, brief, 'input')
+  home.$('.new')!.click()
+  type(home, '  A pricing page  ')
   createButton(home).click()
   await home.dom.settle(20)
   const start = home.requests.find((r) => r.name === 'dc.start')!
-  assert.equal(start.input.brief, 'A pricing page')
-  assert.equal(start.input.ws, 'w1')
-  assert.equal(brief.value, '', 'the brief is cleared once the agent has it')
-  assert.equal(home.$('.drawing')!.hidden, false, 'the panel says Claude is drawing it')
-  // The new design appears: the hint goes (which also stops its 10-minute timer, so the process can exit).
-  home.state.designs = [design('pricing', 'Pricing page'), ...home.state.designs]
+  assert.deepEqual(start.input, { ws: 'w1', brief: 'A pricing page', kind: 'prototype', agent: 'claude' })
+  assert.equal((home.$('textarea') as HTMLTextAreaElement).value, '', 'the brief is cleared once the agent has it')
+  assert.equal(home.$('.composescreen')!.hidden, true, 'back on the list')
+  assert.match(home.$('.drawing')!.textContent!, /Sent to Claude/)
+  assert.match(home.$('.drawing')!.textContent!, /A pricing page/)
+  // The new design appears: the note goes (which also stops its 10-minute timer, so the process can exit).
+  home.state.designs = [design('pricing-2', 'Pricing page 2'), ...home.state.designs]
   await home.changed()
-  assert.equal(home.$('.drawing')!.hidden, true)
+  assert.equal(home.$('.drawing'), null)
 })
 
-test('with no designs, Recent shows the empty state instead of cards', async () => {
+test('Cmd+Enter in the brief creates too', async () => {
+  const home = await panel()
+  home.$('.new')!.click()
+  const before = home.requests.filter((r) => r.name === 'dc.start').length
+  type(home, 'A settings screen')
+  home.$('textarea')!.dispatchEvent(new home.dom.win.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }) as unknown as Event)
+  await home.dom.settle(20)
+  assert.equal(home.requests.filter((r) => r.name === 'dc.start').length, before + 1)
+})
+
+test('with no designs the panel shows the first run: the explanation, three steps and the composer', async () => {
   const home = await panel()
   home.state.designs = []
   await home.changed()
-  assert.equal(home.$$('.list .design').length, 0)
-  assert.equal(home.$('.empty-title')!.textContent, 'Design with your agent')
+  assert.equal(home.$('.hello')!.hidden, false)
+  assert.equal(home.$('.hello h2')!.textContent, 'Design with your agent, on a canvas')
+  assert.match(home.$('.hello p')!.textContent!, /^Claude draws your idea as HTML artboards\./)
+  assert.deepEqual(home.$$('.steps li').map((li) => li.querySelector('b')!.textContent), ['Describe', 'Claude draws', 'Comment'])
+  assert.ok(home.$('.firstrun .composer'), 'the composer sits under the steps')
+  assert.equal(home.$('.sections')!.querySelectorAll('.design').length, 0)
+  assert.equal(home.$('.alt .link')!.textContent, 'Import design…')
 })

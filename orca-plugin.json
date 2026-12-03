@@ -143,7 +143,7 @@
         "title": "Designs list",
         "description": "Show the panel's designs as cards or as rows.",
         "type": "string",
-        "default": "grid",
+        "default": "list",
         "enum": [
           "grid",
           "list"
