@@ -53,7 +53,7 @@ export function sheetModel(rows: readonly AgentRow[], preferred: string | null):
 }
 
 /** The name of the agent a model preselects, for the line that says where a request goes. */
-function pickedName(model: SheetModel, rows: readonly AgentRow[], terminalId: string | null): string | null {
+export function pickedName(model: SheetModel, rows: readonly AgentRow[], terminalId: string | null): string | null {
   if (!terminalId) return null;
   if (terminalId === RESUME && model.resume) return capitalised(model.resume);
   const row = rows.find((candidate) => candidate.terminalId === terminalId);
@@ -117,6 +117,8 @@ export interface SheetOptions {
   onConfirm?(): void;
   rows: readonly AgentRow[];
   preferred: string | null;
+  /** The terminal the person already picked beside the Send button, when it is one of the options. */
+  choose?: string;
   onSend(terminalId: string): Promise<void>;
   onLaunch(agent: string): Promise<void>;
 }
@@ -147,6 +149,10 @@ function showIdle(control: HTMLButtonElement, idle: Node[]): void {
 /** Shows the sheet; resolves true once sent or launched, false when cancelled. */
 export function openSendSheet(options: SheetOptions): Promise<boolean> {
   const model = sheetModel(options.rows, options.preferred);
+  if (options.choose && model.options.some((option) => option.terminalId === options.choose)) {
+    model.selected = options.choose;
+    model.canSend = true;
+  }
   const state = sheetState();
   // Focus goes back to whatever opened the sheet (the Send button) when it closes.
   const returnFocus = document.activeElement as HTMLElement | null;

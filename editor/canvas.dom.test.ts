@@ -139,7 +139,7 @@ test('the comments list shows open comments, and Show resolved adds the resolved
   const c = await mount()
   const items = () => c.$$('.dc-item').map((item) => item.querySelector('.dc-item-body')!.textContent)
   assert.deepEqual(items(), ['Make the title bigger', 'Use the brand color'])
-  assert.deepEqual(c.$$('.dc-side-section').map((s) => s.textContent), ['Waiting to send · 1', 'Sent to the agent · 1'])
+  assert.deepEqual(c.$$('.dc-side-section').map((s) => s.textContent), ['Not sent yet1', 'Sent to the agent1'])
   const box = c.$('.dc-check input') as HTMLInputElement
   box.checked = true
   box.dispatchEvent(new c.dom.win.Event('change', { bubbles: true }) as unknown as Event)
@@ -271,12 +271,12 @@ const sheetButton = (c: Mounted, label: string) => c.$$('.dc-sheet button').find
 test('Send opens the sheet with the request text, and Cancel closes it without marking anything sent', async () => {
   const c = await mount()
   const texts = withSheet(c)
-  assert.equal(sendButton(c).textContent!.trim(), 'Send 1 comment to the agent')
+  assert.equal(sendButton(c).textContent!.trim(), 'Send 1 to Claude')
   click(sendButton(c))
   await c.settle()
   assert.ok(c.$('.dc-sheet'))
   // The sheet is only a preview: the footer button keeps its label until the person confirms.
-  assert.equal(sendButton(c).textContent!.trim(), 'Send 1 comment to the agent')
+  assert.equal(sendButton(c).textContent!.trim(), 'Send 1 to Claude')
   assert.equal(c.$('.dc-sheet details pre')!.textContent, texts[0])
   assert.match(texts[0]!, /Make the title bigger/)
   click(sheetButton(c, 'Cancel'))
@@ -302,12 +302,12 @@ test('while a send is in flight both Send buttons are disabled, and a finished s
   await c.settle(20)
   assert.equal(c.$('.dc-sheet'), null)
   assert.deepEqual(c.fake.called('markSent')[0]!.args, ['landing', ['c-test1']])
-  assert.deepEqual(c.$$('.dc-side-section').map((s) => s.textContent), ['Sent to the agent · 2'])
+  assert.deepEqual(c.$$('.dc-side-section').map((s) => s.textContent), ['Sent to the agent2'])
 })
 
 test('the Tweaks tab lists a control per tweak, and a change saves through saveTweaks', async () => {
   const c = await mount()
-  click(c.byName('Tweaks · 3'))
+  click(c.byName('Tweaks'))
   const rows = c.$$('.dc-tweak')
   assert.deepEqual(rows.map((row) => row.querySelector('.dc-tweak-name')!.textContent), ['Accent color', 'Corner radius', 'Show badge'])
   assert.ok(rows[0]!.querySelector('input[type="color"]'))
@@ -329,7 +329,7 @@ test('a design whose manifest is broken shows its error in place of the artboard
   assert.equal(state.querySelector('p')!.textContent, 'design.json has a syntax error near line 3.')
   assert.deepEqual([...state.querySelectorAll('button')].map((b) => b.textContent!.trim()), ['Open design.json', 'Ask the agent to fix it'])
   // Nothing is loaded: the tools, zoom and the comment hint wait.
-  assert.ok(c.$$('.dc-toolbar [data-tool]').every((b) => (b as HTMLButtonElement).disabled))
+  assert.ok(c.$$('.dc-dock [data-tool]').every((b) => (b as HTMLButtonElement).disabled))
   assert.equal((c.$('.dc-zoom') as HTMLButtonElement).disabled, true)
   assert.ok(!c.$('.dc-side-list:not(.dc-tweaks) .dc-side-empty'), 'no comment hint without a design')
   click(c.byName('Open design.json'))
@@ -347,7 +347,7 @@ test('a design whose manifest is broken shows its error in place of the artboard
   await c.settle(20)
   assert.ok(!c.$('[data-testid="design-canvas-unreadable"]'))
   assert.equal(c.$$('.dc-board').length, 2)
-  assert.ok(c.$$('.dc-toolbar [data-tool]').every((b) => !(b as HTMLButtonElement).disabled))
+  assert.ok(c.$$('.dc-dock [data-tool]').every((b) => !(b as HTMLButtonElement).disabled))
 })
 
 test('a schema problem is worded for people', async () => {
@@ -528,7 +528,7 @@ test('a first comment opens the side panel on Comments, even when the design has
   click(c.byName('Add comment'))
   await c.settle()
   assert.equal(sideClosed(c), false)
-  assert.equal(c.$('.dc-tab.dc-on')!.textContent!.startsWith('Comments'), true)
+  assert.equal(c.$('.dc-tab.dc-on')!.textContent!.startsWith('Review'), true)
 })
 
 test('a panel the person closed stays closed after a comment, says where it is, and reopens on Comments', async () => {
@@ -547,7 +547,7 @@ test('a panel the person closed stays closed after a comment, says where it is, 
   await c.settle(50)
   assert.equal(c.$('.dc-toast'), null, 'only the first comment of a design says where it went')
   click(c.byName('Side panel'))
-  assert.equal(c.$('.dc-tab.dc-on')!.textContent!.startsWith('Comments'), true)
+  assert.equal(c.$('.dc-tab.dc-on')!.textContent!.startsWith('Review'), true)
 })
 
 test('Design it is disabled until the brief has text', async () => {
@@ -599,7 +599,7 @@ test('an unreadable design says so in the side panel and blanks the zoom readout
 
 test('the tweak footer has one primary action: asking for tweaks, then Apply once a value changes (R7)', async () => {
   const c = await mount({ comments: [], tweaks: TWEAKS })
-  click(c.byName('Tweaks · 3'))
+  click(c.byName('Tweaks'))
   const foot = c.$('.dc-tweak-foot')!
   const primary = () => [...foot.querySelectorAll('.dc-btn.dc-primary')].map((b) => b.textContent!.trim())
   const quiet = () => [...foot.querySelectorAll('.dc-tweak-quiet button')].map((b) => b.textContent!.trim())
@@ -815,4 +815,99 @@ test('the error card shows no group headings or boards left from the design befo
   await m.settle(80)
   assert.equal(m.$$('.dc-group-head').length, 0)
   assert.equal(m.$$('[data-board]').length, 0)
+})
+
+// ---- Redesign wave 1b: canvas chrome ----
+
+test('the header holds the title picker, the facts chip and the right-hand buttons; the tools live in the dock', async () => {
+  const c = await mount()
+  const header = c.$('.dc-toolbar')!
+  assert.ok(header.querySelector('.dc-picker'))
+  assert.equal(header.querySelector('.dc-chip')!.textContent, '2 artboards · High fidelity')
+  assert.equal(header.querySelectorAll('[data-tool]').length, 0, 'no tools in the header')
+  assert.equal(c.byName('History (coming soon)').hasAttribute('disabled'), true)
+  assert.ok(c.byName('More'))
+  assert.ok(c.byName('Side panel'))
+  const dock = c.$('.dc-dock')!
+  assert.deepEqual([...dock.querySelectorAll('[data-tool]')].map((b) => (b as HTMLElement).dataset.tool), ['move', 'hand', 'comment', 'preview'])
+  assert.ok(dock.querySelector('.dc-zoom'))
+  assert.ok(dock.contains(c.byName('Zoom in (+ or =)')) && dock.contains(c.byName('Fit to window (0)')))
+})
+
+test('the state pill takes no room until setStatePill gives it text, and clears again', async () => {
+  const c = await mount()
+  const pill = c.$('.dc-toolbar .dc-pill:not(.dc-chip)') as HTMLElement
+  assert.equal(pill.hidden, true)
+  c.handle.setStatePill('Claude resolved 2 · review', 'needs')
+  assert.equal(pill.hidden, false)
+  assert.equal(pill.textContent, 'Claude resolved 2 · review')
+  assert.equal(pill.dataset.tone, 'needs')
+  c.handle.setStatePill(null)
+  assert.equal(pill.hidden, true)
+})
+
+test('the Comment tool carries the count of unsent comments', async () => {
+  const c = await mount()
+  const badge = c.$('[data-tool="comment"] .dc-badge')!
+  assert.equal(badge.textContent, '1')
+  assert.equal(badge.parentElement!.getAttribute('aria-pressed'), 'false')
+})
+
+test('the side panel has Review and Tweaks tabs and no close button; the header button toggles it', async () => {
+  const c = await mount()
+  assert.deepEqual(c.$$('.dc-tab').map((b) => b.textContent), ['Review', 'Tweaks'])
+  assert.equal(c.$('.dc-side .dc-close'), null)
+})
+
+test('a Review card shows the breadcrumb line and the note, and unsent ones are drafts', async () => {
+  const c = await mount()
+  const drafts = c.$$('.dc-item.dc-draft')
+  assert.equal(drafts.length, 1)
+  assert.ok(drafts[0]!.querySelector('.dc-item-where')!.textContent!.includes(' · '), 'element then artboard')
+  assert.equal(drafts[0]!.querySelector('.dc-item-body')!.textContent, 'Make the title bigger')
+})
+
+test('Send is a split button: the caret lists the agents and the pick goes to the sheet', async () => {
+  const c = await mount()
+  const caret = c.$('[data-testid="design-canvas-send-menu"]') as HTMLButtonElement
+  assert.equal(caret.disabled, false)
+  click(caret)
+  await c.settle(20)
+  const items = c.$$('.dc-popup .dc-menu-pick').map((b) => b.textContent!.trim())
+  assert.ok(items[0]!.startsWith('Claude'), items.join('|'))
+  assert.ok(items.some((label) => label.startsWith('Reviewer')))
+  assert.equal(items[items.length - 1], 'Choose in the next step')
+  click(c.$$('.dc-popup .dc-menu-pick').find((b) => b.textContent!.startsWith('Reviewer'))!)
+  assert.equal(c.$('.dc-popup'), null, 'the menu closes on a pick')
+  assert.equal((c.$('[data-testid="design-canvas-send"]') as HTMLElement).textContent!.trim(), 'Send 1 to Reviewer')
+  click(c.$('[data-testid="design-canvas-send"]')!)
+  await c.settle(20)
+  assert.equal(c.fake.called('sendToAgent')[0]!.args[3], 't2', 'the sheet opens with that agent chosen')
+})
+
+test('the Send menu closes on Escape and the More menu offers New design and guides', async () => {
+  const c = await mount()
+  click(c.$('[data-testid="design-canvas-send-menu"]')!)
+  await c.settle(20)
+  assert.ok(c.$('.dc-popup'))
+  press(c, c.$('.dc-popup')!, 'Escape')
+  assert.equal(c.$('.dc-popup'), null)
+  click(c.byName('More'))
+  assert.deepEqual(c.$$('.dc-popup .dc-menu-pick').map((b) => b.textContent!.trim()), ['New design', 'Import design…', 'Layout guides (Shift+G)'])
+  click(c.$$('.dc-popup .dc-menu-pick')[2]!)
+  assert.equal(c.byName('Layout guides (Shift+G)').getAttribute('aria-pressed'), 'true')
+})
+
+test('with no designs the empty canvas shows the three steps and both ways in, with the dock dimmed', async () => {
+  const c = await mount()
+  c.fake.api.listDesigns = async () => ({ initialized: true, designs: [], version: 'empty' })
+  c.handle.refresh([], true)
+  await c.settle(60)
+  const start = c.$('[data-testid="design-canvas-start"]')!
+  assert.equal(start.querySelector('h2')!.textContent, 'Nothing drawn yet')
+  assert.equal(start.querySelectorAll('.dc-lane li').length, 3)
+  assert.deepEqual([...start.querySelectorAll('.dc-cta button')].map((b) => b.textContent!.trim()), ['New design', 'Import a .zip'])
+  assert.ok(c.root.classList.contains('dc-none'))
+  click(start.querySelector('.dc-cta .dc-primary')!)
+  assert.ok(c.$('[data-testid="design-canvas-new"]'), 'New design opens the brief card')
 })
