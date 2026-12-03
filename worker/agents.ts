@@ -124,13 +124,14 @@ function recordWhenKnown(host: HostCaller, workspaceId: string, root: string, sl
 }
 
 export async function listAgents(host: HostCaller, workspaceId: string): Promise<AgentRow[]> {
-  const answer = (await host.call("agents.list", { workspaceId })) as { agents: (AgentRow & { sessionId?: string | null })[] };
+  const answer = (await host.call("agents.list", { workspaceId })) as { agents: (AgentRow & { sessionId?: string | null; stateStartedAt?: number })[] };
   return answer.agents.map((row) => ({
     terminalId: row.terminalId,
     title: row.title,
     agent: row.agent,
     state: row.state,
     sessionId: row.sessionId ?? null,
+    stateStartedAt: row.stateStartedAt ?? null,
   }));
 }
 

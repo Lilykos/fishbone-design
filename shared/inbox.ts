@@ -1,0 +1,299 @@
+// What the inbox-style panel and the canvas's review thread are built from: the agent's state in a
+// workspace, drawing progress, each design's "needs you / working / all" state, the one sentence the
+// banner, the status bar and the notifications share, and comments grouped into rounds. The worker
+// computes these; the types and the pure parts (sentence, rounds) live here so every frame can use them.
+import type { Comment } from "./design";
+
+/** `(key, values) => text`, as editor/i18n.ts's `t`. Passed in so this file stays free of the string table. */
+export type Say = (key: string, values?: Record<string, string>) => string;
+
+// ---- Agent status -------------------------------------------------------------------------------
+
+/**
+ * What the agents in a workspace are doing, as one word. `none`: no agent is running there.
+ * `done`: an agent finished a turn a moment ago (see DONE_WINDOW_MS); after that it reads `idle`.
+ * With several agents the most urgent one speaks: needs-answer, then working, then done, then idle.
+ */
+export type AgentState = "none" | "idle" | "working" | "needs-answer" | "done";
+
+/** An agent that finished this recently still reads as `done`; later it is `idle`. */
+export const DONE_WINDOW_MS = 10 * 60_000;
+
+export interface AgentSummary {
+  state: AgentState;
+  /** Orca's name for the agent kind ("claude", "codex"); null when none is running. */
+  agent: string | null;
+  /** The name to show ("Claude"); "" when none is running. */
+  name: string;
+  terminalId: string | null;
+  /** When the agent entered this state, in ms since the epoch; null when Orca didn't say. */
+  since: number | null;
+}
+
+/** "claude" → "Claude", "opencode" → "OpenCode". */
+export function agentDisplayName(agent: string | null | undefined): string {
+  if (!agent) return "";
+  if (agent === "opencode") return "OpenCode";
+  return agent.charAt(0).toUpperCase() + agent.slice(1);
+}
+
+/** The agent rows' slice this needs (AgentRow in protocol.ts is one). */
+export interface AgentLike {
+  terminalId: string | null;
+  agent: string | null;
+  state: string;
+  stateStartedAt?: number | null;
+}
+
+const RANK: Record<AgentState, number> = { none: 0, idle: 1, done: 2, working: 3, "needs-answer": 4 };
+
+/** Orca's four states → ours. `blocked` and `waiting` both mean the agent needs a person. */
+export function agentStateOf(row: AgentLike, now: number): AgentState {
+  if (row.state === "working") return "working";
+  if (row.state === "blocked" || row.state === "waiting") return "needs-answer";
+  if (row.state === "done") return row.stateStartedAt != null && now - row.stateStartedAt > DONE_WINDOW_MS ? "idle" : "done";
+  return "idle";
+}
+
+/** One state for a workspace's agents. Rows that are not agents (plain shells) don't count. */
+export function summarizeAgents(rows: readonly AgentLike[], now: number): AgentSummary {
+  let best: { row: AgentLike; state: AgentState } | null = null;
+  for (const row of rows) {
+    if (!row.agent || !row.terminalId) continue;
+    const state = agentStateOf(row, now);
+    if (!best || RANK[state] > RANK[best.state]) best = { row, state };
+  }
+  if (!best) return { state: "none", agent: null, name: "", terminalId: null, since: null };
+  return { state: best.state, agent: best.row.agent, name: agentDisplayName(best.row.agent), terminalId: best.row.terminalId, since: best.row.stateStartedAt ?? null };
+}
+
+// ---- Drawing progress ---------------------------------------------------------------------------
+
+export type ArtboardProgressState = "done" | "active" | "pending";
+
+/**
+ * A design the agent is working on right now. `creating`: the design was just made and its artboards
+ * are being drawn one by one (`dc.mjs create` leaves a placeholder page for each; one that has been
+ * replaced is done, the first that has not is in progress, the rest pending). `revising`: every
+ * artboard is drawn and the agent is changing some; those it has already written are done, and
+ * none is in progress, because a revision doesn't go in order.
+ */
+export interface DrawingProgress {
+  slug: string;
+  title: string;
+  mode: "creating" | "revising";
+  artboards: { id: string; title: string; state: ArtboardProgressState }[];
+  /** Creating: the 1-based place of the artboard in progress ("artboard 3 of 4"), or the number done when none is. Revising: how many are changed. */
+  position: number;
+  total: number;
+}
+
+/** Which artboards of a design are drawn, from the page each has and whether it is still the placeholder. */
+export function progressOf(
+  slug: string,
+  title: string,
+  boards: readonly { id: string; title: string; placeholder: boolean; changed: boolean }[],
+): DrawingProgress {
+  const creating = boards.some((board) => board.placeholder);
+  let active = -1;
+  if (creating) active = boards.findIndex((board) => board.placeholder);
+  const artboards = boards.map((board, at) => ({
+    id: board.id,
+    title: board.title,
+    state: (creating ? (at === active ? "active" : board.placeholder ? "pending" : "done") : board.changed ? "done" : "pending") as ArtboardProgressState,
+  }));
+  const done = artboards.filter((board) => board.state === "done").length;
+  return { slug, title, mode: creating ? "creating" : "revising", artboards, position: creating && active >= 0 ? active + 1 : done, total: boards.length };
+}
+
+// ---- Design state -------------------------------------------------------------------------------
+
+/** Where a design sits in the panel: Needs you, Working, or All designs. */
+export type DesignStateName = "needs-you" | "working" | "all";
+
+export interface DesignState {
+  state: DesignStateName;
+  /**
+   * Why. `working` wins over `needs-you` as the section; the reasons still list what is waiting.
+   * `needs-you` means any of: the agent resolved comments or changed artboards since the person last
+   * opened the design, or comments wait to be sent.
+   */
+  reasons: {
+    /** Comments not sent yet. */
+    unsent: number;
+    /** Comments the agent resolved since the design was last opened. */
+    resolved: number;
+    /** Artboards whose page changed since the design was last opened (the canvas's "Changed" tags). The person's own edits don't count. */
+    changedArtboards: string[];
+    /** Never opened, and made after the workspace was first seen: the agent drew it. */
+    isNew: boolean;
+  };
+  /** When the person last opened the design in the canvas; null when they never have. */
+  lastOpenedAt: number | null;
+}
+
+export function stateOf(reasons: DesignState["reasons"], working: boolean): DesignStateName {
+  if (working) return "working";
+  return reasons.unsent > 0 || reasons.resolved > 0 || reasons.changedArtboards.length > 0 ? "needs-you" : "all";
+}
+
+// ---- The banner sentence ------------------------------------------------------------------------
+
+export type BannerKind = "facts" | "drawing" | "revising" | "working" | "needs-answer" | "review";
+/** The banner's colour: neutral when idle, violet while the agent draws, amber when something needs the person. */
+export type BannerTone = "neutral" | "live" | "needs";
+
+export interface Banner {
+  kind: BannerKind;
+  tone: BannerTone;
+  /** The sentence: "Claude revised Pricing page and resolved 2 of your comments." */
+  text: string;
+  /** A few words for the status bar: "Claude drawing 3/4". */
+  short: string;
+  /** The design the sentence is about, when it is about one. */
+  slug: string | null;
+}
+
+export interface BannerInput {
+  agent: AgentSummary;
+  drawing: DrawingProgress | null;
+  /** What to call the agent when none is running: the one that drew the designs, when the canvas knows it. */
+  fallbackName?: string;
+  /** Every design of the workspace. */
+  designs: { slug: string; title: string; state: DesignState; updatedAt: number }[];
+}
+
+/** One honest sentence for a workspace: what the agent is doing, else what it did that needs the person, else the facts. */
+export function bannerFor(input: BannerInput, say: Say): Banner {
+  const { agent, drawing, designs } = input;
+  const name = agent.name || input.fallbackName || say("bannerAgentFallback");
+  const toSend = designs.reduce((sum, design) => sum + design.state.reasons.unsent, 0);
+  const review = designs
+    .filter((design) => design.state.state === "needs-you" && (design.state.reasons.resolved > 0 || design.state.reasons.changedArtboards.length > 0))
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+
+  if (agent.state === "needs-answer") {
+    return { kind: "needs-answer", tone: "needs", text: say("bannerNeedsAnswer", { agent: name }), short: say("bannerNeedsAnswer", { agent: name }), slug: drawing?.slug ?? null };
+  }
+  if (agent.state === "working") {
+    if (drawing?.mode === "creating") {
+      const values = { agent: name, design: drawing.title, position: String(drawing.position), total: String(drawing.total) };
+      return { kind: "drawing", tone: "live", text: say("bannerDrawing", values), short: say("bannerShortDrawing", values), slug: drawing.slug };
+    }
+    if (drawing) {
+      const done = drawing.artboards.filter((board) => board.state === "done").length;
+      const values = { agent: name, design: drawing.title, done: String(done), total: String(drawing.total) };
+      return { kind: "revising", tone: "live", text: say(done > 0 ? "bannerRevisingCount" : "bannerRevising", values), short: say("bannerShortRevising", values), slug: drawing.slug };
+    }
+    return { kind: "working", tone: "live", text: say("bannerWorking", { agent: name }), short: say("bannerShortWorking", { agent: name }), slug: null };
+  }
+  if (review.length > 0) {
+    const first = review[0]!;
+    const { resolved, changedArtboards, isNew } = first.state.reasons;
+    const values = { agent: name, design: first.title, count: String(review.length === 1 ? resolved : review.length) };
+    const key =
+      review.length > 1
+        ? "bannerMany"
+        : resolved > 0 && changedArtboards.length > 0
+          ? "bannerRevisedResolved"
+          : resolved > 0
+            ? "bannerResolved"
+            : isNew
+              ? "bannerDrew"
+              : "bannerRevised";
+    return { kind: "review", tone: "needs", text: say(key, values), short: say("bannerShortReview", { count: String(review.length) }), slug: review.length === 1 ? first.slug : null };
+  }
+  const parts = [designs.length === 0 ? say("bannerNoDesigns") : say(designs.length === 1 ? "bannerDesigns_one" : "bannerDesigns_other", { count: String(designs.length) })];
+  if (toSend > 0) parts.push(say("bannerToSend", { count: String(toSend) }));
+  parts.push(agent.state === "none" ? say("bannerNoAgent") : say(agent.state === "done" ? "bannerAgentDone" : "bannerAgentIdle", { agent: name }));
+  return { kind: "facts", tone: "neutral", text: parts.join(" · "), short: toSend > 0 ? say("bannerToSend", { count: String(toSend) }) : say("bannerShortIdle"), slug: null };
+}
+
+/** The title of the desktop notifications the worker shows (the sentence is the body). */
+export const notificationTitle = (say: Say): string => say("notifyAppTitle");
+
+/** What the workspace's agent, drawing, counts and banner say, pushed to open panels and editors as `dc.status`. */
+export interface WorkspaceStatus {
+  ws: string;
+  agent: AgentSummary;
+  /** The design being created or revised right now; null when the agent isn't working on one. */
+  drawing: DrawingProgress | null;
+  counts: {
+    designs: number;
+    /** Comments waiting to be sent, over every design. */
+    toSend: number;
+    /** Designs in the Needs you section. */
+    needsYou: number;
+    /** Designs in the Working section. */
+    working: number;
+  };
+  banner: Banner;
+}
+
+// ---- Comment rounds -----------------------------------------------------------------------------
+
+/** One batch of comments the person sent together. */
+export interface CommentRound {
+  /** 1 for the first batch sent. */
+  n: number;
+  /** When the batch was sent (the request's time), in ms since the epoch. */
+  sentAt: number;
+  /** The request file in design/<slug>/.requests/ that carried it; null when it is gone. */
+  request: string | null;
+  /** Each comment, with the agent's `resolution` note when it resolved it. In pin order. */
+  comments: Comment[];
+}
+
+/** A design's comments as a thread: what hasn't been sent, then each round, oldest first. */
+export interface CommentRounds {
+  notSent: Comment[];
+  rounds: CommentRound[];
+}
+
+/** A request recorded in design/<slug>/.requests/. */
+export interface RequestRecord {
+  file: string;
+  /** The request kind in its name: comments, tweaks, apply-tweaks, fix or new. */
+  kind: string;
+  at: number;
+}
+
+/** A comment is sent with its request, then marked sent a moment later. Beyond this the request isn't the one. */
+const ROUND_WINDOW_MS = 30 * 60_000;
+/** Request names stop at the second, so a comment marked sent in the same second sorts a little before it. */
+const STAMP_SLACK_MS = 1_000;
+/** Comments with no request to go by (a deleted file, a design from elsewhere) sent this close together are one round. */
+const CLUSTER_MS = 60_000;
+
+/**
+ * Groups comments into rounds by the times the requests were written. A comment belongs to the latest
+ * "comments" request at or before it was marked sent; one without such a request (its file is gone, or the
+ * comment was resolved without being sent) forms rounds of its own by its sent time.
+ */
+export function groupRounds(comments: readonly Comment[], requests: readonly RequestRecord[]): CommentRounds {
+  const times = requests.filter((request) => request.kind === "comments").sort((a, b) => a.at - b.at);
+  const byPin = (a: Comment, b: Comment) => a.number - b.number;
+  const notSent = comments.filter((comment) => comment.status === "pending").sort(byPin);
+  const groups: { sentAt: number; request: string | null; comments: Comment[] }[] = [];
+  const sentOnes = comments.filter((comment) => comment.status !== "pending");
+  const sentTime = (comment: Comment) => comment.sentAt ?? comment.resolvedAt ?? comment.createdAt;
+  for (const comment of [...sentOnes].sort((a, b) => sentTime(a) - sentTime(b) || byPin(a, b))) {
+    const at = sentTime(comment);
+    const request = [...times].reverse().find((candidate) => candidate.at <= at + STAMP_SLACK_MS && at - candidate.at <= ROUND_WINDOW_MS);
+    const group = request
+      ? groups.find((candidate) => candidate.request === request.file)
+      : groups.find((candidate) => candidate.request === null && Math.abs(candidate.sentAt - at) <= CLUSTER_MS);
+    if (group) group.comments.push(comment);
+    else groups.push({ sentAt: request ? request.at : at, request: request ? request.file : null, comments: [comment] });
+  }
+  groups.sort((a, b) => a.sentAt - b.sentAt);
+  return { notSent, rounds: groups.map((group, index) => ({ n: index + 1, sentAt: group.sentAt, request: group.request, comments: group.comments.sort(byPin) })) };
+}
+
+/** The time in a request's file name (`20260102-030405-comments.md`, UTC), or null when the name isn't one. */
+export function parseRequestName(file: string): RequestRecord | null {
+  const match = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-(comments|tweaks|apply-tweaks|fix|new)(?:-\d+)?\.md$/.exec(file);
+  if (!match) return null;
+  const [, y, mo, d, h, mi, s, kind] = match;
+  return { file, kind: kind!, at: Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s)) };
+}

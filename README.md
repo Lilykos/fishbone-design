@@ -38,6 +38,12 @@ More on the canvas:
 - **Designs:** **Orcanvas: New design…** opens the canvas on its new-design card. The **Orcanvas** panel lists
   recent designs from every workspace with live thumbnails (as a grid or a list), and imports exported zips.
 
+## Settings
+
+Settings › Plugins › Orcanvas: default agent, how new designs start (wireframe or high fidelity), whether the canvas
+opens on create, the designs list (grid or list), other workspaces, the pin colour for unsent comments, showing the
+request before sending, and desktop notifications when the agent finishes or needs an answer.
+
 ## How the agent hears you
 
 Orca plugins can't add agent tools yet, so the canvas writes each request to
@@ -67,7 +73,7 @@ canvas and remembers which agent session drew each design; `.canvas/` holds the 
 
 The plugin runs a Node worker with your user's access (`trusted-worker`) and asks for: `workspace:read`,
 `workspace:write`, `agent:read`, `agent:launch`, `terminal:send` (only to type the one-line pointer into an
-agent), `storage:own`, `notifications:show`. The worker reads and writes only under each workspace's
+agent), `storage:own`, `settings:own`, `notifications:show`. The worker reads and writes only under each workspace's
 `design/`, refusing paths and symlinks that lead outside it. Artboards run in sandboxed iframes with a
 content security policy that blocks network loads; a design's own script can still navigate its frame,
 so open only designs you trust.

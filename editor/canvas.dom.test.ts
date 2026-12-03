@@ -383,6 +383,20 @@ test('the New design modal says where it will send', async () => {
   assert.equal(c.$('[data-testid="design-canvas-target"]')!.textContent, 'New Claude in Playground')
 })
 
+test('the New design card begins on the kind the "Start new designs as" setting names', async () => {
+  const c = (m = await mountFake(Window, {}, { startKind: 'wireframe' }))
+  c.handle.startNew()
+  await c.settle(20)
+  assert.deepEqual(c.$$('.dc-seg button').filter((b) => b.classList.contains('on')).map((b) => b.textContent), ['Wireframe'])
+})
+
+test('the New design card begins on high fidelity when no kind is set', async () => {
+  const c = await mount()
+  c.handle.startNew()
+  await c.settle(20)
+  assert.deepEqual(c.$$('.dc-seg button').filter((b) => b.classList.contains('on')).map((b) => b.textContent), ['High fidelity'])
+})
+
 test('the New design modal shows the workspace name as the panel does, once (R13)', async () => {
   const c = await mount()
   c.fake.api.sendTarget = async () => newDesignTarget([], workspaceLabel('orca', 'Design Playground'))

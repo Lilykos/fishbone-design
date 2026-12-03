@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Settings:** nine settings under Settings › Plugins › Orcanvas (new capability `settings:own`).
+- **Agent status and the banner sentence:** each workspace's agent state, the design being drawn (artboard by
+  artboard), which designs need you, and one sentence for the panel banner, the status bar and notifications.
+  The worker now also subscribes to `agent.status.changed`.
+- **Comment rounds:** a design's comments grouped by the request that carried them.
+
 ## 0.2.0
 
 **Renamed to Orcanvas.** The plugin id is now `orcanvas` (it was `design-canvas`), and the commands are

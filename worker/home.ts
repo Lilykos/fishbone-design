@@ -6,38 +6,40 @@ import type { HomeDesign, HomeWorkspace } from "../shared/protocol";
 import type { ArtboardView } from "../shared/views";
 import { sliceChunk } from "./chunks";
 import { openCanvas } from "./commands";
+import type { Inbox } from "./inbox";
 import * as store from "./store";
 import { designHome, listWorkspaceRows, type HostCaller } from "./workspace";
 
 const RECENT = 24;
 
-export async function listHome(host: HostCaller): Promise<{ designs: HomeDesign[]; workspaces: HomeWorkspace[] }> {
+export async function listHome(host: HostCaller, inbox: Inbox): Promise<{ designs: HomeDesign[]; workspaces: HomeWorkspace[] }> {
   const rows = await listWorkspaceRows(host, true);
-  const workspaces: HomeWorkspace[] = rows.map((row) => ({ ws: row.id, name: row.name, project: row.project ?? null }));
   const seen = new Set<string>();
   const designs: HomeDesign[] = [];
-  await Promise.all(
-    rows.map(async (row) => {
+  const workspaces = await Promise.all(
+    rows.map(async (row): Promise<HomeWorkspace> => {
       const root = designHome(row.path);
+      const { status, designs: found } = await inbox.snapshot(row.id, root);
       // Dedupe by the folder that holds design/: a workspace opened at design/ maps to its parent, so the two show its designs once.
-      if (seen.has(root)) return;
-      seen.add(root);
-      if (!(await store.isInitialized(root).catch(() => false))) return;
-      for (const slug of await store.listSlugs(root)) {
-        const summary = await store.summarize(root, slug);
-        designs.push({
-          ws: row.id,
-          workspaceName: row.name,
-          project: row.project ?? null,
-          slug,
-          title: summary.title,
-          kind: summary.kind,
-          artboards: summary.artboards,
-          openComments: summary.openComments,
-          updatedAt: await store.designUpdatedAt(root, slug),
-          error: summary.error,
-        });
+      if (!seen.has(root)) {
+        seen.add(root);
+        for (const { slug, summary, updatedAt, state } of found) {
+          designs.push({
+            ws: row.id,
+            workspaceName: row.name,
+            project: row.project ?? null,
+            slug,
+            title: summary.title,
+            kind: summary.kind,
+            artboards: summary.artboards,
+            openComments: summary.openComments,
+            updatedAt,
+            error: summary.error,
+            state,
+          });
+        }
       }
+      return { ws: row.id, name: row.name, project: row.project ?? null, status };
     }),
   );
   designs.sort((a, b) => b.updatedAt - a.updatedAt);
@@ -58,10 +60,10 @@ export async function focusedWorkspace(host: HostCaller): Promise<string | null>
   return matches.length === 1 ? matches[0]!.id : null;
 }
 
-export function registerHome(orca: OrcaWorkerApi, handle: (name: string, schema: z.ZodType, fn: (input: any, root: string) => Promise<unknown>) => void): void {
+export function registerHome(orca: OrcaWorkerApi, handle: (name: string, schema: z.ZodType, fn: (input: any, root: string) => Promise<unknown>) => void, inbox: Inbox): void {
   const host = orca.host as unknown as HostCaller;
 
-  orca.panels.handle("dc.home" as never, (async () => listHome(host)) as never);
+  orca.panels.handle("dc.home" as never, (async () => listHome(host, inbox)) as never);
   orca.panels.handle("dc.focused" as never, (async () => ({ ws: await focusedWorkspace(host) })) as never);
 
   // Rendered once per load (offset 0) and reused for its later chunks, like dc.artboard.

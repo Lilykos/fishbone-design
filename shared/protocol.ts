@@ -6,7 +6,23 @@ export const CHUNK = 262_144;
 
 import type { Anchor, Comment, CommentStatus, MoveStyle, TextTarget } from "./design";
 import type { TweakValues } from "./tweaks";
+import type { CommentRounds, DesignState, WorkspaceStatus } from "./inbox";
 import type { DesignList, DesignView } from "./views";
+
+export type {
+  AgentState,
+  AgentSummary,
+  ArtboardProgressState,
+  Banner,
+  BannerKind,
+  BannerTone,
+  CommentRound,
+  CommentRounds,
+  DesignState,
+  DesignStateName,
+  DrawingProgress,
+  WorkspaceStatus,
+} from "./inbox";
 
 /** Every request names the Orca workspace it acts on. */
 export interface WsInput {
@@ -83,6 +99,8 @@ export interface AgentRow {
   agent: string | null;
   state: string;
   sessionId: string | null;
+  /** When the agent entered `state`, in ms since the epoch, as Orca reports it. */
+  stateStartedAt?: number | null;
 }
 
 export type RequestKind = "comments" | "tweaks" | "apply-tweaks" | "fix" | "new";
@@ -126,11 +144,15 @@ export interface HomeDesign {
   updatedAt: number;
   /** Why the design can't be read (its manifest is broken), else null. */
   error: string | null;
+  /** Needs you / working / all, and why; the panel's sections and the canvas's Changed tags come from it. */
+  state: DesignState;
 }
 export interface HomeWorkspace {
   ws: string;
   name: string;
   project: string | null;
+  /** The workspace's agent, drawing progress, counts and banner sentence. */
+  status: WorkspaceStatus;
 }
 
 declare module "orca" {
@@ -141,5 +163,43 @@ declare module "orca" {
     "dc.cover": { input: DesignInput & { offset: number }; output: ChunkOut & { width: number; height: number | null; error: string | null; version: string } };
     "dc.open": { input: DesignInput; output: Record<string, never> };
     "dc.openCanvas": { input: WsInput; output: Record<string, never> };
+  }
+}
+
+declare module "orca" {
+  interface PluginRequests {
+    /**
+     * One workspace's agent state, the design being drawn, counts and banner. The same object
+     * `dc.status` events push, for a first paint or a catch-up.
+     */
+    "dc.status": { input: WsInput; output: WorkspaceStatus };
+    /**
+     * The canvas calls this when it opens a design. The worker stores "opened now" (so the design leaves
+     * Needs you) and answers the design's state as it was just before, so the canvas can tag the artboards
+     * that changed (`reasons.changedArtboards`) and the comments resolved since (`reasons.resolved`).
+     * It may call it again when the person looks at the design after the agent changed it.
+     */
+    "dc.opened": { input: DesignInput; output: DesignState };
+    /**
+     * A design's state without recording anything. `since` (ms since the epoch) replaces the stored
+     * last-opened time as the cut-off: the canvas passes the `lastOpenedAt` that dc.opened returned, to keep
+     * the Changed tags up to date while the design stays open.
+     */
+    "dc.designState": { input: DesignInput & { since?: number }; output: DesignState };
+    /**
+     * A design's comments as a thread: the ones not sent yet, then each round (a batch sent together,
+     * grouped by the times of the requests in design/<slug>/.requests/), oldest first. A resolved comment
+     * carries the agent's note in `resolution`.
+     */
+    "dc.rounds": { input: DesignInput; output: CommentRounds };
+  }
+  interface PluginPanelEvents {
+    /**
+     * A workspace's agent state, drawing progress, counts or banner changed (an agent event, or files under
+     * design/ while the agent works). Posted only when something differs from the last one sent.
+     */
+    "dc.status": { ws: string; status: WorkspaceStatus };
+    /** A design's state changed without its files changing: the person opened it. */
+    "dc.state": { ws: string; slug: string; state: DesignState };
   }
 }

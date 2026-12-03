@@ -262,7 +262,7 @@ export interface Mounted {
 }
 
 /** Mounts the real canvas in a fresh DOM over a fake API and waits for the first load. */
-export async function mountFake(WindowCtor: WindowClass, overrides: Partial<FakeState> = {}, options: { width?: number; height?: number; initialSide?: boolean | null; onSideChange?: (open: boolean) => void } = {}): Promise<Mounted> {
+export async function mountFake(WindowCtor: WindowClass, overrides: Partial<FakeState> = {}, options: { width?: number; height?: number; initialSide?: boolean | null; onSideChange?: (open: boolean) => void; startKind?: 'wireframe' | 'prototype' | 'other' } = {}): Promise<Mounted> {
   const dom = installDom(WindowCtor, { width: options.width ?? 1200, height: options.height ?? 800 })
   const fake = makeFake(overrides)
   const slugs: Array<string | null> = []
@@ -271,6 +271,7 @@ export async function mountFake(WindowCtor: WindowClass, overrides: Partial<Fake
     host: dom.host, t, api: fake.api, theme: THEME, initialSlug: null, onSlugChange: (slug) => void slugs.push(slug),
     initialSide: options.initialSide ?? null, ...(options.onSideChange ? { onSideChange: options.onSideChange } : {}),
     notify: (title, body) => void notices.push([title, body]), pollMs: 3_600_000,
+    ...(options.startKind ? { startKind: options.startKind } : {}),
   })
   await dom.settle(20)
   const root = dom.host.querySelector('.dc-root') as HTMLElement

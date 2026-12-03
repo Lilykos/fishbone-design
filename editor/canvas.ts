@@ -119,6 +119,8 @@ export interface CanvasOptions {
   notify?(title: string, body: string): void;
   /** How often to look for changes on disk. */
   pollMs?: number;
+  /** The kind the new-design card begins on (the "Start new designs as" setting); high fidelity when not given. */
+  startKind?: StartKind;
 }
 
 export interface CanvasHandle {
@@ -3166,7 +3168,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** The brief and kind of the new-design card survive closing it, so a stray click never loses a paragraph. */
   let lastBrief = "";
-  let lastKind: StartKind = DEFAULT_KIND;
+  let lastKind: StartKind = options.startKind ?? DEFAULT_KIND;
 
   function newDesignCard(inModal: boolean): HTMLElement {
     const card = el("div", "dc-card");
