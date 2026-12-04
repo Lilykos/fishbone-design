@@ -733,3 +733,43 @@ test('a workspace that was removed is no longer counted in the status bar item',
   assert.equal((await worker.request('dc.home', {})).workspaces.length, 0)
   await worker.deactivate()
 })
+
+// ---- Orca's list of workspaces ----
+const listedPosts = (worker: { posts: { event: string }[] }) => worker.posts.filter((p) => p.event === 'dc.workspaces').length
+
+test('a workspace added or removed in Orca is pushed to the panel, so its picker lists the change', async () => {
+  const a = makeRoot([])
+  const b = makeRoot([])
+  resetWorkspaceCache()
+  const host = mockHost({
+    results: { ...workspaces({ w1: a }), 'workspace.readContext': ctx('w1'), 'agents.list': { agents: [] }, 'notifications.show': { shown: true }, 'statusBar.update': {} },
+    storage: seenAMinuteAgo as never,
+  })
+  const worker = await mountWorker(main, { host })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  host.respond('workspace.list', workspaces({ w1: a, w2: b })['workspace.list'])
+  await worker.emit('workspace.created', { workspaceId: 'w2', workspaceListId: 'w2', kind: 'worktree', path: b, branch: 'main' })
+  assert.equal(listedPosts(worker), 1)
+  host.respond('workspace.list', workspaces({ w1: a })['workspace.list'])
+  await worker.emit('workspace.removed', { workspaceId: 'w2', workspaceListId: 'w2', kind: 'worktree', path: b, branch: 'main' })
+  assert.equal(listedPosts(worker), 2)
+  await worker.deactivate()
+})
+
+test('a workspace Orca announces before its list has it is looked for again shortly', async () => {
+  const a = makeRoot([])
+  const b = makeRoot([])
+  resetWorkspaceCache()
+  const host = mockHost({
+    results: { ...workspaces({ w1: a }), 'workspace.readContext': ctx('w1'), 'agents.list': { agents: [] }, 'notifications.show': { shown: true }, 'statusBar.update': {} },
+    storage: seenAMinuteAgo as never,
+  })
+  const worker = await mountWorker(main, { host })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  await worker.emit('workspace.created', { workspaceId: 'w2', workspaceListId: 'w2', kind: 'worktree', path: b, branch: 'main' })
+  assert.equal(listedPosts(worker), 0, 'the list is the same: nothing to say yet')
+  host.respond('workspace.list', workspaces({ w1: a, w2: b })['workspace.list'])
+  await new Promise((resolve) => setTimeout(resolve, 1_000))
+  assert.equal(listedPosts(worker), 1)
+  await worker.deactivate()
+})

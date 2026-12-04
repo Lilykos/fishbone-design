@@ -45,6 +45,9 @@ const UNKNOWN_START_MS = 10 * 60_000;
 /** The most designs whose pages are read to find the one being drawn. */
 const CANDIDATES = 6;
 
+/** When Orca announces a workspace change but its list is the same as before, look again after each of these (ms). */
+const LOOKS = [800, 2_500];
+
 /** Between two refreshes driven by file changes while the agent works. State changes of the agent itself are never held back. */
 export const MIN_REFRESH_MS = 750;
 
@@ -467,6 +470,29 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     return entry.done;
   }
 
+  // Orca's workspaces as of the last look: a change to the list (a project added, a workspace opened or removed) is pushed to the panel,
+  // which lists them again. Orca may announce a workspace a moment before `workspace.list` has it, so an unchanged list is looked at again shortly.
+  let listedIds: string | null = null;
+  void listWorkspaceRows(host, true).then((rows) => (listedIds ??= rows.map((row) => row.id).sort().join("\n")), () => {});
+  const lookTimers = new Set<ReturnType<typeof setTimeout>>();
+  async function workspacesMoved(tries = 0): Promise<void> {
+    if (stopped) return;
+    const ids = (await listWorkspaceRows(host, true).catch(() => null))?.map((row) => row.id).sort().join("\n");
+    if (ids === undefined) return;
+    if (ids !== listedIds) {
+      listedIds = ids;
+      orca.panels.post("dc.workspaces", {});
+      return;
+    }
+    if (tries >= LOOKS.length) return;
+    const timer = setTimeout(() => {
+      lookTimers.delete(timer);
+      void workspacesMoved(tries + 1);
+    }, LOOKS[tries]);
+    timer.unref?.();
+    lookTimers.add(timer);
+  }
+
   let focusChange = 0;
   const subscriptions = [
     orca.events.on("agent.status.changed", async (event) => {
@@ -475,6 +501,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
       if (id) await refresh(id, "event");
     }),
     orca.events.on("workspace.changed", async ({ context }) => {
+      void workspacesMoved(LOOKS.length);
       const mine = ++focusChange;
       // Looked at at once, under the id the event gives; the id `workspace.list` uses (the same one for worktrees) is worked out meanwhile.
       const looked = context?.workspaceId ? refresh(context.workspaceId) : Promise.resolve();
@@ -491,8 +518,12 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
       forget(event.workspaceListId ?? event.workspaceId);
       forget(event.workspaceId);
       paintBar();
+      void workspacesMoved();
     }),
-    orca.events.on("workspace.created", async () => paintBar()),
+    orca.events.on("workspace.created", async () => {
+      paintBar();
+      void workspacesMoved();
+    }),
   ];
 
   return {
@@ -545,6 +576,8 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
       watchers.clear();
       for (const { timer } of held.values()) clearTimeout(timer);
       held.clear();
+      for (const timer of lookTimers) clearTimeout(timer);
+      lookTimers.clear();
     },
   };
 }

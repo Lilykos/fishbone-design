@@ -212,6 +212,8 @@ declare module "orca" {
     "dc.status": { ws: string; status: WorkspaceStatus };
     /** A design's state changed without its files changing: the person opened it. */
     "dc.state": { ws: string; slug: string; state: DesignState };
+    /** Orca's list of workspaces changed (a project added, a workspace opened or removed): an open panel lists them again and follows Orca. */
+    "dc.workspaces": Record<string, never>;
     /** The worker has just started (a restart, an update): an open panel's data is from the run before. */
     "dc.ready": { worker: string };
   }

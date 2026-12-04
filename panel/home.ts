@@ -428,7 +428,10 @@ wsSelect.addEventListener("change", () => {
   choose(wsSelect.value);
 });
 
-/** The picker shows the focused workspace, when it is one of the listed workspaces. */
+/** Set when Orca is on a workspace the panel doesn't list yet (a project just added): the next load of the list follows it. */
+let followWhenListed = false;
+
+/** The picker shows the focused workspace; one the panel doesn't list yet is looked for in a fresh list. */
 async function followFocus(): Promise<void> {
   let ws: string | null = null;
   try {
@@ -436,7 +439,16 @@ async function followFocus(): Promise<void> {
   } catch {
     return;
   }
-  if (!ws || ws === chosenWs || !workspaces.some((row) => row.ws === ws)) return;
+  if (!ws || ws === chosenWs) return;
+  if (!workspaces.some((row) => row.ws === ws)) {
+    followWhenListed = false;
+    await refresh();
+    if (!workspaces.some((row) => row.ws === ws)) {
+      followWhenListed = true;
+      return;
+    }
+  }
+  followWhenListed = false;
   choose(ws);
 }
 
@@ -486,6 +498,7 @@ async function refresh(): Promise<void> {
   } finally {
     refreshing = false;
   }
+  if (followWhenListed && !pickedByHand) await followFocus();
 }
 
 async function loadHome(): Promise<void> {
@@ -567,6 +580,11 @@ function refreshSoon(): void {
 }
 orca.plugin.on("dc.changed", refreshSoon);
 orca.plugin.on("dc.ready", () => void refresh());
+// Orca's workspaces changed (the worker watches them): list them again, and follow Orca onto one the panel didn't know.
+orca.plugin.on("dc.workspaces", () => {
+  followWhenListed = true;
+  void refresh();
+});
 // The agent's state, the drawing in progress and the banner: pushed whenever they change.
 orca.plugin.on("dc.status", ({ ws, status }) => {
   statuses.set(ws, status);
