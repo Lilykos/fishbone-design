@@ -70,7 +70,7 @@ button { cursor: pointer; }
 /* Nothing is happening: one quiet line of facts. */
 .facts { display: flex; align-items: center; gap: 8px; margin: 0 12px; padding: 10px 0 0; font-size: 12px; line-height: 18px; color: var(--fb-fg-muted); }
 .facts .d { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--fb-fg-muted); opacity: .6; }
-.facts.on .d { background: var(--fb-success); opacity: 1; }
+.facts.on .d { background: var(--fb-success-ink); opacity: 1; }
 .facts .text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* While the agent draws, the banner is the artboards' checklist. */
 .tl { margin: 10px 0 0; padding: 0; list-style: none; }
@@ -78,9 +78,9 @@ button { cursor: pointer; }
 .tl li span.t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl .mk { width: 14px; height: 14px; display: grid; place-items: center; flex: none; }
 .tl li.done { color: var(--fb-fg); }
-.tl li.done .mk { color: var(--fb-success); }
+.tl li.done .mk { color: var(--fb-success-ink); }
 .tl li.active { color: var(--fb-info-ink); font-weight: 600; }
-.tl li.active .mk { color: var(--fb-info); }
+.tl li.active .mk { color: var(--fb-info-ink); }
 .tl .o { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--fb-divider); }
 
 /* Sections. */
@@ -104,7 +104,7 @@ button { cursor: pointer; }
 .design .s { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--fb-fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .design .s > span { overflow: hidden; text-overflow: ellipsis; }
 .design .s .d { width: 7px; height: 7px; border-radius: 50%; flex: none; }
-.design .s .d.done { background: var(--fb-success); }
+.design .s .d.done { background: var(--fb-success-ink); }
 .design .s .d.pin { background: var(--oc-pin); }
 .design .s .spin { color: var(--fb-info-ink); }
 .design .w { flex: none; font-size: 12px; color: var(--fb-fg-muted); white-space: nowrap; }

@@ -73,9 +73,9 @@
     "statusBarItems": [
       {
         "id": "design",
-        "text": "fishbone Design",
+        "text": "Design",
         "icon": "layers",
-        "tooltip": "fishbone Design — open or start a design",
+        "tooltip": "fishbone Design: open or start a design",
         "command": "fishbone-design.openCanvas"
       }
     ],

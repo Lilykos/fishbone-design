@@ -1,5 +1,5 @@
 // The banner: the one sentence about what the agent is doing and what to do next. It follows the workspace's
-// `dc.status`: neutral facts when idle, violet with the artboards' checklist while the agent draws, amber when
+// `dc.status`: neutral facts when idle, blue with the artboards' checklist while the agent draws, amber when
 // something needs the person (a review, an answer).
 import type { HomeDesign, WorkspaceStatus } from "../shared/protocol";
 import { t } from "../editor/i18n";
