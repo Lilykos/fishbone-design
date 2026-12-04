@@ -9,7 +9,7 @@ import * as store from "./store";
 import { watchRoot } from "./watch";
 import { assertInsideDesign, designRoot } from "./paths";
 import type { HostCaller } from "./workspace";
-import { clearWork, noteWork } from "./focus";
+import { clearWork, dropCreated, noteWork } from "./focus";
 import { isOwned, markOwned, ownedReady } from "./owned";
 
 export type Target = { kind: "one"; row: AgentRow } | { kind: "choose"; rows: AgentRow[] } | { kind: "none" };
@@ -284,8 +284,10 @@ export async function send(host: HostCaller, input: SendInput, now = Date.now())
   if (input.slug && !recorded && chosen && recordOf(chosen)) await store.rememberDesignAgent(input.root, input.slug, recordOf(chosen)!);
   const pointer = await prepare({ root: input.root, cwd: input.cwd ?? input.root }, input.slug, input.kind, input.text, now);
   // A just-resumed agent refuses input for a moment, like a launched one.
-  if (input.slug) noteWork(input.workspaceId, input.slug, now);
-  else clearWork(input.workspaceId);
+  if (input.slug) {
+    noteWork(input.workspaceId, input.slug, now);
+    await dropCreated(input.workspaceId, input.slug);
+  } else clearWork(input.workspaceId);
   if (resumed) await typeWhenAccepted(host, terminalId!, pointer);
   else await host.call("terminal.sendText", { terminalId: terminalId!, text: pointer.line, enter: true }).catch(() => {
     throw notAccepted(pointer);
@@ -307,7 +309,10 @@ export async function launch(
   const result = await launchWith(host, input, () =>
     prepare({ root: input.root, cwd: input.cwd ?? input.root }, input.slug, input.kind, input.text, now),
   );
-  if (!result.cancelled) noteWork(input.workspaceId, input.slug, now);
+  if (!result.cancelled) {
+    noteWork(input.workspaceId, input.slug, now);
+    await dropCreated(input.workspaceId, input.slug);
+  }
   if (!result.cancelled) recordWhenKnown(host, input.workspaceId, input.root, input.slug, result.terminalId);
   return result;
 }

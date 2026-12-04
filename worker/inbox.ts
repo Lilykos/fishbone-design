@@ -26,7 +26,7 @@ import {
 import { readSettings } from "../shared/settings";
 import type { DesignSummary } from "../shared/views";
 import { listAgents, parseRecorded } from "./agents";
-import { noteWork, workedOn } from "./focus";
+import { createdIn, forgetWorkspace, noteCreated, noteWork, workedOn } from "./focus";
 import { pruneOwned, ownedReady } from "./owned";
 import { canStop } from "./stop";
 import { STATUS_ITEM } from "./commands";
@@ -282,7 +282,10 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
         return { slug, summary: await store.summarize(root, slug), updatedAt: await store.designUpdatedAt(root, slug) };
       }),
     );
-    const drawing = await drawingOf(root, listed, seen, agent, now);
+    const found = await drawingOf(root, listed, seen, agent, now);
+    // A design the agent made in this run is drawn until the run ends, even when every board exists already.
+    if (found?.mode === "creating") await noteCreated(ws, found.slug, now);
+    const drawing = found && found.mode === "revising" && (await createdIn(ws, now)).includes(found.slug) ? { ...found, mode: "creating" as const, position: found.total } : found;
     const designs: SnapshotDesign[] = await Promise.all(
       listed.map(async (design) => {
         const working = drawing?.slug === design.slug;
@@ -298,7 +301,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     // The design the agent is on right now, else the one its last request or last drawing was about.
     if (drawing) noteWork(ws, drawing.slug, now);
     const focus = drawing?.slug ?? (await workedOn(ws))?.slug ?? null;
-    const banner = bannerFor({ agent, fallbackName: agentDisplayName(drew?.agent), drawing, focus, designs: designs.map((design) => ({ slug: design.slug, title: design.summary.title, state: design.state, updatedAt: design.updatedAt })) }, t);
+    const banner = bannerFor({ agent, fallbackName: agentDisplayName(drew?.agent), drawing, focus, created: await createdIn(ws, now), designs: designs.map((design) => ({ slug: design.slug, title: design.summary.title, state: design.state, updatedAt: design.updatedAt })) }, t);
     if (banner.slug) banner.round = (await rounds(root, banner.slug)).rounds.length || null;
     const status: WorkspaceStatus = {
       ws,

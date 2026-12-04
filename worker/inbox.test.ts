@@ -528,3 +528,56 @@ test('sending a request records the design as the one the agent works on', async
   assert.equal((host.data().storage['focus:w1'] as any).slug, 'minimal')
   await worker.deactivate()
 })
+
+test('a design the agent made in this run is "drawing" until the run ends, then "drew", even once every board exists', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'savor', 'Savor', [true, false, false])
+  const agents = [agentRow('working', Date.now() - 20_000)]
+  const { worker } = await boot(root, { agents, storage: seenAMinuteAgo })
+  const first = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(first.banner.kind, 'drawing')
+  assert.equal(first.drawing!.mode, 'creating')
+  drawDesign(root, 'savor', 'Savor', [true, true, true])
+  const all = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(all.banner.kind, 'drawing', 'all boards exist, the agent is still on its first run')
+  assert.equal(all.banner.text, 'Claude is drawing Savor · 3 of 3')
+  assert.equal(all.drawing!.mode, 'creating')
+  agents[0] = agentRow('done', Date.now() - 1000)
+  const done = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(done.banner.text, 'Claude drew Savor.')
+  await worker.deactivate()
+})
+
+test('a design that was there before the request is "revising", then "revised"', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'savor', 'Savor', [true, true])
+  const agents = [agentRow('working', Date.now() - 20_000)]
+  const opened = { 'inbox:w1': { baseline: Date.now() - 60_000, designs: { savor: { openedAt: Date.now() - 30_000 } } } }
+  const { worker } = await boot(root, { agents, storage: opened })
+  const running = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(running.banner.kind, 'revising')
+  assert.equal(running.drawing!.mode, 'revising')
+  agents[0] = agentRow('done', Date.now() - 1000)
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).banner.text, 'Claude revised Savor.')
+  await worker.deactivate()
+})
+
+test('after a request about a design the agent drew earlier, it is revised, not drawn again', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'savor', 'Savor', [true, false])
+  const agents = [agentRow('working', Date.now() - 20_000)]
+  const { worker } = await boot(root, { agents, storage: seenAMinuteAgo })
+  await worker.request('dc.status', { ws: 'w1' })
+  drawDesign(root, 'savor', 'Savor', [true, true])
+  agents[0] = agentRow('done', Date.now() - 1000)
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).banner.text, 'Claude drew Savor.')
+  const { dropCreated } = await import('./focus.ts')
+  await dropCreated('w1', 'savor')
+  agents[0] = agentRow('working', Date.now() - 5000)
+  const again = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(again.banner.kind, 'revising')
+  await worker.deactivate()
+})
