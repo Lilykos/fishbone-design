@@ -60,6 +60,10 @@ button { cursor: pointer; }
 .banner .say q { quotes: none; display: block; margin-top: 2px; font-weight: 400; font-size: 12px; line-height: 18px; color: var(--fb-fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .banner .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .banner .acts .btn { height: 32px; }
+.banner .acts .btn.stop { color: var(--fb-fg); }
+.btn.busy { opacity: .6; cursor: default; transform: none; }
+.btn:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+.banner .stopfail { margin: 8px 0 0; font-size: 12px; line-height: 18px; color: var(--fb-danger-ink); font-weight: 600; }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 6px; border: 0; background: var(--fb-surface-1); box-shadow: var(--fb-raised); color: var(--fb-fg); font-size: 12px; font-weight: 600; white-space: nowrap; transition: transform var(--fb-dur-press) var(--fb-ease), background-color var(--fb-dur-press); }
 .btn:hover { background: var(--fb-surface-2); }
 .btn.pri { background: var(--fb-accent); color: var(--fb-accent-fg); box-shadow: none; transition: transform var(--fb-dur-press) var(--fb-ease), opacity var(--fb-dur-press); }
