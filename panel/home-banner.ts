@@ -1,9 +1,10 @@
 // The banner: the one sentence about what the agent is doing and what to do next. It follows the workspace's
 // `dc.status`: neutral facts when idle, blue with the artboards' checklist while the agent draws, amber when
 // something needs the person (a review, an answer).
-import type { HomeDesign, WorkspaceStatus } from "../shared/protocol";
+import type { DrawingBoard, HomeDesign, WorkspaceStatus } from "../shared/protocol";
 import { t } from "../editor/i18n";
 import { ago, agentMark, counted, el, elapsed, icon, SPINNER } from "./home-dom";
+import { previewSlot, setPreview } from "./home-boards";
 
 export interface BannerActions {
   /** Open the canvas on a design. */
@@ -62,20 +63,42 @@ function button(label: string, iconName: "eye" | null, primary: boolean, onClick
   return node;
 }
 
-/** The checklist of artboards: done, being drawn, still to come. */
-function checklist(artboards: readonly { id: string; title: string; state: "done" | "active" | "pending" }[]): HTMLElement {
-  const list = el("ol", "tl");
-  for (const board of artboards) {
-    const row = el("li", board.state === "pending" ? "" : board.state);
-    const mark = el("span", "mk");
-    mark.innerHTML = board.state === "done" ? icon("check") : board.state === "active" ? SPINNER : '<i class="o"></i>';
-    const state = t(board.state === "done" ? "panelBoardDone" : board.state === "active" ? "panelBoardActive" : "panelBoardPending");
-    row.append(mark, el("span", "t", board.title));
-    row.title = `${board.title}: ${state}`;
-    row.setAttribute("aria-label", `${board.title}, ${state}`);
-    list.append(row);
-  }
-  return list;
+/** One artboard of the checklist, with its preview once it is finished. */
+function checklistRow(ws: string, slug: string, updatedAt: number, board: DrawingBoard): HTMLElement {
+  const row = el("li");
+  const mark = el("span", "mk");
+  mark.innerHTML = board.state === "done" ? icon("check") : board.state === "active" ? SPINNER : '<i class="o"></i>';
+  row.append(mark, previewSlot(board), el("span", "t"));
+  syncRow(row, ws, slug, updatedAt, board);
+  return row;
+}
+
+/** Brings a row up to date with its artboard: its words, and its preview. The mark is only made when the state changes, so a spinner keeps turning. */
+function syncRow(row: HTMLElement, ws: string, slug: string, updatedAt: number, board: DrawingBoard): void {
+  row.dataset.id = board.id;
+  row.dataset.state = board.state;
+  row.className = board.state === "pending" ? "" : board.state;
+  const state = t(board.state === "done" ? "panelBoardDone" : board.state === "active" ? "panelBoardActive" : "panelBoardPending");
+  row.querySelector(".t")!.textContent = board.title;
+  row.title = `${board.title}: ${state}`;
+  row.setAttribute("aria-label", `${board.title}, ${state}`);
+  setPreview(row.querySelector<HTMLElement>(".bthumb")!, ws, slug, updatedAt, board);
+}
+
+/**
+ * The checklist of artboards: done, being drawn, still to come. Given the list it drew last time, it updates the rows in
+ * place, so a row keeps its preview when the banner is painted again; a row whose artboard changed state is made again.
+ */
+function checklist(list: HTMLElement | null, ws: string, slug: string, updatedAt: number, artboards: readonly DrawingBoard[]): HTMLElement {
+  const ol = list ?? el("ol", "tl");
+  artboards.forEach((board, at) => {
+    const current = ol.children[at] as HTMLElement | undefined;
+    if (current && current.dataset.id === board.id && current.dataset.state === board.state) syncRow(current, ws, slug, updatedAt, board);
+    else if (current) current.replaceWith(checklistRow(ws, slug, updatedAt, board));
+    else ol.append(checklistRow(ws, slug, updatedAt, board));
+  });
+  while (ol.children.length > artboards.length) ol.lastElementChild!.remove();
+  return ol;
 }
 
 /** When the design a review sentence is about last changed (the newest of the review designs when it names none); null when there is none. */
@@ -90,27 +113,41 @@ export function renderBanner(host: HTMLElement, input: BannerInput, actions: Ban
   const { banner, agent, drawing } = status;
   const name = agent.name || t("bannerAgentFallback");
   const titleOf = (slug: string | null) => designs.find((design) => design.slug === slug)?.title ?? null;
-  host.replaceChildren();
-
   // Drawing or revising: the checklist, with a way to watch it on the canvas. (There is no way to stop an agent from a plugin, so no Stop.)
+  // The card is kept while the same design is drawn: its previews are frames of the artboards, and a frame moved or made again would load its page again.
   if (drawing && agent.state === "working" && (banner.kind === "drawing" || banner.kind === "revising")) {
-    const card = el("section", "banner live");
     const creating = drawing.mode === "creating";
-    const who = el("div", "who");
-    who.insertAdjacentHTML("afterbegin", SPINNER);
-    who.append(el("span", "text", `${t(creating ? "panelAgentDrawing" : "panelAgentRevising", { agent: name })} · ${elapsed(agent.since, now)}`));
     const side = drawing.comments ? t("panelCommentsDone", { done: String(drawing.comments.done), total: String(drawing.comments.total) }) : t("panelBoardsOf", { n: String(drawing.position), total: String(drawing.total) });
-    who.append(el("span", "side num", side));
     const design = designs.find((candidate) => candidate.slug === drawing.slug);
     const noun = design?.kind === "wireframe" || design?.kind === "prototype" ? t(`panelNoun_${design.kind}`) : t("panelNoun_design");
     const text = creating ? t("panelSayDrawing", { design: drawing.title, kind: noun }) : t("panelSayRevising", { design: drawing.title });
-    card.append(who, say(text, drawing.title), checklist(drawing.artboards));
+    const whoText = `${t(creating ? "panelAgentDrawing" : "panelAgentRevising", { agent: name })} · ${elapsed(agent.since, now)}`;
+    const key = `${status.ws}|${drawing.slug}|${drawing.mode}`;
+    const updatedAt = design?.updatedAt ?? 0;
+    const kept = host.firstElementChild as HTMLElement | null;
+    if (kept?.dataset.drawing === key) {
+      const who = kept.querySelector(".who")!;
+      who.querySelector(".text")!.textContent = whoText;
+      who.querySelector(".side")!.textContent = side;
+      if (kept.querySelector(".say")!.textContent !== text) kept.querySelector(".say")!.replaceWith(say(text, drawing.title));
+      checklist(kept.querySelector<HTMLElement>(".tl"), status.ws, drawing.slug, updatedAt, drawing.artboards);
+      return;
+    }
+    host.replaceChildren();
+    const card = el("section", "banner live");
+    card.dataset.drawing = key;
+    const who = el("div", "who");
+    who.insertAdjacentHTML("afterbegin", SPINNER);
+    who.append(el("span", "text", whoText));
+    who.append(el("span", "side num", side));
     const acts = el("div", "acts");
     acts.append(button(t("panelWatch"), "eye", true, () => actions.open(drawing.slug)));
-    card.append(acts);
+    card.append(who, say(text, drawing.title), checklist(null, status.ws, drawing.slug, updatedAt, drawing.artboards), acts);
     host.append(card);
     return;
   }
+
+  host.replaceChildren();
 
   if (banner.kind === "review" && input.dismissed !== bannerKey(status)) {
     const card = el("section", "banner needs");
