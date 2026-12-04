@@ -582,6 +582,83 @@ test('after a request about a design the agent drew earlier, it is revised, not 
   await worker.deactivate()
 })
 
+test('a new design asked of an agent that was already running is drawn, then "drew", even when every board lands between two looks', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  const agents = [agentRow('done', Date.now() - 60_000)]
+  const { worker } = await boot(root, { agents, storage: seenAMinuteAgo })
+  await worker.request('dc.send', { ws: 'w1', kind: 'new', text: 'a tea shop' })
+  agents[0] = agentRow('working', Date.now() - 2000)
+  // The design and all its boards appear at once: no look ever saw a placeholder.
+  drawDesign(root, 'tea', 'Tea shop', [true, true, true])
+  const running = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(running.banner.kind, 'drawing')
+  assert.equal(running.drawing!.mode, 'creating')
+  assert.equal(running.banner.text, 'Claude is drawing Tea shop · 3 of 3')
+  agents[0] = agentRow('done', Date.now() - 500)
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).banner.text, 'Claude drew Tea shop.')
+  await worker.deactivate()
+})
+
+test('a design that was there before a new brief is still revised, not drawn', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'savor', 'Savor', [true, true])
+  const agents = [agentRow('done', Date.now() - 60_000)]
+  const { worker } = await boot(root, { agents, storage: { 'inbox:w1': { baseline: Date.now() - 600_000, designs: { savor: { openedAt: Date.now() - 300_000 } } } } })
+  await worker.request('dc.send', { ws: 'w1', kind: 'new', text: 'add a dark variant' })
+  agents[0] = agentRow('working', Date.now() - 2000)
+  drawDesign(root, 'savor', 'Savor', [true, true, true])
+  const running = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(running.banner.kind, 'revising')
+  await worker.deactivate()
+})
+
+test('a design made for a brief becomes an existing one once a request is about it', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  const agents = [agentRow('working', Date.now() - 20_000)]
+  const { worker } = await boot(root, { agents, storage: seenAMinuteAgo })
+  await worker.request('dc.send', { ws: 'w1', kind: 'new', text: 'a tea shop' })
+  drawDesign(root, 'tea', 'Tea shop', [true, true])
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).banner.kind, 'drawing')
+  agents[0] = agentRow('done', Date.now() - 1000)
+  await worker.request('dc.status', { ws: 'w1' })
+  await worker.request('dc.send', { ws: 'w1', slug: 'tea', kind: 'comments', text: 'x' })
+  agents[0] = agentRow('working', Date.now() - 500)
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).banner.kind, 'revising', 'the brief does not claim it again')
+  await worker.deactivate()
+})
+
+test('a canvas opened on a new design while it is drawn sees no Changed tags, and the panel still says "Claude drew"', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  const agents = [agentRow('working', Date.now() - 20_000)]
+  const { worker } = await boot(root, { agents, storage: seenAMinuteAgo })
+  drawDesign(root, 'tea', 'Tea shop', [true, false, false])
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).drawing!.mode, 'creating')
+  // The canvas opened itself and reports each new version of the design it shows.
+  const first = await worker.request('dc.opened', { ws: 'w1', slug: 'tea' })
+  assert.equal(first.reasons.isNew, true)
+  drawDesign(root, 'tea', 'Tea shop', [true, true, false])
+  const second = await worker.request('dc.opened', { ws: 'w1', slug: 'tea' })
+  assert.equal(second.reasons.isNew, true, 'still new on the later calls, so the canvas draws no tags')
+  drawDesign(root, 'tea', 'Tea shop', [true, true, true])
+  const third = await worker.request('dc.opened', { ws: 'w1', slug: 'tea' })
+  assert.equal(third.reasons.isNew, true)
+  agents[0] = agentRow('done', Date.now() - 1000)
+  const done = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(done.banner.text, 'Claude drew Tea shop.')
+  assert.equal(done.banner.kind, 'review')
+  // The person looks at the finished design: it is theirs now.
+  const looked = await worker.request('dc.opened', { ws: 'w1', slug: 'tea' })
+  assert.equal(looked.reasons.isNew, true, 'what the canvas is told on opening is still "new"')
+  const after = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(after.designs[0]!.state.state, 'all')
+  assert.notEqual(after.banner.kind, 'review')
+  await worker.deactivate()
+})
+
 // ---- The status bar item follows the focused workspace and what exists ----
 const bar = (host: { callsOf(method: string): unknown[] }) => (host.callsOf('statusBar.update') as any[]).filter((u) => u.text !== undefined)
 

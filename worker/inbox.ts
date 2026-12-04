@@ -27,7 +27,7 @@ import {
 import { readSettings } from "../shared/settings";
 import type { DesignSummary } from "../shared/views";
 import { listAgents, parseRecorded } from "./agents";
-import { createdIn, forgetWorkspace, noteCreated, noteWork, workedOn } from "./focus";
+import { briefed, createdIn, forgetWorkspace, noteCreated, noteWork, workedOn } from "./focus";
 import { pruneOwned, ownedReady } from "./owned";
 import { canStop } from "./stop";
 import { STATUS_ITEM } from "./commands";
@@ -170,6 +170,21 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     return info !== null && (info.birthtimeMs > 0 ? info.birthtimeMs : info.mtimeMs) > baseline;
   }
 
+  /**
+   * A design that appeared after a brief for a new design went out is the agent's own creation, whichever way the brief
+   * reached it and however quickly the boards were drawn: it counts as created in this run, so it is drawn, then "drew".
+   * Decided by the request, never by counting boards.
+   */
+  async function adoptBriefed(ws: string, root: string, slugs: readonly string[], now: number): Promise<void> {
+    const brief = await briefed(ws, now);
+    if (!brief) return;
+    const already = new Set(await createdIn(ws, now));
+    for (const slug of slugs) {
+      if (brief.known.includes(slug) || already.has(slug)) continue;
+      if (await createdAfter(root, slug, brief.at - 1_000)) await noteCreated(ws, slug, now);
+    }
+  }
+
   /** A design whose pages are still placeholders while no agent is drawing it was left half drawn (stopped, or the agent gave up). */
   async function unfinishedOf(root: string, slug: string): Promise<{ unfinished?: { done: number; total: number } }> {
     const read = await store.readManifest(root, slug);
@@ -180,7 +195,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     return left > 0 ? { unfinished: { done: flags.length - left, total: flags.length } } : {};
   }
 
-  async function stateFor(root: string, slug: string, seen: Seen, working: boolean, since?: number): Promise<DesignState> {
+  async function stateFor(ws: string, root: string, slug: string, seen: Seen, working: boolean, since?: number): Promise<DesignState> {
     const entry = seen.designs[slug];
     const cutoff = since ?? entry?.openedAt ?? seen.baseline;
     const comments = (await store.readComments(root, slug).catch(() => EMPTY_COMMENTS)).comments;
@@ -189,7 +204,8 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
       unsent: comments.filter((comment) => comment.status === "pending").length,
       resolved: comments.filter((comment) => comment.status === "resolved" && (comment.resolvedAt ?? 0) > cutoff && !entry?.ownResolved?.includes(comment.id)).length,
       changedArtboards: changed,
-      isNew: !entry && changed.length > 0 && (await createdAfter(root, slug, seen.baseline)),
+      // New: the agent drew it and the person has not looked at it finished. The canvas opening on it while it was drawn doesn't count (see `opened`).
+      isNew: changed.length > 0 && (await createdAfter(root, slug, seen.baseline)) && (!entry || (await createdIn(ws)).includes(slug)),
       ...(!working ? await unfinishedOf(root, slug) : {}),
     };
     return { state: stateOf(reasons, working), reasons, lastOpenedAt: entry?.openedAt ?? null };
@@ -252,14 +268,17 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     return agent.state === "working" ? findDrawing(root, listed, seen, agent.since ?? now - UNKNOWN_START_MS) : null;
   }
 
-  /** The slug of the design the workspace's agent is drawing right now, or null. */
-  async function drawingSlug(ws: string, root: string, seen: Seen): Promise<string | null> {
+  /** The design the workspace's agent is drawing right now, or null. A new one is noted as created in this run. */
+  async function drawingNow(ws: string, root: string, seen: Seen): Promise<DrawingProgress | null> {
     const now = deps.now();
     const agent = summarizeAgents(await listAgents(host, ws).catch(() => []), now);
     if (agent.state !== "working") return null;
     const slugs = await store.listSlugs(root);
+    await adoptBriefed(ws, root, slugs, now);
     const listed = await Promise.all(slugs.map(async (slug) => ({ slug, summary: await store.summarize(root, slug), updatedAt: await store.designUpdatedAt(root, slug) })));
-    return (await drawingOf(root, listed, seen, agent, now))?.slug ?? null;
+    const found = await drawingOf(root, listed, seen, agent, now);
+    if (found?.mode === "creating") await noteCreated(ws, found.slug, now);
+    return found;
   }
 
   /** `touched`: the only designs whose files changed since the last snapshot, so the others are taken from it. */
@@ -284,6 +303,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
         return { slug, summary: await store.summarize(root, slug), updatedAt: await store.designUpdatedAt(root, slug) };
       }),
     );
+    await adoptBriefed(ws, root, slugs, now);
     const found = await drawingOf(root, listed, seen, agent, now);
     // A design the agent made in this run is drawn until the run ends, even when every board exists already.
     if (found?.mode === "creating") await noteCreated(ws, found.slug, now);
@@ -293,7 +313,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
         const working = drawing?.slug === design.slug;
         const known = before?.get(design.slug);
         if (known && !touched!.has(design.slug) && (known.state.state === "working") === working) return known;
-        return { ...design, state: await stateFor(root, design.slug, seen, working) };
+        return { ...design, state: await stateFor(ws, root, design.slug, seen, working) };
       }),
     );
     cache.set(ws, new Map(designs.map((design) => [design.slug, design])));
@@ -479,16 +499,21 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     snapshot,
     async designState(ws, root, slug, since) {
       const seen = await loadSeen(ws);
-      return stateFor(root, slug, seen, (await drawingSlug(ws, root, seen)) === slug, since);
+      return stateFor(ws, root, slug, seen, (await drawingNow(ws, root, seen))?.slug === slug, since);
     },
     async opened(ws, root, slug) {
       const seen = await loadSeen(ws);
-      const working = (await drawingSlug(ws, root, seen)) === slug;
-      const before = await stateFor(root, slug, seen, working);
-      await changeSeen(ws, (stored) => {
-        stored.designs[slug] = { ...stored.designs[slug], openedAt: deps.now() };
-      });
-      const after = await stateFor(root, slug, await loadSeen(ws), working);
+      const working = (await drawingNow(ws, root, seen))?.slug === slug;
+      const before = await stateFor(ws, root, slug, seen, working);
+      // The canvas open on a design while the agent draws it, for the first time, is watching it, not looking at it finished: that
+      // stays new (no Changed tags, "Claude drew" in the panel) until the person opens it after the run.
+      const watching = working && (await createdIn(ws, deps.now())).includes(slug);
+      if (!watching) {
+        await changeSeen(ws, (stored) => {
+          stored.designs[slug] = { ...stored.designs[slug], openedAt: deps.now() };
+        });
+      }
+      const after = await stateFor(ws, root, slug, await loadSeen(ws), working);
       orca.panels.post("dc.state", { ws, slug, state: after });
       void refresh(ws);
       return before;

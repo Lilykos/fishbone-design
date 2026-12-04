@@ -9,7 +9,7 @@ import * as store from "./store";
 import { watchRoot } from "./watch";
 import { assertInsideDesign, designRoot } from "./paths";
 import type { HostCaller } from "./workspace";
-import { clearWork, dropCreated, noteWork } from "./focus";
+import { clearWork, dropCreated, noteBrief, noteWork } from "./focus";
 import { isOwned, markOwned, ownedReady } from "./owned";
 
 export type Target = { kind: "one"; row: AgentRow } | { kind: "choose"; rows: AgentRow[] } | { kind: "none" };
@@ -287,7 +287,10 @@ export async function send(host: HostCaller, input: SendInput, now = Date.now())
   if (input.slug) {
     noteWork(input.workspaceId, input.slug, now);
     await dropCreated(input.workspaceId, input.slug);
-  } else clearWork(input.workspaceId);
+  } else {
+    clearWork(input.workspaceId);
+    await noteBrief(input.workspaceId, await store.listSlugs(input.root), now);
+  }
   if (resumed) await typeWhenAccepted(host, terminalId!, pointer);
   else await host.call("terminal.sendText", { terminalId: terminalId!, text: pointer.line, enter: true }).catch(() => {
     throw notAccepted(pointer);
@@ -328,6 +331,7 @@ export async function start(
 ): Promise<LaunchResult> {
   clearWork(input.workspaceId);
   const known = new Set(await store.listSlugs(input.root));
+  await noteBrief(input.workspaceId, [...known], now);
   const result = await launchWith(host, input, async () => {
     await store.initCanvas(input.root);
     return prepare({ root: input.root, cwd: input.cwd ?? input.root }, null, "new", input.text, now);
