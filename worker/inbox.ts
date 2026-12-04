@@ -284,7 +284,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
         working: designs.filter((design) => design.state.state === "working").length,
       },
       banner,
-      canStop: canStop(host, agent.terminalId),
+      canStop: canStop(host, agent.terminalId, agent.agent),
       drewBy: agentDisplayName(drew?.agent),
       designs: designs.map((design) => ({ slug: design.slug, state: design.state })),
     };
