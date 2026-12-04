@@ -114,7 +114,7 @@ export type RequestKind = "comments" | "tweaks" | "apply-tweaks" | "fix" | "new"
 declare module "orca" {
   interface PluginRequests {
     /** Stops the turn of the agent drawing in this workspace (Ctrl+C); its session stays. Refused unless this plugin opened its terminal. */
-    "dc.stop": { input: WsInput; output: { stopped: boolean } };
+    "dc.stop": { input: WsInput; output: { stopped: boolean; /** The agent's workspace could not be brought to the front: the person has to open it. `workspace` is its name when known. */ blocked?: boolean; workspace?: string | null } };
     "dc.agents": { input: WsInput & { slug?: string }; output: { rows: AgentRow[]; preferred: string | null; workspaceName?: string | null; nativePicker?: boolean } };
     /** Opens the design's design.json in an editor tab of Orca. */
     "dc.openManifest": { input: DesignInput; output: Record<string, never> };
@@ -165,7 +165,10 @@ export interface HomeWorkspace {
 
 declare module "orca" {
   interface PluginRequests {
-    "dc.home": { input: Record<string, never>; output: { designs: HomeDesign[]; workspaces: HomeWorkspace[] } };
+    /** `worker` names the worker run that answered: a different one later means the worker restarted. */
+    "dc.home": { input: Record<string, never>; output: { designs: HomeDesign[]; workspaces: HomeWorkspace[]; worker?: string } };
+    /** Which worker run is answering; the open panel asks now and then and reloads when it changes. */
+    "dc.ping": { input: Record<string, never>; output: { worker: string } };
     /** The focused workspace's id as `workspace.list` names it; null when it cannot be told apart. */
     "dc.focused": { input: Record<string, never>; output: { ws: string | null } };
     "dc.cover": { input: DesignInput & { offset: number }; output: ChunkOut & { width: number; height: number | null; error: string | null; version: string } };
@@ -209,5 +212,7 @@ declare module "orca" {
     "dc.status": { ws: string; status: WorkspaceStatus };
     /** A design's state changed without its files changing: the person opened it. */
     "dc.state": { ws: string; slug: string; state: DesignState };
+    /** The worker has just started (a restart, an update): an open panel's data is from the run before. */
+    "dc.ready": { worker: string };
   }
 }

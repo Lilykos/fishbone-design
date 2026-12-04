@@ -286,9 +286,12 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
   }));
 
   // The agent is looked up again, so Stop never reaches a terminal the panel only remembers.
-  handle("dc.stop", ws, async ({ ws: workspaceId }) =>
-    stopAgent(host, await agents.listAgents(host, workspaceId), deps.now(), (message) => coded("action_failed", message)),
-  );
+  handle("dc.stop", ws, async ({ ws: workspaceId }) => {
+    const answer = await stopAgent(host, await agents.listAgents(host, workspaceId), deps.now(), (message) => coded("action_failed", message));
+    if (!answer.blocked) return answer;
+    // Orca would not bring the agent's workspace to the front: say which one to open.
+    return { ...answer, workspace: workspaceDisplayName((await listWorkspaceRows(host)).find((row) => row.id === workspaceId)) };
+  });
 
   handle("dc.openManifest", design, async ({ ws: workspaceId, slug }, root) => {
     const { cwd } = await resolveWorkspace(host, workspaceId);

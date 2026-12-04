@@ -25,7 +25,7 @@ export interface BannerInput {
   dismissed: string | null;
   now: number;
   /** Stop was pressed and the agent has not stopped yet; or the last try failed. */
-  stop?: { pending: boolean; failed: boolean };
+  stop?: { pending: boolean; failed: boolean; /** The agent is in another workspace Orca would not open: its name, or "" when unknown. Absent for any other failure. */ elsewhere?: string };
 }
 
 /** What identifies a banner: when it changes (a new sentence, another design, another round) a dismissed one comes back. */
@@ -131,7 +131,8 @@ function liveFooter(input: BannerInput, actions: BannerActions, slug: string): H
   }
   const nodes: HTMLElement[] = [acts];
   if (status.canStop && input.stop?.failed && !input.stop.pending) {
-    const failed = el("p", "stopfail", t("panelStopFailed"));
+    const { elsewhere } = input.stop;
+    const failed = el("p", "stopfail", elsewhere === undefined ? t("panelStopFailed") : elsewhere ? t("panelStopFailedAt", { workspace: elsewhere }) : t("panelStopFailedElsewhere"));
     failed.setAttribute("role", "alert");
     nodes.push(failed);
   }

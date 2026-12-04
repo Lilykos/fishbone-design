@@ -10,6 +10,7 @@ import { t } from "../editor/i18n";
 import {
   agentDisplayName,
   bannerFor,
+  idleBar,
   notificationTitle,
   groupRounds,
   parseRequestName,
@@ -26,10 +27,11 @@ import {
 import { readSettings } from "../shared/settings";
 import type { DesignSummary } from "../shared/views";
 import { listAgents, parseRecorded } from "./agents";
-import { noteWork, workedOn } from "./focus";
+import { createdIn, forgetWorkspace, noteCreated, noteWork, workedOn } from "./focus";
 import { pruneOwned, ownedReady } from "./owned";
 import { canStop } from "./stop";
 import { STATUS_ITEM } from "./commands";
+import { focusedWorkspace } from "./home";
 import { TWEAKS_FILE } from "../shared/tweaks";
 import { designDir } from "./paths";
 import * as store from "./store";
@@ -282,7 +284,10 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
         return { slug, summary: await store.summarize(root, slug), updatedAt: await store.designUpdatedAt(root, slug) };
       }),
     );
-    const drawing = await drawingOf(root, listed, seen, agent, now);
+    const found = await drawingOf(root, listed, seen, agent, now);
+    // A design the agent made in this run is drawn until the run ends, even when every board exists already.
+    if (found?.mode === "creating") await noteCreated(ws, found.slug, now);
+    const drawing = found && found.mode === "revising" && (await createdIn(ws, now)).includes(found.slug) ? { ...found, mode: "creating" as const, position: found.total } : found;
     const designs: SnapshotDesign[] = await Promise.all(
       listed.map(async (design) => {
         const working = drawing?.slug === design.slug;
@@ -298,7 +303,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     // The design the agent is on right now, else the one its last request or last drawing was about.
     if (drawing) noteWork(ws, drawing.slug, now);
     const focus = drawing?.slug ?? (await workedOn(ws))?.slug ?? null;
-    const banner = bannerFor({ agent, fallbackName: agentDisplayName(drew?.agent), drawing, focus, designs: designs.map((design) => ({ slug: design.slug, title: design.summary.title, state: design.state, updatedAt: design.updatedAt })) }, t);
+    const banner = bannerFor({ agent, fallbackName: agentDisplayName(drew?.agent), drawing, focus, created: await createdIn(ws, now), designs: designs.map((design) => ({ slug: design.slug, title: design.summary.title, state: design.state, updatedAt: design.updatedAt })) }, t);
     if (banner.slug) banner.round = (await rounds(root, banner.slug)).rounds.length || null;
     const status: WorkspaceStatus = {
       ws,
@@ -321,14 +326,32 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
   // ---- Pushing status ----
   const last = new Map<string, WorkspaceStatus>();
   const watchers = new Map<string, () => void>();
+  /** The focused workspace, as the id `workspace.list` uses. */
   let focusedWs: string | null = null;
   let stopped = false;
 
   // Colour only for attention (UI guide §10): something to review or an answer to give.
   const barTone = (banner: Banner) => (banner.kind === "needs-answer" || banner.kind === "review" ? "warning" : "neutral");
 
-  function showInBar(status: WorkspaceStatus): void {
-    void host.call("statusBar.update", { id: STATUS_ITEM, text: status.banner.short, tooltip: status.banner.text, tone: barTone(status.banner), visible: true }).catch(() => {});
+  /**
+   * The item says what the focused workspace's agent is doing; a focused workspace that doesn't use the canvas (or has no
+   * workspace at all) gets the plain item, so it never keeps what the one before said. Called after anything that could change it.
+   */
+  function paintBar(): void {
+    const status = focusedWs ? last.get(focusedWs) : undefined;
+    const update = status
+      ? { text: status.banner.short, tooltip: status.banner.text, tone: barTone(status.banner), visible: true }
+      : { ...idleBar(t), tone: "neutral" as const };
+    void host.call("statusBar.update", { id: STATUS_ITEM, ...update }).catch(() => {});
+  }
+
+  /** A workspace is gone (or can't be read): nothing about it is kept or counted. */
+  function forget(ws: string): void {
+    last.delete(ws);
+    cache.delete(ws);
+    watchers.get(ws)?.();
+    watchers.delete(ws);
+    forgetWorkspace(ws);
   }
 
   async function notify(ws: string, body: string): Promise<void> {
@@ -396,15 +419,22 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
       try {
         root = (await resolveWorkspace(host, ws)).root;
       } catch {
+        if (last.has(ws)) {
+          forget(ws);
+          paintBar();
+        }
         return;
       }
       // Workspaces that don't use the canvas have nothing to say.
-      if (!(await store.isInitialized(root).catch(() => false))) return;
+      if (!(await store.isInitialized(root).catch(() => false))) {
+        if (last.delete(ws) && ws === focusedWs) paintBar();
+        return;
+      }
       const { status } = await snapshot(ws, root, entry.touched ?? undefined);
       const before = last.get(ws);
       last.set(ws, status);
       syncWatch(ws, root, status.agent.state === "working");
-      if (ws === focusedWs) showInBar(status);
+      if (ws === focusedWs) paintBar();
       if (before && JSON.stringify(before) === JSON.stringify(status)) return;
       orca.panels.post("dc.status", { ws, status });
       if (entry.cause !== "event" || !before) return;
@@ -417,6 +447,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     return entry.done;
   }
 
+  let focusChange = 0;
   const subscriptions = [
     orca.events.on("agent.status.changed", async (event) => {
       // `workspaceListId` is the id workspace.list uses; `workspaceId` is another form of it that is only used when that one is absent.
@@ -424,9 +455,24 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
       if (id) await refresh(id, "event");
     }),
     orca.events.on("workspace.changed", async ({ context }) => {
-      focusedWs = context?.workspaceId ?? null;
-      if (focusedWs) await refresh(focusedWs);
+      const mine = ++focusChange;
+      // Looked at at once, under the id the event gives; the id `workspace.list` uses (the same one for worktrees) is worked out meanwhile.
+      const looked = context?.workspaceId ? refresh(context.workspaceId) : Promise.resolve();
+      const now = await focusedWorkspace(host).catch(() => null);
+      if (mine !== focusChange) return;
+      focusedWs = now;
+      paintBar();
+      await looked;
+      if (now && now !== context?.workspaceId) await refresh(now);
+      if (mine === focusChange) paintBar();
     }),
+    // A workspace that no longer exists keeps no status; the item follows whatever is focused now.
+    orca.events.on("workspace.removed", async (event) => {
+      forget(event.workspaceListId ?? event.workspaceId);
+      forget(event.workspaceId);
+      paintBar();
+    }),
+    orca.events.on("workspace.created", async () => paintBar()),
   ];
 
   return {

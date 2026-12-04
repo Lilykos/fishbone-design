@@ -181,6 +181,8 @@ export interface BannerInput {
   fallbackName?: string;
   /** The slug of the design the agent last worked on (from its request, or from watching it draw); the sentence names that one when it needs the person. */
   focus?: string | null;
+  /** Slugs of the designs the agent made from nothing and has not been asked about since: "drew", not "revised". */
+  created?: readonly string[];
   /** Every design of the workspace. */
   designs: { slug: string; title: string; state: DesignState; updatedAt: number }[];
 }
@@ -230,7 +232,7 @@ export function bannerFor(input: BannerInput, say: Say): Banner {
           ? "bannerRevisedResolved"
           : resolved > 0
             ? "bannerResolved"
-            : isNew
+            : isNew || input.created?.includes(first.slug)
               ? "bannerDrew"
               : "bannerRevised";
     return { kind: "review", tone: "needs", text: say(key, values), short: say("bannerShortReview", { count: String(review.length) }), slug: only ? first.slug : null, round: null };
@@ -240,6 +242,9 @@ export function bannerFor(input: BannerInput, say: Say): Banner {
   parts.push(agent.state === "none" ? say("bannerNoAgent") : say(agent.state === "done" ? "bannerAgentDone" : "bannerAgentIdle", { agent: name }));
   return { kind: "facts", tone: "neutral", text: parts.join(" · "), short: toSend > 0 ? say("bannerShortToSend", { count: String(toSend) }) : say("bannerShortIdle"), slug: null, round: null };
 }
+
+/** The status bar item when the focused workspace has nothing to say. */
+export const idleBar = (say: Say): { text: string; tooltip: string } => ({ text: say("bannerShortIdle"), tooltip: say("statusBarTooltip") });
 
 /** The title of the desktop notifications the worker shows (the sentence is the body). */
 export const notificationTitle = (say: Say): string => say("notifyAppTitle");

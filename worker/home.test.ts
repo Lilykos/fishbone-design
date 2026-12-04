@@ -74,3 +74,15 @@ test('dc.focused answers the focused workspace by id, and null when the focus ma
   assert.deepEqual(await unknown.worker.request('dc.focused', {}), { ws: null })
   await unknown.worker.deactivate()
 })
+
+test('the worker says it is ready when it starts, and names its run in dc.home and dc.ping, so an open panel can tell it restarted', async () => {
+  const a = makeRoot(['minimal'])
+  await initCanvas(a)
+  const first = await boot({ wa: a })
+  const ready = first.worker.posts.find((p) => p.event === 'dc.ready')
+  assert.ok(ready, 'dc.ready is posted on start')
+  const run = (ready!.payload as { worker: string }).worker
+  assert.equal((await first.worker.request('dc.ping', {})).worker, run)
+  assert.equal((await first.worker.request('dc.home', {})).worker, run)
+  await first.worker.deactivate()
+})

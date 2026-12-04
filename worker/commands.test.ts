@@ -47,7 +47,7 @@ test('the status bar item shows whenever a workspace is focused', async () => {
   const { host, worker } = await boot({ p: plain, u: used }, 'p')
   await worker.emit('workspace.changed', { context: ctx('u') })
   await worker.emit('workspace.changed', { context: ctx('p') })
-  const updates = (host.callsOf('statusBar.update') as any[]).map((u) => u.visible)
+  const updates = (host.callsOf('statusBar.update') as any[]).map((u) => u.visible).filter((visible) => visible !== undefined)
   // The last update is for the last event, even though an earlier one finished later.
   assert.deepEqual(updates.slice(-2), [true, true])
   await worker.deactivate()

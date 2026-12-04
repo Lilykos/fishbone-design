@@ -32,6 +32,7 @@ const sendTextFake = (hasInterrupt: boolean, accepted = true) => {
     host: {
       has: (method: string) => hasInterrupt && method === 'agent.interrupt',
       async call(method: string, params?: unknown) {
+        if (method === 'workspace.readContext') return { branch: 'main', displayName: 'x', terminals: [{ id: 'ours' }] }
         calls.push([method, params])
         if (method === 'agent.interrupt') return { interrupted: true }
         return { accepted }
@@ -109,5 +110,105 @@ test('the status the worker pushes says canStop is true for an owned Claude on a
   await worker.emit('agent.status.changed', { workspaceId: 'w1', workspaceListId: 'w1', paneKey: 'p1', state: 'working', receivedAt: Date.now(), terminalId: 'ours' })
   const pushed = worker.posts.filter((p) => p.event === 'dc.status')
   assert.equal((pushed.at(-1)!.payload as any).status.canStop, true)
+  await worker.deactivate()
+})
+
+// ---- Another workspace is focused (Orca 1.4.287: terminal.sendText only reaches the focused workspace) ----
+
+/** A host where `ours` lives in a workspace that is focused only after terminal.focus (when `focusWorks`). */
+const twoWorkspaces = (options: { focusedAlready?: boolean; focusWorks?: boolean; focusResult?: boolean; hasFocus?: boolean } = {}) => {
+  const calls: Array<[string, any]> = []
+  let focused = options.focusedAlready === true
+  return {
+    calls,
+    host: {
+      has: (method: string) => method === 'terminal.focus' && options.hasFocus !== false,
+      async call(method: string, params?: unknown) {
+        calls.push([method, params])
+        if (method === 'workspace.readContext') return { workspaceId: 'w', branch: 'main', displayName: 'x', terminals: focused ? [{ id: 'ours' }] : [{ id: 'other' }] }
+        if (method === 'terminal.focus') {
+          if (options.focusWorks !== false) focused = true
+          return { focused: options.focusResult ?? options.focusWorks !== false }
+        }
+        if (method === 'terminal.sendText') {
+          if (!focused) throw fail('terminal is outside the active worktree')
+          return { accepted: true }
+        }
+        throw new Error('unexpected ' + method)
+      },
+    },
+  }
+}
+const quick = { stepMs: 1, maxMs: 50 }
+
+test('Stop in the focused workspace sends the Escape and does not switch', async () => {
+  markOwned('ours')
+  const { host, calls } = twoWorkspaces({ focusedAlready: true })
+  assert.deepEqual(await stopAgent(host, [row('ours')], Date.now(), fail, quick), { stopped: true })
+  assert.deepEqual(calls.map(([method]) => method), ['workspace.readContext', 'terminal.sendText'])
+})
+
+test('Stop for an agent in another workspace switches there first, then sends the one Escape', async () => {
+  markOwned('ours')
+  const { host, calls } = twoWorkspaces()
+  assert.deepEqual(await stopAgent(host, [row('ours')], Date.now(), fail, quick), { stopped: true })
+  const methods = calls.map(([method]) => method)
+  assert.deepEqual(methods.filter((method) => method !== 'workspace.readContext'), ['terminal.focus', 'terminal.sendText'])
+  assert.ok(methods.indexOf('terminal.focus') < methods.indexOf('terminal.sendText'), 'focus comes before the Escape')
+  assert.deepEqual(calls.find(([method]) => method === 'terminal.focus')![1], { terminalId: 'ours' })
+  assert.deepEqual(calls.at(-1), ['terminal.sendText', { terminalId: 'ours', text: '\u001b', enter: false }])
+  assert.equal(methods.filter((method) => method === 'terminal.sendText').length, 1)
+})
+
+test('Stop waits until Orca reports the workspace focused before it sends', async () => {
+  markOwned('ours')
+  const calls: string[] = []
+  let reads = 0
+  const host = {
+    has: (method: string) => method === 'terminal.focus',
+    async call(method: string) {
+      calls.push(method)
+      if (method === 'workspace.readContext') return { branch: 'm', displayName: 'x', terminals: ++reads > 3 ? [{ id: 'ours' }] : [] }
+      if (method === 'terminal.focus') return { focused: true }
+      return { accepted: true }
+    },
+  }
+  assert.deepEqual(await stopAgent(host, [row('ours')], Date.now(), fail, quick), { stopped: true })
+  assert.equal(calls.filter((method) => method === 'workspace.readContext').length, 4, 'read until it was focused')
+  assert.equal(calls.at(-1), 'terminal.sendText')
+})
+
+test('when Orca will not focus the agent\'s workspace, Stop sends nothing and says the person has to open it', async () => {
+  markOwned('ours')
+  for (const options of [{ focusResult: false }, { hasFocus: false }]) {
+    const { host, calls } = twoWorkspaces({ focusWorks: false, ...options })
+    assert.deepEqual(await stopAgent(host, [row('ours')], Date.now(), fail, quick), { stopped: false, blocked: true })
+    assert.ok(!calls.some(([method]) => method === 'terminal.sendText'), 'no Escape into a workspace that is not shown')
+  }
+  const throwing = { has: (method: string) => method === 'terminal.focus', async call(method: string): Promise<unknown> { if (method === 'workspace.readContext') return { terminals: [] }; throw fail('refused') } }
+  assert.deepEqual(await stopAgent(throwing, [row('ours')], Date.now(), fail, quick), { stopped: false, blocked: true })
+})
+
+test('dc.stop names the workspace to open when Stop is blocked', async () => {
+  resetWorkspaceCache()
+  const root = makeRoot(['minimal'])
+  await initCanvas(root)
+  const host = mockHost({
+    storage: { owned: { ours: { ws: 'w1', at: Date.now() } } } as never,
+    results: {
+      ...workspaces({ w1: root }),
+      'workspace.readContext': { workspaceId: 'other', branch: 'main', displayName: 'x', terminals: [{ id: 'other' }] },
+      'agents.list': { agents: [{ terminalId: 'ours', title: 'Claude', agent: 'claude', state: 'working', stateStartedAt: Date.now() - 1000, sessionId: 's1', task: null }] },
+      'terminal.focus': { focused: false },
+      'terminal.sendText': { accepted: true },
+      'statusBar.update': {},
+    },
+  })
+  const worker = await mountWorker(main, { host })
+  const answer = await worker.request('dc.stop', { ws: 'w1' })
+  assert.equal(answer.stopped, false)
+  assert.equal(answer.blocked, true)
+  assert.equal(typeof answer.workspace, 'string')
+  assert.equal(host.callsOf('terminal.sendText').length, 0)
   await worker.deactivate()
 })

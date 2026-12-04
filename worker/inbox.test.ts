@@ -528,3 +528,131 @@ test('sending a request records the design as the one the agent works on', async
   assert.equal((host.data().storage['focus:w1'] as any).slug, 'minimal')
   await worker.deactivate()
 })
+
+test('a design the agent made in this run is "drawing" until the run ends, then "drew", even once every board exists', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'savor', 'Savor', [true, false, false])
+  const agents = [agentRow('working', Date.now() - 20_000)]
+  const { worker } = await boot(root, { agents, storage: seenAMinuteAgo })
+  const first = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(first.banner.kind, 'drawing')
+  assert.equal(first.drawing!.mode, 'creating')
+  drawDesign(root, 'savor', 'Savor', [true, true, true])
+  const all = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(all.banner.kind, 'drawing', 'all boards exist, the agent is still on its first run')
+  assert.equal(all.banner.text, 'Claude is drawing Savor · 3 of 3')
+  assert.equal(all.drawing!.mode, 'creating')
+  agents[0] = agentRow('done', Date.now() - 1000)
+  const done = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(done.banner.text, 'Claude drew Savor.')
+  await worker.deactivate()
+})
+
+test('a design that was there before the request is "revising", then "revised"', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'savor', 'Savor', [true, true])
+  const agents = [agentRow('working', Date.now() - 20_000)]
+  const opened = { 'inbox:w1': { baseline: Date.now() - 60_000, designs: { savor: { openedAt: Date.now() - 30_000 } } } }
+  const { worker } = await boot(root, { agents, storage: opened })
+  const running = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(running.banner.kind, 'revising')
+  assert.equal(running.drawing!.mode, 'revising')
+  agents[0] = agentRow('done', Date.now() - 1000)
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).banner.text, 'Claude revised Savor.')
+  await worker.deactivate()
+})
+
+test('after a request about a design the agent drew earlier, it is revised, not drawn again', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'savor', 'Savor', [true, false])
+  const agents = [agentRow('working', Date.now() - 20_000)]
+  const { worker } = await boot(root, { agents, storage: seenAMinuteAgo })
+  await worker.request('dc.status', { ws: 'w1' })
+  drawDesign(root, 'savor', 'Savor', [true, true])
+  agents[0] = agentRow('done', Date.now() - 1000)
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).banner.text, 'Claude drew Savor.')
+  const { dropCreated } = await import('./focus.ts')
+  await dropCreated('w1', 'savor')
+  agents[0] = agentRow('working', Date.now() - 5000)
+  const again = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(again.banner.kind, 'revising')
+  await worker.deactivate()
+})
+
+// ---- The status bar item follows the focused workspace and what exists ----
+const bar = (host: { callsOf(method: string): unknown[] }) => (host.callsOf('statusBar.update') as any[]).filter((u) => u.text !== undefined)
+
+test('the status bar item goes back to plain "Design" when focus moves to a workspace that does not use the canvas', async () => {
+  const used = makeRoot([])
+  await initCanvas(used)
+  drawDesign(used, 'onboarding', 'Onboarding flow', [true, true, false, false])
+  const plain = makeRoot([])
+  resetWorkspaceCache()
+  const host = mockHost({
+    results: {
+      ...workspaces({ w1: used, w2: plain }),
+      'workspace.readContext': ctx('w1'),
+      'agents.list': { agents: [agentRow('working', Date.now() - 20_000)] },
+      'notifications.show': { shown: true },
+      'statusBar.update': {},
+    },
+    storage: seenAMinuteAgo as never,
+  })
+  const worker = await mountWorker(main, { host })
+  await worker.emit('workspace.changed', { context: ctx('w1') })
+  assert.equal(bar(host).at(-1).text, 'Design · Claude drawing 3/4')
+  host.respond('workspace.readContext', ctx('w2'))
+  await worker.emit('workspace.changed', { context: ctx('w2') })
+  const last = bar(host).at(-1)
+  assert.equal(last.text, 'Design')
+  assert.equal(last.tooltip, 'Open fishbone Design')
+  assert.equal(last.tone, 'neutral')
+  await worker.deactivate()
+})
+
+test('an agent finishing in another workspace leaves the item alone; finishing in the focused one updates it', async () => {
+  const a = makeRoot([])
+  const b = makeRoot([])
+  await initCanvas(a)
+  await initCanvas(b)
+  drawDesign(a, 'one', 'One', [true, true, false])
+  drawDesign(b, 'two', 'Two', [true, true, false])
+  resetWorkspaceCache()
+  const host = mockHost({
+    results: { ...workspaces({ w1: a, w2: b }), 'workspace.readContext': ctx('w1'), 'agents.list': { agents: [agentRow('working', Date.now() - 20_000)] }, 'notifications.show': { shown: true }, 'statusBar.update': {} },
+    storage: { 'inbox:w1': { baseline: Date.now() - 60_000, designs: {} }, 'inbox:w2': { baseline: Date.now() - 60_000, designs: {} } } as never,
+  })
+  const worker = await mountWorker(main, { host })
+  await worker.emit('workspace.changed', { context: ctx('w1') })
+  assert.equal(bar(host).at(-1).text, 'Design · Claude drawing 3/3')
+  const shown = bar(host).length
+  host.respond('agents.list', { agents: [agentRow('done', Date.now() - 1000)] })
+  await worker.emit('agent.status.changed', event('done', 'w2'))
+  assert.equal(bar(host).length, shown, 'w2 is not the focused workspace')
+  await worker.emit('agent.status.changed', event('done', 'w1'))
+  assert.notEqual(bar(host).at(-1).text, 'Design · Claude drawing 3/3', 'the finished run is not shown as running')
+  assert.equal(bar(host).length, shown + 1)
+  await worker.deactivate()
+})
+
+test('a workspace that was removed is no longer counted in the status bar item', async () => {
+  const used = makeRoot([])
+  await initCanvas(used)
+  drawDesign(used, 'onboarding', 'Onboarding flow', [true, true], file(comment(1)))
+  resetWorkspaceCache()
+  const host = mockHost({
+    results: { ...workspaces({ w1: used }), 'workspace.readContext': ctx('w1'), 'agents.list': { agents: [] }, 'notifications.show': { shown: true }, 'statusBar.update': {} },
+    storage: { 'inbox:w1': { baseline: Date.now() - 60_000, designs: { onboarding: { openedAt: Date.now() + 60_000 } } } } as never,
+  })
+  const worker = await mountWorker(main, { host })
+  await worker.emit('workspace.changed', { context: ctx('w1') })
+  assert.equal(bar(host).at(-1).text, 'Design · 1 to send')
+  host.respond('workspace.list', { workspaces: [], truncated: false })
+  await worker.emit('workspace.removed', { workspaceId: 'w1', workspaceListId: 'w1', kind: 'worktree', path: used })
+  assert.equal(bar(host).at(-1).text, 'Design')
+  assert.equal((await worker.request('dc.home', {})).workspaces.length, 0)
+  await worker.deactivate()
+})

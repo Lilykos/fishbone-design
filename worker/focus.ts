@@ -15,6 +15,7 @@ const memory = new Map<string, Focus>();
 export function bindFocus(storage: OwnedStorage | null): void {
   store = storage;
   memory.clear();
+  createdMemory.clear();
 }
 
 export function noteWork(ws: string, slug: string, now = Date.now()): void {
@@ -42,4 +43,49 @@ export async function workedOn(ws: string): Promise<Focus | null> {
   const focus = { slug: stored.slug, at: stored.at };
   memory.set(ws, focus);
   return focus;
+}
+
+// Designs the agent created in the workspace (seen drawing with placeholder boards), so the banner keeps saying
+// "drawing" until the run ends and "drew" after it, and not "revising" once every board exists. A request about the
+// design drops it: from then on the agent revises it. Kept in storage (key `created:<ws>`) so a restart doesn't forget.
+const CREATED_KEEP_MS = 6 * 3_600_000;
+const createdMemory = new Map<string, Record<string, number>>();
+
+async function loadCreated(ws: string, now: number): Promise<Record<string, number>> {
+  let known = createdMemory.get(ws);
+  if (!known) {
+    const stored = (await store?.get(`created:${ws}`).catch(() => null)) as Record<string, unknown> | null | undefined;
+    known = {};
+    for (const [slug, at] of Object.entries(stored && typeof stored === "object" ? stored : {})) if (typeof at === "number") known[slug] = at;
+    createdMemory.set(ws, known);
+  }
+  for (const [slug, at] of Object.entries(known)) if (now - at > CREATED_KEEP_MS) delete known[slug];
+  return known;
+}
+
+/** The slugs of the designs the agent created in `ws` and has not been asked about since. */
+export async function createdIn(ws: string, now = Date.now()): Promise<string[]> {
+  return Object.keys(await loadCreated(ws, now));
+}
+
+export async function noteCreated(ws: string, slug: string, now = Date.now()): Promise<void> {
+  const known = await loadCreated(ws, now);
+  if (known[slug] === undefined) void store?.set(`created:${ws}`, { ...known, [slug]: now } as never).catch(() => {});
+  known[slug] = now;
+}
+
+/** A request went out about `slug`: it is an existing design now, whoever drew it. */
+export async function dropCreated(ws: string, slug: string): Promise<void> {
+  const known = await loadCreated(ws, Date.now());
+  if (known[slug] === undefined) return;
+  delete known[slug];
+  void store?.set(`created:${ws}`, { ...known } as never).catch(() => {});
+}
+
+/** A workspace that no longer exists keeps nothing. */
+export function forgetWorkspace(ws: string): void {
+  memory.delete(ws);
+  createdMemory.delete(ws);
+  void store?.set(`focus:${ws}`, null as never).catch(() => {});
+  void store?.set(`created:${ws}`, null as never).catch(() => {});
 }

@@ -8,6 +8,10 @@
 `Lilykos/fishbone-design`. Designs now live in `fishbone-design/`; a canvas in `orcanvas/` or `design/` is
 renamed to it the first time it is opened. Load it as a new plugin; saved settings and panel preferences reset.
 
+- **Stop works from another workspace:** when the agent is in a workspace you are not looking at, Stop switches to that workspace first and then presses Escape. If Orca won't switch, the banner says "Couldn't stop the agent. Open <workspace> and try again".
+- **The panel catches up after a restart:** when the plugin's worker restarts, or the panel is shown or the window focused again, the panel loads again instead of keeping old numbers.
+- **The status bar item stays current:** it follows the focused workspace and the agent's status in every workspace, goes back to plain "Design" when that workspace doesn't use the canvas, and stops counting a workspace that was removed. It now also listens for workspaces being created and removed.
+- **"Drawing" for a new design:** a design the agent makes from nothing reads "drawing" until the run ends and "drew" after it, not "revising" and "revised". Designs that were there before the request still read "revising" and "revised".
 - **Stop stays available:** the agents fishbone Design started are remembered in the plugin's own storage, so Stop is still there after the plugin restarts and when a later request goes to the same agent. Agents you started yourself still get no Stop.
 - **The banner names the right design:** after an agent finishes it names the design it just worked on (drew, revised, resolved comments), not the newest one in Needs you. A design left half drawn after Stop shows in Needs you as "Not finished", and the banner says the agent was stopped while drawing it.
 - **Settings menu keys and focus ring:** the gear menu takes focus however it was opened, arrows, Home, End, Enter and Escape work from anywhere in the panel, and the focused row has a clear ring.
