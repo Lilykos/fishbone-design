@@ -38,6 +38,8 @@ const en = {
   "tools": "Tools",
   "headerChip": "{{artboards}} · {{kind}}",
   "sendTo": "Send {{count}} to {{agent}}",
+  "sendPick_one": "Send {{count}} comment…",
+  "sendPick_other": "Send {{count}} comments…",
   "sendToBusy": "Send {{count}} to {{agent}} anyway",
   "sendMenu": "Choose who gets this",
   "sendMenuSheet": "Choose in the next step",

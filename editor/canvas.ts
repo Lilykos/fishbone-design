@@ -92,7 +92,7 @@ export interface CanvasApi {
   /** Sends a message to the design's agent (Orca: a request file and one line in its terminal). */
   sendToAgent(text: string, kind?: RequestKind, onConfirm?: () => void, summary?: string, terminalId?: string): Promise<void>;
   /** The agents the Send button's menu offers (the send sheet's own list); null where the host cannot say. */
-  sendAgents?(): Promise<{ rows: AgentRow[]; preferred: string | null } | null>;
+  sendAgents?(): Promise<{ rows: AgentRow[]; preferred: string | null; nativePicker?: boolean } | null>;
   /** Where a new design would go, for the New design card; null when it is not known. */
   sendTarget?(): Promise<string | null>;
   /** Opens the design's design.json in an editor tab; absent where the host cannot. */
@@ -1546,12 +1546,16 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const count = pending().length;
     const running = agentStatus === "running" || agentStatus === "initializing";
     const name = agentName();
+    // No agent is known yet: the native picker opens next, so the label says so instead of naming one.
+    const asking = pickFirst && !running && !chosenAgent && !sheetPicks;
     sendLabel.textContent = sending && sendConfirmed
       ? t("sending")
       : sentFlash
         ? t("sentDone")
         : count
-          ? t(running ? "sendToBusy" : "sendTo", { count: String(count), agent: sendAgentName() })
+          ? asking
+            ? t(count === 1 ? "sendPick_one" : "sendPick_other", { count: String(count) })
+            : t(running ? "sendToBusy" : "sendTo", { count: String(count), agent: sendAgentName() })
           : t("sendNone");
     // An unreadable design has nothing to send; the error card offers the fix.
     sideFoot.hidden = !!design && !design.manifest;
@@ -1573,8 +1577,26 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     renderTweakButtons();
   }
 
+  /** Reads whether the Send button must say it will ask for an agent; the label follows once it is known. */
+  async function refreshAgentChoice(): Promise<void> {
+    let found: Awaited<ReturnType<NonNullable<typeof api.sendAgents>>> = null;
+    try {
+      found = (await api.sendAgents?.()) ?? null;
+    } catch {
+      // Without the list the label keeps the agent's name.
+    }
+    if (destroyed) return;
+    const nextPick = found?.nativePicker === true;
+    const nextSheet = found ? sheetModel(found.rows, found.preferred).selected !== null : false;
+    if (nextPick === pickFirst && nextSheet === sheetPicks) return;
+    pickFirst = nextPick;
+    sheetPicks = nextSheet;
+    renderSide();
+  }
+
   function refreshComments(): void {
     renderSide();
+    void refreshAgentChoice();
     if (slug) loadRounds(slug);
     sendPins();
     if (popover?.state.kind === "existing" && !comments.some((comment) => popover?.state.kind === "existing" && comment.id === popover.state.id)) {
@@ -3166,6 +3188,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   /** The agent picked beside the Send button (null: the send sheet asks), with its name for the label. */
   let chosenAgent: string | null = null;
   let chosenName: string | null = null;
+  /** Orca's native agent picker is offered, and the send sheet has no agent chosen yet (so Send asks first). */
+  let pickFirst = false;
+  /** The send sheet's own pick, read when the list is refreshed: a running agent or a single one counts as chosen. */
+  let sheetPicks = false;
 
   interface PopupEntry {
     label: string;

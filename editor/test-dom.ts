@@ -113,6 +113,8 @@ export interface FakeState {
   tweakValues: Record<string, string | number | boolean>
   /** Set to put the design in an error state: its manifest is unreadable. */
   error: string | null
+  /** Whether Orca offers its native agent picker (the Send button then asks for the agent first). */
+  nativePicker: boolean
   designs: DesignList['designs']
   version: number
   /** What `opened` answers (the state just before the design was opened); nothing changed when not set. */
@@ -157,6 +159,7 @@ export function makeFake(overrides: Partial<FakeState> = {}): Fake {
     tweaks: TWEAKS,
     tweakValues: {},
     error: null,
+    nativePicker: false,
     designs: [],
     version: 1,
     ...overrides,
@@ -240,6 +243,7 @@ export function makeFake(overrides: Partial<FakeState> = {}): Fake {
         { terminalId: 't2', title: 'Reviewer', agent: 'claude', state: 'working', sessionId: 's2' },
       ],
       preferred: null,
+      nativePicker: state.nativePicker,
     }),
     startDesign: async (brief, kind) => record('startDesign', brief, kind),
     sendTarget: async () => 'New Claude in Playground',

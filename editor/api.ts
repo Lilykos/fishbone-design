@@ -41,7 +41,7 @@ export interface ApiHooks {
   /** Where a new design would go ("New Claude in <workspace>"), by the same agent choice as the send sheet. */
   target?(): Promise<string | null>;
   /** The agents a request could go to, as the send sheet lists them (for the Send button's menu). */
-  agents?(): Promise<{ rows: AgentRow[]; preferred: string | null }>;
+  agents?(): Promise<{ rows: AgentRow[]; preferred: string | null; nativePicker?: boolean }>;
   /** Saves a file the person exported. */
   saveFile?(fileName: string, bytes: Uint8Array): Promise<void>;
   pickZip?(): Promise<Blob | null>;

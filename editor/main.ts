@@ -105,8 +105,12 @@ async function boot(): Promise<void> {
       return newDesignTarget(rows, workspaceName ?? null, defaultAgent);
     },
     async agents() {
-      const { rows, preferred } = (await request("dc.agents", { ws, ...(currentSlug ? { slug: currentSlug } : {}) })) as { rows: AgentRow[]; preferred: string | null };
-      return { rows, preferred };
+      const { rows, preferred, nativePicker } = (await request("dc.agents", { ws, ...(currentSlug ? { slug: currentSlug } : {}) })) as {
+        rows: AgentRow[];
+        preferred: string | null;
+        nativePicker?: boolean;
+      };
+      return { rows, preferred, nativePicker: nativePicker === true };
     },
     async confirm(req: SendRequest, onConfirm?: () => void) {
       const { rows, preferred, nativePicker } = (await request("dc.agents", { ws, ...(req.slug ? { slug: req.slug } : {}) })) as {
