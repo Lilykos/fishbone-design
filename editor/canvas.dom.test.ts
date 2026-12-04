@@ -740,6 +740,7 @@ test('a label press that only clicks does not glide before a second press can la
 test('a single click on a board at overview zoom leaves the view unchanged and only rings the board (S1)', async () => {
   const c = await mount({ artboards: phones(30) })
   await c.settle(100)
+  await loadAll(c)
   press(c, c.root, '0')
   await c.settle(400)
   assert.ok(parseInt(zoom(c)!, 10) < 25, `overview zoom ${zoom(c)}`)
@@ -803,6 +804,7 @@ function spyZoom(c: Mounted, id: string) {
 test('a phone at 100% on a wide editor keeps text editing; at fit zoom on 19 boards a double-click opens it (R1)', async () => {
   const c = await mount({ artboards: phones(19) })
   await c.settle(100)
+  await loadAll(c)
   const got = spyZoom(c, 'p3')
   fromPage(c, 'p3', { type: 'ready', height: 600 })
   assert.equal(got.at(-1)!.open, true, 'a thumbnail opens')
@@ -1255,9 +1257,23 @@ async function later<T>(ms: number, run: () => Promise<T>): Promise<T> {
   }
 }
 
+/** Has every page that is running report ready, again and again until no new one starts (the pages do not run here). */
+async function loadAll(c: Mounted) {
+  const told = new Set<string>()
+  for (let round = 0; round < 12; round++) {
+    const fresh = aliveIds(c).filter((id) => !told.has(id))
+    if (!fresh.length) return
+    for (const id of fresh) {
+      told.add(id)
+      fromPage(c, id, { type: 'ready', height: 900 })
+    }
+    await c.settle(20)
+  }
+}
 /** Fit, then 100% and the camera at the top-left board, once the pages Fit had running have been let go. */
 async function atTopLeft(c: Mounted) {
   await c.settle(100)
+  await loadAll(c)
   press(c, c.root, '1')
   await c.settle(400)
   panTo(c, 'b0')
@@ -1265,6 +1281,7 @@ async function atTopLeft(c: Mounted) {
     pan(c, 0, 0)
     await c.settle(100)
   })
+  await loadAll(c)
 }
 test('a small design is drawn whole: every page runs and none is a placeholder', async () => {
   const c = await mount()
@@ -1350,10 +1367,74 @@ test('a page that comes back after being dropped runs again, once', async () => 
   assert.equal(c.$$('[data-board="b0"] .dc-board-idle').length, 0)
 })
 
-test('with every page on screen, as at Fit, they all run', async () => {
+test('a design of 6 boards or fewer starts every page at once', async () => {
+  const c = await mount({ ...twenty(), artboards: twenty().artboards!.slice(0, 6) })
+  await c.settle(100)
+  assert.equal(frames(c), 6)
+})
+
+test('with every page on screen, as at Fit, they start 4 at a time, nearest the centre first', async () => {
   const c = await mount(twenty())
   await c.settle(100)
-  press(c, c.root, '0')
+  assert.equal(zoom(c), '13%')
+  const first = aliveIds(c)
+  assert.equal(first.length, 4)
+  assert.equal(c.$$('.dc-board-idle').length, 16, 'the others wait as sheets')
+  // The centre of the view is the centre of the design: the four that started are nearer it than any that waits.
+  const world = c.$('.dc-world')!.style.transform
+  const at = /translate\(([-\d.]+)px, ([-\d.]+)px\) scale\(([-\d.]+)\)/.exec(world)!
+  const centre = { x: (600 - Number(at[1])) / Number(at[3]), y: (400 - Number(at[2])) / Number(at[3]) }
+  const away = (id: string) => {
+    const w = c.$(`[data-board="${id}"]`)!
+    return Math.hypot(parseFloat(w.style.left) + 720 - centre.x, parseFloat(w.style.top) + 450 - centre.y)
+  }
+  const farthest = Math.max(...first.map(away))
+  const nearestWaiting = Math.min(...c.$$('.dc-board-idle').map((n) => away(n.parentElement!.dataset.board!)))
+  assert.ok(farthest <= nearestWaiting, `started ${farthest.toFixed(0)} away, waiting ${nearestWaiting.toFixed(0)} away`)
+  // Loaded pages make room: four more start.
+  await loadAll(c)
+  assert.equal(frames(c), 20, 'in the end every page runs')
+})
+
+test('a page that has not loaded after a short while no longer holds up the others', async () => {
+  const c = await mount(twenty())
+  await c.settle(100)
+  assert.equal(frames(c), 4)
+  // None of the four ever says ready.
+  await later(3_000, async () => {
+    pan(c, 0, 0)
+    await c.settle(100)
+  })
+  assert.equal(frames(c), 8, 'the next four started')
+})
+
+test('a page that loads makes room for the next one at once', async () => {
+  const c = await mount(twenty())
+  await c.settle(100)
+  const [one] = aliveIds(c)
+  fromPage(c, one!, { type: 'ready', height: 900 })
+  await c.settle(50)
+  assert.equal(frames(c), 5)
+})
+
+test('the queue follows the view: panning to a corner starts the pages nearest it first', async () => {
+  const c = await mount(twenty())
+  await c.settle(100)
+  press(c, c.root, '1')
+  await c.settle(100)
+  await later(3_000, async () => {
+    panTo(c, 'b19')
+    await c.settle(100)
+  })
+  assert.ok(alive(c, 'b19'), `b19 is next in line once the view is there: ${aliveIds(c)}`)
+})
+
+test('a board the person works in jumps the queue', async () => {
+  const c = await mount({ ...twenty(), comments: [makeComment(1, 'pending', 'Tighten this', 'b19')] })
+  await c.settle(100)
+  assert.ok(idle(c, 'b19'), 'b19 waits its turn')
+  click(c.$$('.dc-item')[0]!)
   await c.settle(400)
-  assert.equal(frames(c), 20)
+  assert.ok(popoverNode(c))
+  assert.ok(alive(c, 'b19'), 'the board with the open comment started at once')
 })
