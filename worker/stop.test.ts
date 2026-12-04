@@ -95,8 +95,8 @@ test('the status the worker pushes says canStop is true for an owned Claude on a
   resetWorkspaceCache()
   const root = makeRoot(['minimal'])
   await initCanvas(root)
-  markOwned('ours')
   const host = mockHost({
+    storage: { owned: { ours: { ws: 'w1', at: Date.now() } } } as never,
     results: {
       ...workspaces({ w1: root }),
       'workspace.readContext': { workspaceId: 'w1', branch: 'main', displayName: 'x', terminals: [] },

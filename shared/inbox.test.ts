@@ -197,3 +197,38 @@ test('without request files, comments sent close together are one round', () => 
 test('no comments, no rounds', () => {
   assert.deepEqual(groupRounds([], []), { notSent: [], rounds: [] })
 })
+
+test('the review banner names the design the agent last worked on, not the newest one in Needs you', () => {
+  const designs = [design('travel', 'Travel blog', { isNew: true, changedArtboards: ['a'] }, 900), design('ember', 'Ember', { resolved: 2 }, 100)]
+  const done = (focus: string | null) => bannerFor({ agent: agent('done'), drawing: null, focus, designs }, say)
+  assert.equal(done('ember').text, 'Claude resolved 2 of your comments on Ember.')
+  assert.equal(done('ember').slug, 'ember')
+  assert.equal(done('travel').text, 'Claude drew Travel blog.')
+  assert.equal(done(null).text, 'Claude changed 2 designs since you last looked.', 'with no focus the old rule holds')
+  assert.equal(done('gone').text, 'Claude changed 2 designs since you last looked.', 'a focus that no longer needs the person is ignored')
+  assert.equal(done('ember').short, 'Design · 2 to review')
+})
+
+test('the banner uses the right verb for the focused design', () => {
+  const say1 = (over: Partial<DesignState['reasons']>) => bannerFor({ agent: agent('idle'), drawing: null, focus: 'x', designs: [design('x', 'X', over, 5), design('y', 'Y', { resolved: 1 }, 9)] }, say).text
+  assert.equal(say1({ changedArtboards: ['a'] }), 'Claude revised X.')
+  assert.equal(say1({ changedArtboards: ['a'], resolved: 1 }), 'Claude revised X and resolved 1 of your comments.')
+  assert.equal(say1({ resolved: 3 }), 'Claude resolved 3 of your comments on X.')
+})
+
+test('a design left half drawn is in Needs you, and the banner says the agent was stopped while drawing it', () => {
+  const half = { unfinished: { done: 2, total: 5 } }
+  assert.equal(stateOf(reasons(half), false), 'needs-you')
+  assert.equal(stateOf(reasons(half), true), 'working')
+  const designs = [design('travel', 'Travel blog', { changedArtboards: ['a'] }, 900), design('savor', 'Savor — Recipe Studio', { ...half, isNew: true, changedArtboards: ['a'] }, 100)]
+  const banner = bannerFor({ agent: agent('done', 'Codex'), drawing: null, focus: 'savor', designs }, say)
+  assert.equal(banner.text, 'Codex was stopped while drawing Savor — Recipe Studio.')
+  assert.equal(banner.kind, 'review')
+  assert.equal(banner.slug, 'savor')
+})
+
+test('an old half-drawn design is not what the banner talks about when the agent worked on another', () => {
+  const designs = [design('old', 'Old', { unfinished: { done: 1, total: 3 }, changedArtboards: ['a'] }, 900), design('new', 'New', { resolved: 1 }, 100)]
+  assert.equal(bannerFor({ agent: agent('idle'), drawing: null, focus: 'new', designs }, say).text, 'Claude resolved 1 of your comments on New.')
+  assert.equal(bannerFor({ agent: agent('idle'), drawing: null, focus: null, designs }, say).text, 'Claude resolved 1 of your comments on New.')
+})

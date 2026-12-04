@@ -8,6 +8,8 @@
 `Lilykos/fishbone-design`. Designs now live in `fishbone-design/`; a canvas in `orcanvas/` or `design/` is
 renamed to it the first time it is opened. Load it as a new plugin; saved settings and panel preferences reset.
 
+- **Stop stays available:** the agents fishbone Design started are remembered in the plugin's own storage, so Stop is still there after the plugin restarts and when a later request goes to the same agent. Agents you started yourself still get no Stop.
+- **The banner names the right design:** after an agent finishes it names the design it just worked on (drew, revised, resolved comments), not the newest one in Needs you. A design left half drawn after Stop shows in Needs you as "Not finished", and the banner says the agent was stopped while drawing it.
 - **Stop in the drawing banner:** when fishbone Design started a Claude or Codex agent, the banner has a Stop button that ends the agent's turn (it presses Escape in the agent's terminal); the agent's session stays, so you can tell it to carry on. Hidden for agents you started yourself and for other agents.
 - **Large designs stay smooth:** only artboards on screen, or within one screen of it, run their page; the others show an
   empty sheet with their label and come alive as you pan or zoom towards them. When the whole design is on screen its pages start four at a time,
