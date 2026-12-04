@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { RUNTIME_SOURCE } from './runtime.ts'
+import { buildPreviewSrcdoc, buildSrcdoc, PREVIEW_CSP, RUNTIME_SOURCE } from './runtime.ts'
 import { FAN_OUT_PINS_SRC, JOIN_TEXTS_SRC, PIN_POSITION_SRC } from './runtime-helpers.ts'
 
 // The helpers run inside the artboard iframe as plain JS source; test that exact source.
@@ -69,4 +69,25 @@ test('a tweak chip on the page names the tweak, not the CSS property it sets', (
 test('the tweak highlight is an outline only: no fill over the element', () => {
   const rule = /\.tw\{position[^}]*\}/.exec(RUNTIME_SOURCE)![0]
   assert.ok(/background:transparent/.test(rule), rule)
+})
+
+test('a preview has the policy in its head, the runtime nowhere, and no scrolling', () => {
+  const page = '<!doctype html><html><head><title>Cart</title></head><body><p>Total 4</p></body></html>'
+  const preview = buildPreviewSrcdoc(page)
+  assert.ok(preview.startsWith('<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="' + PREVIEW_CSP + '">'))
+  assert.ok(preview.includes('html,body{overflow:hidden!important}'))
+  assert.ok(!preview.includes(RUNTIME_SOURCE.slice(0, 40)), 'the runtime does not run in a preview')
+  assert.ok(preview.includes('<p>Total 4</p>'))
+  assert.equal(buildPreviewSrcdoc('<p>Bare</p>').startsWith('<head><meta http-equiv="Content-Security-Policy"'), true, 'a page with no head gets one')
+})
+
+test('a preview allows no script and no network, and a design page keeps its own scripts out of reach', () => {
+  const directives = new Map(PREVIEW_CSP.split(';').map((d) => { const [name, ...values] = d.trim().split(' '); return [name!, values] as const; }))
+  assert.deepEqual(directives.get('default-src'), ["'none'"])
+  assert.equal(directives.has('script-src'), false, 'no script source is allowed')
+  assert.deepEqual(directives.get('connect-src'), ["'none'"])
+  const withScript = buildPreviewSrcdoc('<html><head></head><body><script>document.write(1)</script></body></html>')
+  assert.equal(withScript.split('<script').length - 1, 1, 'only the page\'s own script is there, and the policy stops it')
+  // The design's own policy is unchanged: the canvas still allows its runtime.
+  assert.ok(buildSrcdoc('<html><head></head></html>').includes("script-src 'unsafe-inline' 'unsafe-eval'"))
 })
