@@ -49,9 +49,9 @@ button { cursor: pointer; }
 .banner.needs { --fb-tone: var(--fb-warning); }
 .banner.live { --fb-tone: var(--fb-info); }
 .banner.needs, .banner.live { background: color-mix(in srgb, var(--fb-tone) 14%, var(--fb-bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fb-tone) 32%, transparent); }
-.banner .who { display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 18px; color: var(--fb-fg-muted); }
+.banner .who { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; font-size: 12px; line-height: 18px; color: var(--fb-fg-muted); }
 .banner.needs .who, .banner.live .who { color: color-mix(in srgb, var(--fb-tone) 50%, var(--fb-fg)); }
-.banner .who .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.banner .who .text { flex: 1 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .banner .who .text.marked { display: inline-flex; align-items: center; gap: 6px; }
 .banner .who .side { flex: none; }
 .banner.live .who > .spin { color: var(--fb-info-ink); }
@@ -153,8 +153,8 @@ button { cursor: pointer; }
 .hello h2 { margin: 0 0 4px; font-size: 14px; line-height: 20px; font-weight: 600; }
 .hello p { margin: 0; color: var(--fb-fg-muted); }
 .steps { margin: 12px 0 0; padding: 0; list-style: none; }
-.steps li { display: flex; align-items: center; gap: 8px; min-height: 26px; font-size: 12px; line-height: 18px; color: var(--fb-fg-muted); }
-.steps i { width: 18px; height: 18px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--fb-surface-2); color: var(--fb-fg); font-size: 11px; font-weight: 600; font-style: normal; }
+.steps li { position: relative; min-height: 26px; padding: 4px 0 4px 26px; font-size: 12px; line-height: 18px; color: var(--fb-fg-muted); }
+.steps i { position: absolute; left: 0; top: 4px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; background: var(--fb-surface-2); color: var(--fb-fg); font-size: 11px; font-weight: 600; font-style: normal; }
 .steps b { color: var(--fb-fg); font-weight: 500; }
 .back { display: inline-flex; align-items: center; gap: 4px; height: 28px; margin: 0 12px; padding: 0 8px 0 4px; border: 0; border-radius: 6px; background: none; color: var(--fb-fg-muted); font-size: 12px; }
 .back:hover { color: var(--fb-fg); background: var(--fb-surface-1); }
@@ -173,7 +173,7 @@ button { cursor: pointer; }
 .kind:has(input:focus-visible) { outline: 2px solid Highlight; outline-offset: 2px; }
 .kind.wide { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 8px; }
 .kind.wide b { display: inline; }
-.gorow { display: flex; align-items: center; gap: 8px; margin: 14px 12px 0; }
+.gorow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 12px 0; }
 .gorow .lead { font-size: 12px; color: var(--fb-fg-muted); }
 .gorow .sp { flex: 1; }
 .agent { position: relative; display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 28px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--fb-border); font-size: 12px; }

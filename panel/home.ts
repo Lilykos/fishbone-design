@@ -248,6 +248,8 @@ function paintBanner(): void {
   );
 }
 
+/** A reason as a sentence: capital first, full stop last. */
+const sentence = (text: string): string => (text ? text.charAt(0).toUpperCase() + text.slice(1) + (/[.?!]$/.test(text) ? "" : ".") : text);
 const fail = (error: unknown): void => void (notice.textContent = describeFailure(error));
 async function openFromBanner(slug: string): Promise<void> {
   const design = designsHere().find((candidate) => candidate.slug === slug);
@@ -445,7 +447,7 @@ async function loadHome(): Promise<void> {
     home = await request("dc.home", {});
   } catch (error) {
     loadNote.dataset.tone = loadedAt !== null ? "warning" : "danger";
-    loadText.textContent = loadedAt !== null ? t("panelStale", { time: new Intl.DateTimeFormat("en", { hour: "numeric", minute: "2-digit" }).format(loadedAt) }) : t("panelLoadFailed", { error: describeFailure(error) });
+    loadText.textContent = loadedAt !== null ? t("panelStale", { time: new Intl.DateTimeFormat("en", { hour: "numeric", minute: "2-digit" }).format(loadedAt) }) : t("panelLoadFailed", { error: sentence(describeFailure(error)) });
     loadNote.hidden = false;
     return;
   }
