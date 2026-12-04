@@ -8,6 +8,10 @@
 `Lilykos/fishbone-design`. Designs now live in `fishbone-design/`; a canvas in `orcanvas/` or `design/` is
 renamed to it the first time it is opened. Load it as a new plugin; saved settings and panel preferences reset.
 
+- **Settings menu keys and focus ring:** the gear menu takes focus however it was opened, arrows, Home, End, Enter and Escape work from anywhere in the panel, and the focused row has a clear ring.
+- **Running agent stays current:** the New design screen asks for the running agents again when agents or terminals change and when it opens; if the chosen agent is gone, it falls back to a new agent and the choice can be changed.
+- **Agents are named by kind:** "Claude" or "Codex" instead of the terminal's long title, in the Send button, the working note, the resolved-by line and the Send menu (which adds a short terminal id).
+- **Narrow panels:** at about 220 px the row's Send button shrinks to its icon so the title has room; the Send button on the canvas stays on one line and the Review button in the comments header is no longer cut off.
 - **Stop in the drawing banner:** when fishbone Design started a Claude or Codex agent, the banner has a Stop button that ends the agent's turn (it presses Escape in the agent's terminal); the agent's session stays, so you can tell it to carry on. Hidden for agents you started yourself and for other agents.
 - **Large designs stay smooth:** only artboards on screen, or within one screen of it, run their page; the others show an
   empty sheet with their label and come alive as you pan or zoom towards them. When the whole design is on screen its pages start four at a time,
