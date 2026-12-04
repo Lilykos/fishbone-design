@@ -83,7 +83,7 @@ test('a review says when the agent finished: when the design last changed, or wh
   assert.equal(banner(home)!.querySelector('.who .text')!.textContent, 'Claude finished 2m ago')
 })
 
-test('while the agent draws, the banner is the checklist of artboards, with Watch on canvas and no Stop', async () => {
+test('while the agent draws, the banner is the checklist of artboards, with Watch on canvas and no Stop unless Orca can stop it', async () => {
   const home = await panel()
   const checkout = design('checkout', 'Checkout flow', 0, stateOf({}, true))
   home.state.designs = [home.state.designs[0]!, home.state.designs[1]!, checkout, home.state.designs[3]!]
@@ -101,7 +101,7 @@ test('while the agent draws, the banner is the checklist of artboards, with Watc
     ['Confirmation', ''],
   ])
   assert.equal(card.querySelector('.tl li.done')!.getAttribute('aria-label'), 'Cart summary, done')
-  assert.equal(button(home, 'Stop'), undefined, 'a plugin cannot stop an agent')
+  assert.equal(button(home, 'Stop'), undefined, 'no Stop when the worker did not say it can')
   button(home, 'Watch on canvas')!.click()
   await home.dom.settle()
   assert.deepEqual(home.requests.filter((r) => r.name === 'dc.open').at(-1)!.input, { ws: 'w1', slug: 'checkout' })
@@ -227,4 +227,60 @@ test('a narrow panel hides the previews, and reduced motion takes the fade away'
   const css = [...home.dom.document.querySelectorAll('style')].map((style) => style.textContent).join('\n')
   assert.match(css, /@container \(max-width: 240px\) \{ \.tl \.bthumb \{ display: none; \} \}/)
   assert.match(css, /prefers-reduced-motion: reduce[\s\S]*\.tl \.bthumb iframe \{ transition: none; \}/)
+})
+
+// ---- Stop ----
+const live: Banner = { kind: 'drawing', tone: 'live', text: 'Claude is drawing Checkout flow · 3 of 4', short: 'Claude drawing 3/4', slug: 'checkout', round: null }
+const drawingStatus = (home: Home, canStop?: boolean) => statusFor('w1', home.state.designs, { agent: agent('working', Date.now() - 90_000), drawing: drawing(), banner: live, canStop })
+
+test('Stop is hidden when the worker says it cannot work (older Orca, or an agent the plugin did not start)', async () => {
+  const home = await panel()
+  await home.pushStatus(drawingStatus(home, false))
+  assert.equal(button(home, 'Stop'), undefined)
+  assert.equal(button(home, 'Watch on canvas')!.disabled, false)
+  assert.equal(home.$$('.bannerhost button[disabled]').length, 0, 'no disabled stand-in either')
+})
+
+test('Stop is a button after Watch on canvas when the worker says it can work, and asks the worker to stop this workspace', async () => {
+  const home = await panel()
+  await home.pushStatus(drawingStatus(home, true))
+  const labels = home.$$('.bannerhost .acts button').map((b) => b.textContent!.trim())
+  assert.deepEqual(labels, ['Watch on canvas', 'Stop'])
+  button(home, 'Stop')!.click()
+  await home.dom.settle()
+  assert.deepEqual(home.requests.filter((r) => r.name === 'dc.stop'), [{ name: 'dc.stop', input: { ws: 'w1' } }])
+  // Pending: the label changes, it announces itself as busy, and pressing again sends nothing more.
+  const pending = button(home, 'Stopping…')!
+  assert.equal(pending.getAttribute('aria-disabled'), 'true')
+  pending.click()
+  await home.dom.settle()
+  assert.equal(home.requests.filter((r) => r.name === 'dc.stop').length, 1)
+  // The banner changes when the agent reports it stopped.
+  await home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('done', Date.now()), banner: { ...review, text: 'Claude stopped while drawing Checkout flow.', round: 9 } }))
+  assert.equal(banner(home)!.className, 'banner needs')
+  assert.equal(button(home, 'Stopping…'), undefined)
+})
+
+test('when Stop fails the banner stays, says so, and the button comes back', async () => {
+  const home = await panel()
+  home.state.failing = ['dc.stop']
+  await home.pushStatus(drawingStatus(home, true))
+  button(home, 'Stop')!.click()
+  await home.dom.settle()
+  assert.equal(banner(home)!.className, 'banner live')
+  const message = banner(home)!.querySelector('.stopfail')!
+  assert.equal(message.textContent, "Couldn't stop the agent. Try again")
+  assert.equal(message.getAttribute('role'), 'alert')
+  assert.ok(button(home, 'Stop'), 'it can be tried again')
+  // The same when Orca answers that nothing was interrupted.
+  home.state.failing = []
+  home.state.stopped = false
+  button(home, 'Stop')!.click()
+  await home.dom.settle()
+  assert.equal(banner(home)!.querySelector('.stopfail')!.textContent, "Couldn't stop the agent. Try again")
+  // A try that works clears the message.
+  home.state.stopped = true
+  button(home, 'Stop')!.click()
+  await home.dom.settle()
+  assert.equal(banner(home)!.querySelector('.stopfail'), null)
 })

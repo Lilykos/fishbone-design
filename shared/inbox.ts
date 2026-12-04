@@ -246,6 +246,8 @@ export interface WorkspaceStatus {
     working: number;
   };
   banner: Banner;
+  /** True when Stop can work: Orca has agent.interrupt and the agent runs in a terminal this plugin opened. Absent on older workers. */
+  canStop?: boolean;
   /** The agent that last drew or revised a design here ("Claude"), from the recorded request; "" when unknown. Names it when none is running. */
   drewBy?: string;
   /** Every design's state, so a panel can re-sort its sections on a `dc.status` push without asking for the list again. */

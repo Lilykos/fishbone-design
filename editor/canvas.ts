@@ -182,6 +182,8 @@ interface Board {
   idle: HTMLDivElement | null;
   /** Since when the artboard has been out of range with its frame still mounted; null while in range. */
   offSince: number | null;
+  /** When its page last started loading (the clock `LOAD_SLOT_MS` counts from). */
+  loadStartedAt: number;
   error: HTMLDivElement | null;
   /** The fixed height, else the page's own height once it reports it. */
   height: number;
@@ -243,6 +245,12 @@ const digits = (n: number): string => String(n).replace(/\B(?=(\d{3})+(?!\d))/g,
 const MOUNT_MARGIN = 1;
 /** A page that has been out of that range this long is unmounted (panning back and forth does not reload it). */
 const UNMOUNT_AFTER_MS = 20_000;
+/** A design of more boards than this starts its pages a few at a time; a smaller one starts them all at once. */
+const STAGGER_ABOVE = 6;
+/** At most this many pages are loading at once. */
+const LOAD_BATCH = 4;
+/** A page still loading after this long no longer holds its place in the batch, so one slow page cannot stall the rest. */
+const LOAD_SLOT_MS = 2000;
 /** A page that has not reported ready after this long is marked not responding. */
 const STALL_MS = 8000;
 /** Below this many screen px an artboard's label shows only its number. */
@@ -1253,6 +1261,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       board.wrap.append(frame);
     }
     board.ready = false;
+    board.loadStartedAt = Date.now();
     board.frame.srcdoc = buildSrcdoc(board.view.html);
     watchStall(board);
     markLoad(board);
@@ -1301,22 +1310,44 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const range = worldRange(view, size.width, size.height, MOUNT_MARGIN);
     const now = Date.now();
     let soonest: number | null = null;
+    const soon = (ms: number) => void (soonest = soonest === null ? ms : Math.min(soonest, ms));
+    /** Boards that want a page and have none yet. */
+    const waiting: Board[] = [];
+    let loading = 0;
     for (const board of boards.values()) {
       if (board.view.html === null) continue;
       const near = !!board.placed && (!range || overlaps(board.placed, range));
       if (near || inUse(board)) {
         board.offSince = null;
-        if (!board.frame && board.placed) loadFrame(board, true);
+        if (!board.frame) {
+          if (board.placed) waiting.push(board);
+        } else if (!board.ready && !board.stalled && now - board.loadStartedAt < LOAD_SLOT_MS) {
+          loading++;
+          soon(LOAD_SLOT_MS - (now - board.loadStartedAt));
+        }
         continue;
       }
       if (!board.frame) continue;
       board.offSince ??= now;
       const left = UNMOUNT_AFTER_MS - (now - board.offSince);
       if (left > 0) {
-        soonest = soonest === null ? left : Math.min(soonest, left);
+        soon(left);
         continue;
       }
       unmountFrame(board);
+    }
+    // Pages start a few at a time, nearest the centre of the view first; what the person is working in goes first and at once.
+    // A small design has nothing to queue.
+    const staggered = boards.size > STAGGER_ABOVE;
+    const cx = (size.width / 2 - view.x) / view.zoom;
+    const cy = (size.height / 2 - view.y) / view.zoom;
+    const away = (board: Board) => (board.placed ? Math.hypot(board.placed.x + board.placed.width / 2 - cx, board.placed.y + board.placed.height / 2 - cy) : Infinity);
+    waiting.sort((a, b) => Number(inUse(b)) - Number(inUse(a)) || away(a) - away(b));
+    for (const board of waiting) {
+      if (staggered && !inUse(board) && loading >= LOAD_BATCH) break;
+      loadFrame(board, true);
+      loading++;
+      soon(LOAD_SLOT_MS);
     }
     if (unmountTimer) clearTimeout(unmountTimer);
     unmountTimer = soonest === null ? null : setTimeout(queueMounts, soonest + 20);
@@ -1349,6 +1380,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       frame: null,
       idle: null,
       offSince: null,
+      loadStartedAt: 0,
       error: null,
       height: artboard.height ?? DEFAULT_PAGE_HEIGHT,
       ready: false,
@@ -1757,6 +1789,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     renderPopover();
     sendPins();
     renderSide();
+    queueMounts();
   }
 
   function positionPopover(): void {
@@ -4000,6 +4033,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         board.ready = true;
         stopStall(board);
         markLoad(board);
+        // A place in the batch is free: the next page in line starts.
+        queueMounts();
         labelAll();
         post(board, { type: "mode", mode });
         post(board, { type: "guides", on: guides });
@@ -4055,6 +4090,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         break;
       case "editing":
         board.editing = message.on;
+        queueMounts();
         break;
       case "tweak-uses":
         board.tweakCounts = message.counts;
@@ -4074,6 +4110,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       }
       case "selected":
         selectedBoardId = board.view.id;
+        queueMounts();
         // One selection across all boards: the others drop theirs.
         for (const other of boards.values()) if (other !== board && other.ready) post(other, { type: "clear-selection" });
         break;

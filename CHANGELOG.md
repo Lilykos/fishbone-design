@@ -8,8 +8,10 @@
 `Lilykos/fishbone-design`. Designs now live in `fishbone-design/`; a canvas in `orcanvas/` or `design/` is
 renamed to it the first time it is opened. Load it as a new plugin; saved settings and panel preferences reset.
 
+- **Stop in the drawing banner:** when Orca can interrupt agents (a newer Orca) and fishbone Design started the agent, the banner has a Stop button that ends the agent's turn; the agent's session stays, so you can tell it to carry on. Hidden on today's Orca and for agents you started yourself.
 - **Large designs stay smooth:** only artboards on screen, or within one screen of it, run their page; the others show an
-  empty sheet with their label and come alive as you pan or zoom towards them. A page you are working in is never dropped.
+  empty sheet with their label and come alive as you pan or zoom towards them. When the whole design is on screen its pages start four at a time,
+  nearest the centre first. A page you are working in is never dropped and starts at once.
 - **Settings:** nine settings under Settings › Plugins › fishbone Design (new capability `settings:own`).
 - **Agent status and the banner sentence:** each workspace's agent state, the design being drawn (artboard by
   artboard), which designs need you, and one sentence for the panel banner, the status bar and notifications.

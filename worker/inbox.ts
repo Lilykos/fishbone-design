@@ -26,6 +26,7 @@ import {
 import { readSettings } from "../shared/settings";
 import type { DesignSummary } from "../shared/views";
 import { listAgents, parseRecorded } from "./agents";
+import { canStop } from "./stop";
 import { STATUS_ITEM } from "./commands";
 import { TWEAKS_FILE } from "../shared/tweaks";
 import { designDir } from "./paths";
@@ -283,6 +284,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
         working: designs.filter((design) => design.state.state === "working").length,
       },
       banner,
+      canStop: canStop(host, agent.terminalId),
       drewBy: agentDisplayName(drew?.agent),
       designs: designs.map((design) => ({ slug: design.slug, state: design.state })),
     };

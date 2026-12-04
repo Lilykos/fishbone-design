@@ -13,6 +13,8 @@ export interface BannerActions {
   openCanvas(): void;
   /** Dismiss the banner until the next change. */
   later(key: string): void;
+  /** Ask the agent drawing here to stop its turn. */
+  stop(): void;
 }
 
 export interface BannerInput {
@@ -22,6 +24,8 @@ export interface BannerInput {
   /** The key of the banner the person put off with Later, if any. */
   dismissed: string | null;
   now: number;
+  /** Stop was pressed and the agent has not stopped yet; or the last try failed. */
+  stop?: { pending: boolean; failed: boolean };
 }
 
 /** What identifies a banner: when it changes (a new sentence, another design, another round) a dismissed one comes back. */
@@ -107,13 +111,40 @@ function reviewedAt(designs: readonly HomeDesign[], slug: string | null): number
   return reviewed.length > 0 ? Math.max(...reviewed.map((design) => design.updatedAt)) : null;
 }
 
+/**
+ * The live card's buttons, after the checklist: Watch on canvas, then Stop when the worker can stop the agent (busy while
+ * Stop is pending). When a Stop failed, the reason follows the buttons as an alert.
+ */
+function liveFooter(input: BannerInput, actions: BannerActions, slug: string): HTMLElement[] {
+  const acts = el("div", "acts");
+  acts.append(button(t("panelWatch"), "eye", true, () => actions.open(slug)));
+  const { status } = input;
+  if (status.canStop) {
+    const pending = input.stop?.pending === true;
+    const stop = button(pending ? t("panelStopping") : t("panelStop"), null, false, () => actions.stop());
+    stop.classList.add("stop");
+    if (pending) {
+      stop.setAttribute("aria-disabled", "true");
+      stop.classList.add("busy");
+    }
+    acts.append(stop);
+  }
+  const nodes: HTMLElement[] = [acts];
+  if (status.canStop && input.stop?.failed && !input.stop.pending) {
+    const failed = el("p", "stopfail", t("panelStopFailed"));
+    failed.setAttribute("role", "alert");
+    nodes.push(failed);
+  }
+  return nodes;
+}
+
 /** Paints the banner for a workspace into `host`. */
 export function renderBanner(host: HTMLElement, input: BannerInput, actions: BannerActions): void {
   const { status, designs, now } = input;
   const { banner, agent, drawing } = status;
   const name = agent.name || t("bannerAgentFallback");
   const titleOf = (slug: string | null) => designs.find((design) => design.slug === slug)?.title ?? null;
-  // Drawing or revising: the checklist, with a way to watch it on the canvas. (There is no way to stop an agent from a plugin, so no Stop.)
+  // Drawing or revising: the checklist, with a way to watch it on the canvas, and Stop when the worker can stop the agent.
   // The card is kept while the same design is drawn: its previews are frames of the artboards, and a frame moved or made again would load its page again.
   if (drawing && agent.state === "working" && (banner.kind === "drawing" || banner.kind === "revising")) {
     const creating = drawing.mode === "creating";
@@ -131,6 +162,10 @@ export function renderBanner(host: HTMLElement, input: BannerInput, actions: Ban
       who.querySelector(".side")!.textContent = side;
       if (kept.querySelector(".say")!.textContent !== text) kept.querySelector(".say")!.replaceWith(say(text, drawing.title));
       checklist(kept.querySelector<HTMLElement>(".tl"), status.ws, drawing.slug, updatedAt, drawing.artboards);
+      // The buttons and the Stop message change on their own (pending, failed), so they are made again; they hold no frame.
+      kept.querySelector(".acts")!.remove();
+      kept.querySelector(".stopfail")?.remove();
+      kept.append(...liveFooter(input, actions, drawing.slug));
       return;
     }
     host.replaceChildren();
@@ -140,9 +175,7 @@ export function renderBanner(host: HTMLElement, input: BannerInput, actions: Ban
     who.insertAdjacentHTML("afterbegin", SPINNER);
     who.append(el("span", "text", whoText));
     who.append(el("span", "side num", side));
-    const acts = el("div", "acts");
-    acts.append(button(t("panelWatch"), "eye", true, () => actions.open(drawing.slug)));
-    card.append(who, say(text, drawing.title), checklist(null, status.ws, drawing.slug, updatedAt, drawing.artboards), acts);
+    card.append(who, say(text, drawing.title), checklist(null, status.ws, drawing.slug, updatedAt, drawing.artboards), ...liveFooter(input, actions, drawing.slug));
     host.append(card);
     return;
   }

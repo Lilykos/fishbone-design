@@ -24,6 +24,7 @@ export function statusFor(ws: string, designs: readonly HomeDesign[] = [], over:
     ws,
     agent,
     drawing: over.drawing ?? null,
+    ...(over.canStop === undefined ? {} : { canStop: over.canStop }),
     counts: { designs: mine.length, toSend, needsYou: mine.filter((d) => d.state.state === 'needs-you').length, working: mine.filter((d) => d.state.state === 'working').length },
     banner: over.banner ?? { kind: 'facts', tone: 'neutral', text: facts, short: 'fishbone Design', slug: null, round: null },
     designs: mine.map((d) => ({ slug: d.slug, state: d.state })),
@@ -53,6 +54,8 @@ export interface HomeState {
   failing: string[]
   /** What `orca.settings.get()` answers: fishbone Design's settings that the person changed. */
   settings: Record<string, unknown>
+  /** What dc.stop answers: whether Orca interrupted the agent. */
+  stopped: boolean
 }
 
 export interface Home {
@@ -81,7 +84,7 @@ export interface Home {
 
 export async function loadHome(WindowCtor: WindowClass, initial: Partial<HomeState> = {}): Promise<Home> {
   const dom = installDom(WindowCtor, { width: 320, height: 800 })
-  const state: HomeState = { workspaces: WORKSPACES, designs: [], statuses: {}, failing: [], storage: new Map(), storageFails: false, focused: null, settings: {}, ...initial }
+  const state: HomeState = { workspaces: WORKSPACES, designs: [], statuses: {}, failing: [], storage: new Map(), storageFails: false, focused: null, settings: {}, stopped: true, ...initial }
   const requests: Home['requests'] = []
   const writes: Home['writes'] = []
   const settingWrites: Home['settingWrites'] = []
@@ -115,6 +118,7 @@ export async function loadHome(WindowCtor: WindowClass, initial: Partial<HomeSta
         if (name === 'dc.agents') return { rows: [] }
         // An artboard's page: one chunk, its own id as the markup, so a test can tell the pages apart.
         if (name === 'dc.artboard') return { chunk: `<!doctype html><html><head></head><body><p>${(input as { artboardId: string }).artboardId}</p></body></html>`, offset: 0, total: 0, done: true, version: 'v1', source: '', error: null }
+        if (name === 'dc.stop') return { stopped: state.stopped }
         return {}
       },
       on: (event: string, listener: (payload?: unknown) => void) => void listeners.set(event, listener),
