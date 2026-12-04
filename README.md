@@ -23,7 +23,7 @@ the Paseo plugin open unchanged.
    While it draws, the panel's banner shows the checklist with a thumbnail for each artboard as it finishes,
    and a **Stop** button if fishbone Design started the agent.
 
-   ![The panel's drawing banner at 320 px wide: a checklist of eight artboards with thumbnails, Watch on canvas and Stop.](docs/images/drawing-banner-dark.png)
+   ![The panel's drawing banner at 320 px wide: a checklist of five artboards with thumbnails, Watch on canvas and Stop.](docs/images/drawing-banner-dark.png)
 
 2. **Point at what should change.** Press **Comment** (`C`) and click an element. It picks the nearest named
    element (Alt+click picks the exact one). Write what should change. The popover's ↑ steps to the parent
