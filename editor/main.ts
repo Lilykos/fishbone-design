@@ -1,6 +1,7 @@
 // fishbone Design as an Orca custom editor on design/canvas.design.json. The document itself is
 // only a marker: everything the canvas shows comes from the worker, for the workspace the file is in.
 import "../shared/protocol";
+import { agentKindName } from "../shared/agent-name";
 import type { AgentRow } from "../shared/protocol";
 import { createApi, type SendRequest } from "./api";
 import { sendIntentSlug } from "./handoff";
@@ -273,7 +274,7 @@ async function boot(): Promise<void> {
         rows.find((candidate) => candidate.sessionId === session) ??
         (rows.length === 1 ? rows[0] : undefined);
       const status: AgentStatus = !row ? null : row.state === "working" ? "running" : "idle";
-      handle.setAgentStatus(status, row?.title || undefined);
+      handle.setAgentStatus(status, row?.agent ? agentKindName(row.agent) : undefined);
     } catch {
       handle.setAgentStatus(null);
     }

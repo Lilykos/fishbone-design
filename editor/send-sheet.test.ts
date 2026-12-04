@@ -45,14 +45,14 @@ test('the sheet cannot be cancelled while its action runs', () => {
 
 test('the sheet leads with where the request goes', () => {
   assert.equal(sendLead(sheetModel([], null), [], null), 'Send to Claude · new terminal')
-  const rows = [row('a', 's1', 'Claude 1'), row('b', 's2', 'Claude 2')]
+  const rows = [row('a', 's1', 'Fishbone-design new request…'), row('b', 's2', 'Fishbone-design new request…')]
   assert.equal(sendLead(sheetModel(rows, null), rows, null), 'Choose where to send this')
-  assert.equal(sendLead(sheetModel(rows, 'claude:s2'), rows, 'b'), 'Send to Claude 2')
+  assert.equal(sendLead(sheetModel(rows, 'claude:s2'), rows, 'b'), 'Send to Claude')
 })
 
 test('the New design card names its target by the same choice', () => {
   assert.equal(newDesignTarget([], 'Playground'), 'New Claude in design · Playground')
-  assert.equal(newDesignTarget([row('a', 's1', 'Claude 1')], 'Playground'), 'Send to Claude 1')
+  assert.equal(newDesignTarget([row('a', 's1', 'Fishbone-design new request…')], 'Playground'), 'Send to Claude')
 })
 
 const manifest = { version: 1, title: 'Minimal', kind: 'other', artboards: [

@@ -1,5 +1,6 @@
 // Small DOM helpers the panel's modules share: element builder, icons, relative times, text with a node inside.
 import { t } from "../editor/i18n";
+import { agentKindName } from "../shared/agent-name";
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -40,7 +41,7 @@ export function agentMark(agent: string | null | undefined): string {
 }
 
 /** "agent" → "Agent", "opencode" → "OpenCode". */
-export const agentLabel = (agent: string): string => (agent === "opencode" ? "OpenCode" : agent.charAt(0).toUpperCase() + agent.slice(1));
+export const agentLabel = agentKindName;
 
 /** `_one` or `_other` of a counted string. */
 export const counted = (base: string, count: number, values: Record<string, string> = {}): string => t(`${base}_${count === 1 ? "one" : "other"}`, { count: String(count), ...values });
