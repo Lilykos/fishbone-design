@@ -120,6 +120,12 @@ button { cursor: pointer; }
 .design .s .d.done { background: var(--fb-success-ink); }
 .design .s .d.pin { background: var(--oc-pin); }
 .design .s .spin { color: var(--fb-info-ink); }
+.design > .btn.sm { flex: none; white-space: nowrap; }
+/* A narrow panel: the title takes the line and the row's button shrinks to its icon (it keeps its name for readers and the tooltip). */
+@media (max-width: 259px) {
+  .design > .btn.sm { width: 28px; padding: 0; }
+  .design > .btn.sm .bl { display: none; }
+}
 .design .w { flex: none; font-size: 12px; color: var(--fb-fg-muted); white-space: nowrap; }
 .design .unread { display: block; font-size: 12px; color: var(--fb-warning-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .design .note { margin: 2px 0 0; white-space: normal; }

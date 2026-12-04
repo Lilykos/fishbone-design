@@ -174,7 +174,7 @@ export const CANVAS_CSS = `
 .dc-dot.dc-still { animation: none; background: var(--dc-muted); }
 .dc-dot.dc-still.dc-success { background: var(--dc-success); }
 .dc-dot.dc-still.dc-warning { background: var(--dc-warning); }
-.dc-review { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dc-muted); }
+.dc-review { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; font-size: 12px; color: var(--dc-muted); }
 .dc-review:empty { display: none; }
 .dc-new { padding: 0 5px; border-radius: calc(var(--dc-radius) + 2px); font-size: 10px; font-weight: 600; color: var(--dc-accent-fg); background: var(--dc-accent); }
 .dc-check-mark { color: var(--dc-success); }
@@ -330,7 +330,7 @@ export const CANVAS_CSS = `
   color: var(--dc-muted); white-space: nowrap; }
 .dc-side-head .dc-tab:hover { color: var(--dc-fg); }
 .dc-side-head .dc-tab.dc-on { color: var(--dc-fg); background: var(--dc-bg); box-shadow: 0 0 0 1px var(--dc-border); }
-.dc-pane-bar { display: flex; justify-content: space-between; gap: 8px; padding: 8px 12px 0; }
+.dc-pane-bar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; padding: 8px 12px 0; }
 .dc-pane { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .dc-pane[hidden] { display: none; }
 .dc-side-list { flex: 1; overflow: auto; padding: 8px 12px; }
@@ -414,6 +414,7 @@ export const CANVAS_CSS = `
 .dc-split .dc-btn.dc-caret { width: 30px; padding: 0; justify-content: center; border-radius: 0 var(--dc-radius) var(--dc-radius) 0;
   border-left: 1px solid color-mix(in srgb, var(--dc-accent-fg) 25%, transparent); }
 .dc-popup { z-index: 30; min-width: 220px; }
+.dc-split .dc-btn:first-child > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dc-side-foot .dc-btn { justify-content: center; height: auto; min-height: 28px; white-space: normal; text-align: center; }
 /* Tweaks footer: the primary button, then the text buttons and the hint, all on the list's left edge (12px, as the tweak text). */
 .dc-tweak-foot { padding-left: 12px; }
