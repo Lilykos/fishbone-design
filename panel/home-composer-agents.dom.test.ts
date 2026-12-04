@@ -15,7 +15,7 @@ test('a running agent is named by its kind, not by its terminal title', async ()
   await home.dom.settle(20)
   assert.equal(values(home)[0], 'running')
   assert.equal(select(home).options[0]!.text, 'Running agent: Claude')
-  assert.equal(home.$('.agent .label')!.textContent, 'Claude')
+  assert.equal(home.$('.agent .label')!.textContent, 'Claude · running', 'the chip tells it from a new Claude')
 })
 
 test('when the agent goes away the choice falls back to a new agent and the select can be changed', async () => {

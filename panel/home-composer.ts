@@ -133,7 +133,7 @@ export function createComposer(deps: ComposerDeps): Composer {
   let loadingAgents = false;
   let agentsAsked = 0;
   const optionLabel = (value: string): string =>
-    value === "running" && running ? agentKindName(running.agent ?? "agent")
+    value === "running" && running ? t("panelRunningShort", { agent: agentKindName(running.agent ?? "agent") })
       : value === pickAgent ? t("sendSheetPickAgent")
         : value ? agentLabel(value) : t("panelChooseAgent");
   function syncAgentChip(): void {

@@ -277,6 +277,7 @@ const en = {
   "panelWorkspace": "Workspace",
   "panelSendTo": "Send to",
   "panelRunning": "Running agent: {{title}}",
+  "panelRunningShort": "{{agent}} · running",
   "panelNewAgent": "New {{agent}}",
   "panelStarting": "Starting {{agent}}…",
   "panelSending": "Sending…",
