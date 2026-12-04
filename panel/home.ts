@@ -450,6 +450,22 @@ async function onWorkspaceChanged(): Promise<void> {
 // The panel is shown again (Orca hid it, or the window was away): the picker catches up unless the person picked one.
 function onBecameVisible(): void {
   if (!pickedByHand) void followFocus();
+  // What the panel holds may be old (the worker restarted, or events went by while it was hidden): look again unless it just did.
+  if (loaded && Date.now() - (loadedAt ?? 0) > REGAIN_RELOAD_MS) void refresh();
+}
+
+// Which worker run the panel's data is from. A new one means the worker restarted: its status pushes, caches and the list the panel
+// holds are from the run before, so the panel loads again. Found by `dc.ready` (the new worker says so), by a short question now and
+// then (the worker may have started before the panel could hear it), and whenever the panel comes back into view.
+let workerRun: string | null = null;
+const REGAIN_RELOAD_MS = 1_000;
+async function checkWorker(): Promise<void> {
+  try {
+    const { worker } = await request("dc.ping", {}, { timeoutMs: 8_000 });
+    if (workerRun !== null && worker !== workerRun) await refresh();
+  } catch {
+    // No answer: the next try, or the load's own "last updated" note, says so.
+  }
 }
 
 // ---- Loading ----
@@ -473,7 +489,7 @@ async function refresh(): Promise<void> {
 }
 
 async function loadHome(): Promise<void> {
-  let home: { workspaces: HomeWorkspace[]; designs: HomeDesign[] };
+  let home: { workspaces: HomeWorkspace[]; designs: HomeDesign[]; worker?: string };
   try {
     home = await request("dc.home", {});
   } catch (error) {
@@ -484,6 +500,7 @@ async function loadHome(): Promise<void> {
   }
   loadNote.hidden = true;
   loadedAt = Date.now();
+  workerRun = (home as { worker?: string }).worker ?? workerRun;
   workspaces = home.workspaces;
   designs = home.designs;
   for (const row of workspaces) statuses.set(row.ws, row.status);
@@ -549,6 +566,7 @@ function refreshSoon(): void {
   (changeTimer as { unref?: () => void }).unref?.();
 }
 orca.plugin.on("dc.changed", refreshSoon);
+orca.plugin.on("dc.ready", () => void refresh());
 // The agent's state, the drawing in progress and the banner: pushed whenever they change.
 orca.plugin.on("dc.status", ({ ws, status }) => {
   statuses.set(ws, status);
@@ -584,6 +602,7 @@ orca.on("agent.status.changed", () => composer.agentsChanged());
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") onBecameVisible();
 });
+window.addEventListener("focus", onBecameVisible);
 new IntersectionObserver((entries) => {
   if (entries.some((entry) => entry.isIntersecting)) onBecameVisible();
 }).observe(document.body);
@@ -594,5 +613,6 @@ const tick = setInterval(() => {
   // The footer ticks every 15 s; the rows and the banner re-read their ages every other tick.
   if (++ticks % 2 === 0) render();
   else paintUpdated();
+  void checkWorker();
 }, 15_000);
 (tick as { unref?: () => void }).unref?.();

@@ -60,10 +60,16 @@ export async function focusedWorkspace(host: HostCaller): Promise<string | null>
   return matches.length === 1 ? matches[0]!.id : null;
 }
 
+/** One per worker run: a panel that sees it change knows the worker restarted and what it holds is old. */
+const WORKER_RUN = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
 export function registerHome(orca: OrcaWorkerApi, handle: (name: string, schema: z.ZodType, fn: (input: any, root: string) => Promise<unknown>) => void, inbox: Inbox): void {
   const host = orca.host as unknown as HostCaller;
 
-  orca.panels.handle("dc.home" as never, (async () => listHome(host, inbox)) as never);
+  orca.panels.handle("dc.home" as never, (async () => ({ ...(await listHome(host, inbox)), worker: WORKER_RUN })) as never);
+  orca.panels.handle("dc.ping" as never, (async () => ({ worker: WORKER_RUN })) as never);
+  // An open panel was talking to the run before this one: tell it to load again.
+  orca.panels.post("dc.ready" as never, { worker: WORKER_RUN } as never);
   orca.panels.handle("dc.focused" as never, (async () => ({ ws: await focusedWorkspace(host) })) as never);
 
   // Rendered once per load (offset 0) and reused for its later chunks, like dc.artboard.

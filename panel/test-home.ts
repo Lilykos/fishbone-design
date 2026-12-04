@@ -60,6 +60,8 @@ export interface HomeState {
   stopped: boolean
   /** dc.stop: Orca would not bring the agent's workspace to the front; the name to show, or '' when unknown. */
   blocked?: string
+  /** Which worker run answers dc.home and dc.ping; change it to look like a restart. */
+  worker?: string
 }
 
 export interface Home {
@@ -78,6 +80,8 @@ export interface Home {
   pushStatus(status: WorkspaceStatus): Promise<void>
   /** The worker says a design's state changed (dc.state). */
   pushState(ws: string, slug: string, state: DesignState): Promise<void>
+  /** Delivers any push of the worker (`orca.plugin.on`) and waits for the panel to settle. */
+  post(event: string, payload?: unknown): Promise<void>
   /** The settings written through `orca.settings.set`, in order. */
   settingWrites: Array<[string, unknown]>
   /** The person changed a setting in Orca Settings: it is applied and the panel is told. */
@@ -117,7 +121,8 @@ export async function loadHome(WindowCtor: WindowClass, initial: Partial<HomeSta
       request: async (name: string, input: unknown) => {
         requests.push({ name, input })
         if (state.failing.includes(name)) throw new Error('the worker said no')
-        if (name === 'dc.home') return { workspaces: state.workspaces.map((w) => ({ ...w, status: state.statuses[w.ws] ?? statusFor(w.ws, state.designs) })), designs: state.designs }
+        if (name === 'dc.ping') return { worker: state.worker ?? 'run-1' }
+        if (name === 'dc.home') return { worker: state.worker ?? 'run-1', workspaces: state.workspaces.map((w) => ({ ...w, status: state.statuses[w.ws] ?? statusFor(w.ws, state.designs) })), designs: state.designs }
         if (name === 'dc.focused') return { ws: state.focused }
         if (name === 'dc.agents') return { rows: state.agents }
         // An artboard's page: one chunk, its own id as the markup, so a test can tell the pages apart.
@@ -154,6 +159,10 @@ export async function loadHome(WindowCtor: WindowClass, initial: Partial<HomeSta
     },
     async pushStatus(status) {
       listeners.get('dc.status')!({ ws: status.ws, status })
+      await dom.settle(10)
+    },
+    async post(event, payload) {
+      listeners.get(event)!(payload)
       await dom.settle(10)
     },
     async pushState(ws, slug, designState) {
