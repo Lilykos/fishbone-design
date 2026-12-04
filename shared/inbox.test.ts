@@ -86,7 +86,7 @@ test('banner when nothing is happening is the facts line', () => {
   assert.equal(bannerFor({ agent: agent('none'), drawing: null, designs: [design('a', 'A')] }, say).text, '1 design · No agent running')
   assert.equal(bannerFor({ agent: agent('none'), drawing: null, designs: [] }, say).text, 'No designs yet · No agent running')
   assert.equal(bannerFor({ agent: agent('done'), drawing: null, designs: [design('a', 'A')] }, say).text, '1 design · Claude finished')
-  assert.equal(bannerFor({ agent: agent('idle'), drawing: null, designs: [design('a', 'A')] }, say).short, 'Orcanvas')
+  assert.equal(bannerFor({ agent: agent('idle'), drawing: null, designs: [design('a', 'A')] }, say).short, 'fishbone Design')
 })
 
 test('banner while the agent draws names the design and the artboard', () => {

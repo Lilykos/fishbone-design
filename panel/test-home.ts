@@ -25,7 +25,7 @@ export function statusFor(ws: string, designs: readonly HomeDesign[] = [], over:
     agent,
     drawing: over.drawing ?? null,
     counts: { designs: mine.length, toSend, needsYou: mine.filter((d) => d.state.state === 'needs-you').length, working: mine.filter((d) => d.state.state === 'working').length },
-    banner: over.banner ?? { kind: 'facts', tone: 'neutral', text: facts, short: 'Orcanvas', slug: null, round: null },
+    banner: over.banner ?? { kind: 'facts', tone: 'neutral', text: facts, short: 'fishbone Design', slug: null, round: null },
     designs: mine.map((d) => ({ slug: d.slug, state: d.state })),
   }
 }
@@ -51,7 +51,7 @@ export interface HomeState {
   focused: string | null
   /** Requests that fail (by name), as when the worker can't do them. */
   failing: string[]
-  /** What `orca.settings.get()` answers: Orcanvas's settings that the person changed. */
+  /** What `orca.settings.get()` answers: fishbone Design's settings that the person changed. */
   settings: Record<string, unknown>
 }
 

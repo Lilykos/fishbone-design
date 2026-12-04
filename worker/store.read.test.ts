@@ -6,14 +6,14 @@ import { isInitialized, listSlugs, readDesignAgents, readManifest, summarize, vi
 
 test('listSlugs ignores trash, dotfolders and folders without design.json', async () => {
   const root = makeRoot()
-  mkdirSync(path.join(root, 'orcanvas/.trash/old'), { recursive: true })
-  mkdirSync(path.join(root, 'orcanvas/systems'))
+  mkdirSync(path.join(root, 'fishbone-design/.trash/old'), { recursive: true })
+  mkdirSync(path.join(root, 'fishbone-design/systems'))
   assert.deepEqual(await listSlugs(root), ['minimal', 'sample-alternatives'])
 })
 
 test('readManifest reports half-written JSON', async () => {
   const root = makeRoot(['minimal'])
-  writeFileSync(path.join(root, 'orcanvas/minimal/design.json'), '{"version":1,')
+  writeFileSync(path.join(root, 'fishbone-design/minimal/design.json'), '{"version":1,')
   const r = await readManifest(root, 'minimal')
   assert.equal(r.manifest, null)
   assert.match(r.error ?? '', /JSON/)
@@ -22,15 +22,15 @@ test('readManifest reports half-written JSON', async () => {
 test('isInitialized accepts either the Orca entry or the Paseo marker', async () => {
   const root = makeRoot(['minimal'])
   assert.equal(await isInitialized(root), false)
-  writeFileSync(path.join(root, 'orcanvas/canvas.json'), '{"version":1}')
+  writeFileSync(path.join(root, 'fishbone-design/canvas.json'), '{"version":1}')
   assert.equal(await isInitialized(root), true)
 })
 
 test('readDesignAgents prefers canvas.design.json and falls back to canvas.json', async () => {
   const root = makeRoot(['minimal'])
-  writeFileSync(path.join(root, 'orcanvas/canvas.json'), JSON.stringify({ version: 1, agents: { minimal: 'paseo-agent' } }))
+  writeFileSync(path.join(root, 'fishbone-design/canvas.json'), JSON.stringify({ version: 1, agents: { minimal: 'paseo-agent' } }))
   assert.deepEqual(await readDesignAgents(root), { minimal: 'paseo-agent' })
-  writeFileSync(path.join(root, 'orcanvas/canvas.design.json'), JSON.stringify({ version: 1, agents: { minimal: 'orca-session' } }))
+  writeFileSync(path.join(root, 'fishbone-design/canvas.design.json'), JSON.stringify({ version: 1, agents: { minimal: 'orca-session' } }))
   assert.deepEqual(await readDesignAgents(root), { minimal: 'orca-session' })
 })
 

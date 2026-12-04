@@ -142,7 +142,7 @@ export interface CanvasHandle {
   setWorkspaceStatus(status: WorkspaceStatus | null): void;
   /** The Pin colour setting changed. */
   setPinColor(color: string): void;
-  /** Orca: opens the new-design card (the "Orcanvas: New design…" command). */
+  /** Orca: opens the new-design card (the "Design: New design…" command). */
   startNew(): void;
   /** Files changed on disk (Orca pushes this): re-read the list and/or the shown design now. */
   refresh(slugs: readonly string[], list: boolean): void;

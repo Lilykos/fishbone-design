@@ -23,7 +23,7 @@ test('the gear opens the menu with the settings, and says where else they are', 
   assert.equal(named(home, 'Start as').querySelector('.r')!.textContent, 'High fidelity')
   assert.equal(named(home, 'Open the canvas on create').getAttribute('aria-checked'), 'true')
   assert.equal(named(home, 'Show designs as a grid').getAttribute('aria-checked'), 'false')
-  assert.equal(home.$('.mfoot')!.textContent, 'Also in Orca Settings › Plugins › Orcanvas')
+  assert.equal(home.$('.mfoot')!.textContent, 'Also in Orca Settings › Plugins › fishbone Design')
 })
 
 test('the first row has focus, and the arrow keys move through the rows', async () => {

@@ -1,4 +1,4 @@
-// The Orcanvas agent CLI: what Paseo gave agents as tools (design_create, design_list,
+// The fishbone Design agent CLI: what Paseo gave agents as tools (design_create, design_list,
 // design_read, design_resolve_comments, design_set_tweaks), as commands an agent runs from its
 // shell. Orca plugins cannot add agent tools yet. Bundled to assets/dc.mjs and copied to
 // design/.canvas/dc.mjs by the canvas. Prints JSON; exits 0 ok, 1 usage, 2 invalid.
@@ -7,7 +7,7 @@ import { mkdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "../vendor/zod.js";
-import { artboardSchema, CLI_FILE, designKindSchema, DESIGN_DIR, isOpen, LEGACY_DESIGN_DIR, MANIFEST_FILE, type Manifest, manifestSchema, slugSchema } from "../shared/design";
+import { artboardSchema, CLI_FILE, designKindSchema, DESIGN_DIR, isOpen, LEGACY_DESIGN_DIRS, MANIFEST_FILE, type Manifest, manifestSchema, slugSchema } from "../shared/design";
 import { formatComment, formatTweaks } from "../shared/prompts";
 import { tweaksListSchema } from "../shared/tweaks";
 import { designDir, designRoot } from "../worker/paths";
@@ -37,7 +37,7 @@ const invalid = (message: string, extra: Record<string, unknown> = {}) => new Ex
  */
 function findRoot(from: string): string {
   const self = fileURLToPath(import.meta.url);
-  if ([DESIGN_DIR, LEGACY_DESIGN_DIR].some((folder) => self.endsWith(path.sep + path.join(folder, CLI_FILE)))) {
+  if ([DESIGN_DIR, ...LEGACY_DESIGN_DIRS].some((folder) => self.endsWith(path.sep + path.join(folder, CLI_FILE)))) {
     return path.dirname(path.dirname(path.dirname(self)));
   }
   for (let dir = path.resolve(from); ; dir = path.dirname(dir)) {
@@ -120,7 +120,7 @@ async function create(root: string, args: string[]) {
   }
   return {
     ok: true,
-    message: `Created ${folder}/${slug}/. It shows on Orcanvas now. Replace each placeholder page with the design; conventions are in ${folder}/README.md.`,
+    message: `Created ${folder}/${slug}/. It shows on fishbone Design now. Replace each placeholder page with the design; conventions are in ${folder}/README.md.`,
     files: checked.data.artboards.map((artboard) => `${folder}/${slug}/${artboard.file}`),
   };
 }

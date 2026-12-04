@@ -36,7 +36,7 @@ import {
   usesVariable,
 } from "../shared/tweaks";
 import type { ArtboardView, DesignSummary, DesignView } from "../shared/views";
-import { DESIGN_GUIDE, GUIDE_START, LEGACY_GUIDE_START } from "./guide";
+import { DESIGN_GUIDE, GUIDE_START, LEGACY_GUIDE_STARTS } from "./guide";
 import { fileURLToPath } from "node:url";
 import { findByDcId, replaceText, setInlineStyle } from "./html-patch";
 import { inlineHtml } from "./inline";
@@ -169,7 +169,7 @@ export async function refreshGuide(root: string): Promise<void> {
   if (cli) await writeIfChanged(path.join(base, CLI_FILE), cli);
   const readme = path.join(base, README_FILE);
   const current = await readOrNull(readme);
-  const isOrcaGuide = current !== null && (current.startsWith(GUIDE_START) || current.startsWith(LEGACY_GUIDE_START));
+  const isOrcaGuide = current !== null && [GUIDE_START, ...LEGACY_GUIDE_STARTS].some((start) => current.startsWith(start));
   if (current === guide || (current !== null && !isOrcaGuide)) return;
   await writeFileAtomic(readme, guide);
 }

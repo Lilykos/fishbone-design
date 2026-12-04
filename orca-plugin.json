@@ -1,7 +1,7 @@
 {
   "manifestVersion": 2,
-  "id": "orcanvas",
-  "name": "Orcanvas",
+  "id": "fishbone-design",
+  "name": "fishbone Design",
   "version": "0.2.0",
   "description": "Where people and agents design together: HTML artboards on a canvas, with comments, edits and tweaks the agent revises.",
   "icon": "assets/icon.png",
@@ -41,7 +41,7 @@
     "customEditors": [
       {
         "id": "canvas",
-        "title": "Orcanvas",
+        "title": "fishbone Design",
         "extensions": [
           ".design.json"
         ],
@@ -53,19 +53,19 @@
     ],
     "commands": [
       {
-        "id": "orcanvas.openCanvas",
-        "title": "Orcanvas: Open canvas",
+        "id": "fishbone-design.openCanvas",
+        "title": "Design: Open canvas",
         "when": "workspace"
       },
       {
-        "id": "orcanvas.newDesign",
-        "title": "Orcanvas: New design…",
+        "id": "fishbone-design.newDesign",
+        "title": "Design: New design…",
         "when": "workspace"
       }
     ],
     "keybindings": [
       {
-        "command": "orcanvas.openCanvas",
+        "command": "fishbone-design.openCanvas",
         "key": "Mod+Alt+D",
         "when": "workspace"
       }
@@ -73,10 +73,10 @@
     "statusBarItems": [
       {
         "id": "design",
-        "text": "Orcanvas",
+        "text": "fishbone Design",
         "icon": "layers",
-        "tooltip": "Orcanvas — open or start a design",
-        "command": "orcanvas.openCanvas"
+        "tooltip": "fishbone Design — open or start a design",
+        "command": "fishbone-design.openCanvas"
       }
     ],
     "events": [
@@ -90,7 +90,7 @@
     "panels": [
       {
         "id": "home",
-        "title": "Orcanvas",
+        "title": "fishbone Design",
         "icon": "layers",
         "entry": "panel/home.ts",
         "ui": "html"

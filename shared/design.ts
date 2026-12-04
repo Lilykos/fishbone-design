@@ -3,8 +3,9 @@ import { z } from "../vendor/zod.js";
 import { tweaksListSchema } from "./tweaks";
 
 /** Everything the plugin reads or writes lives under this folder of the workspace. */
-export const DESIGN_DIR = "orcanvas";
-export const LEGACY_DESIGN_DIR = "design";
+export const DESIGN_DIR = "fishbone-design";
+/** Older names of that folder, newest first. A canvas found under one is renamed to DESIGN_DIR. */
+export const LEGACY_DESIGN_DIRS = ["orcanvas", "design"] as const;
 /** Marks a workspace that uses the canvas; its agents get the design tools. */
 export const CANVAS_FILE = "canvas.json";
 export const MANIFEST_FILE = "design.json";

@@ -17,12 +17,12 @@ const all = () => [
 test('prompts point agents at the CLI, never at Paseo tools', () => {
   for (const p of all()) {
     assert.ok(!/design_(create|list|read|resolve_comments|set_tweaks)/.test(p), p)
-    assert.match(p, /node orcanvas\/\.canvas\/dc\.mjs/)
+    assert.match(p, /node fishbone-design\/\.canvas\/dc\.mjs/)
   }
 })
 
 test('prompts send agents to the Orca guide', () => {
-  assert.match(newDesignPrompt('x'), /orcanvas\/\.canvas\/GUIDE\.md/)
+  assert.match(newDesignPrompt('x'), /fishbone-design\/\.canvas\/GUIDE\.md/)
 })
 
 test('one comment reads "this comment"', () => {
@@ -31,5 +31,5 @@ test('one comment reads "this comment"', () => {
 })
 
 test('the comments prompt shows the exact resolve command', () => {
-  assert.match(commentsPrompt('demo', manifest, [comment(1), comment(2)]), /node orcanvas\/\.canvas\/dc\.mjs resolve demo 1 "<what you changed>" 2 "<what you changed>"/)
+  assert.match(commentsPrompt('demo', manifest, [comment(1), comment(2)]), /node fishbone-design\/\.canvas\/dc\.mjs resolve demo 1 "<what you changed>" 2 "<what you changed>"/)
 })

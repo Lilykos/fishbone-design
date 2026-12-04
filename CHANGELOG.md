@@ -2,7 +2,13 @@
 
 ## Unreleased
 
-- **Settings:** nine settings under Settings › Plugins › Orcanvas (new capability `settings:own`).
+**Renamed to fishbone Design**, part of the fishbone family of Orca plugins. The plugin id is now
+`fishbone-design` (it was `orcanvas`), the commands are `fishbone-design.openCanvas` and
+`fishbone-design.newDesign`, the skill is `skills/fishbone-design`, and the repository is
+`Lilykos/fishbone-design`. Designs now live in `fishbone-design/`; a canvas in `orcanvas/` or `design/` is
+renamed to it the first time it is opened. Load it as a new plugin; saved settings and panel preferences reset.
+
+- **Settings:** nine settings under Settings › Plugins › fishbone Design (new capability `settings:own`).
 - **Agent status and the banner sentence:** each workspace's agent state, the design being drawn (artboard by
   artboard), which designs need you, and one sentence for the panel banner, the status bar and notifications.
   The worker now also subscribes to `agent.status.changed`.

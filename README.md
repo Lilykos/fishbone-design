@@ -1,9 +1,9 @@
-# Orcanvas
+# fishbone Design
 
 Formerly “Design canvas” (plugin id design-canvas).
 
 Where you and your agents design together, in [Orca](https://github.com/stablyai/orca). Your agent draws
-designs as HTML artboards in `orcanvas/`; you look at them side by side on a canvas, point at what should
+designs as HTML artboards in `fishbone-design/`; you look at them side by side on a canvas, point at what should
 change, move things, fix text and tune values, and the agent revises. The designs are files in your repo,
 so the agent that drew them can build them too.
 
@@ -14,9 +14,9 @@ the Paseo plugin open unchanged.
 
 ## Use it
 
-1. **Start a design.** Open the **Orcanvas** panel in the right sidebar (or press `Cmd/Ctrl+Alt+D` for
-   **Orcanvas: Open canvas**, which creates `orcanvas/canvas.design.json` the first time). Describe what you want,
-   pick the agent, and press **Create** (`Cmd/Ctrl+Enter`). The agent draws it as HTML artboards in `orcanvas/`,
+1. **Start a design.** Open the **fishbone Design** panel in the right sidebar (or press `Cmd/Ctrl+Alt+D` for
+   **Design: Open canvas**, which creates `fishbone-design/canvas.design.json` the first time). Describe what you want,
+   pick the agent, and press **Create** (`Cmd/Ctrl+Enter`). The agent draws it as HTML artboards in `fishbone-design/`,
    and the canvas opens on them. An agent has to be installed; with none running, the panel starts one.
 2. **Point at what should change.** Press **Comment** (`C`) and click an element. It picks the nearest named
    element (Alt+click picks the exact one). Write what should change. The popover's ↑ steps to the parent
@@ -35,7 +35,7 @@ More on the canvas:
   selecting and commenting, so the design works as it would in a browser.
 - **Navigate:** scroll to pan, `Cmd/Ctrl`+scroll to zoom, `+` and `-` to zoom, `0` to fit, `1` for 100%, `Shift+G` for the layout grid.
   `Cmd/Ctrl+Z` undoes moves, resizes and text edits.
-- **Designs:** **Orcanvas: New design…** opens the canvas on its new-design card. The **Orcanvas** panel is an inbox:
+- **Designs:** **Design: New design…** opens the canvas on its new-design card. The **fishbone Design** panel is an inbox:
   a banner says what the agent is doing, **Needs you** lists designs with comments to send or changes to review,
   **Working** shows what is being drawn, and **All designs** lists the rest with live thumbnails (as a list or a
   grid), with the other workspaces' designs one row away. **+ New** opens the composer, the gear opens the
@@ -43,55 +43,55 @@ More on the canvas:
 
 ## Settings
 
-Settings › Plugins › Orcanvas: default agent, how new designs start (wireframe or high fidelity), whether the canvas
+Settings › Plugins › fishbone Design: default agent, how new designs start (wireframe or high fidelity), whether the canvas
 opens on create, the designs list (grid or list), other workspaces, the pin colour for unsent comments, showing the
 request before sending, and desktop notifications when the agent finishes or needs an answer.
 
 ## How the agent hears you
 
 Orca plugins can't add agent tools yet, so the canvas writes each request to
-`orcanvas/<slug>/.requests/<time>-<kind>.md` and types one line into the agent's terminal:
-`Read orcanvas/<slug>/.requests/… and do what it asks.` It goes to the agent that drew the design (resumed if
+`fishbone-design/<slug>/.requests/<time>-<kind>.md` and types one line into the agent's terminal:
+`Read fishbone-design/<slug>/.requests/… and do what it asks.` It goes to the agent that drew the design (resumed if
 it was closed), else the only agent in the workspace, else the one you pick.
 
 For a new agent, Orca's desktop picker offers the installed agents and their model and thinking
-options. The default agent in Orcanvas settings preselects an agent. The request is written after
-you confirm. Orca versions without the native picker offer the agent list in Orcanvas.
+options. The default agent in fishbone Design settings preselects an agent. The request is written after
+you confirm. Orca versions without the native picker offer the agent list in fishbone Design.
 
-Agents work with a small CLI the canvas installs at `orcanvas/.canvas/dc.mjs` (guide:
-`orcanvas/.canvas/GUIDE.md`):
+Agents work with a small CLI the canvas installs at `fishbone-design/.canvas/dc.mjs` (guide:
+`fishbone-design/.canvas/GUIDE.md`):
 
 ```bash
-node orcanvas/.canvas/dc.mjs create <slug> '<json>'      # set a design up
-node orcanvas/.canvas/dc.mjs list | read <slug> [--all]  # what's there, open comments, tweak values
-node orcanvas/.canvas/dc.mjs resolve <slug> 1 "what changed" 2 "what changed"
-node orcanvas/.canvas/dc.mjs tweaks <slug> '<json list>'
-node orcanvas/.canvas/dc.mjs validate [slug]
+node fishbone-design/.canvas/dc.mjs create <slug> '<json>'      # set a design up
+node fishbone-design/.canvas/dc.mjs list | read <slug> [--all]  # what's there, open comments, tweak values
+node fishbone-design/.canvas/dc.mjs resolve <slug> 1 "what changed" 2 "what changed"
+node fishbone-design/.canvas/dc.mjs tweaks <slug> '<json list>'
+node fishbone-design/.canvas/dc.mjs validate [slug]
 ```
 
 ## Files
 
-Everything lives under `orcanvas/`: `<slug>/design.json` (artboards, tweaks), one `<artboard>.html` per
+Everything lives under `fishbone-design/`: `<slug>/design.json` (artboards, tweaks), one `<artboard>.html` per
 artboard, `comments.json`, `tweaks.json`/`tweaks.css`, and `.requests/`; `canvas.design.json` opens the
 canvas and remembers which agent session drew each design; `.canvas/` holds the CLI and guide. A
-`orcanvas/README.md` you (or Paseo) wrote is left alone. Existing canvases in `design/` still open.
-To move one, close its canvas and rename its canvas folder to `orcanvas/` before opening it again.
+`fishbone-design/README.md` you (or Paseo) wrote is left alone. A canvas from an earlier version, in `orcanvas/` or `design/`, is renamed to `fishbone-design/` the first time
+fishbone Design opens it. Close any tab showing its old `canvas.design.json` first.
 If the old folder also holds project materials, move only the canvas files and their local dependencies.
 
-For repeatable canvas work across projects, install the [Orcanvas skill](skills/orcanvas/SKILL.md).
+For repeatable canvas work across projects, install the [fishbone Design skill](skills/fishbone-design/SKILL.md).
 
 ## Security
 
 The plugin runs a Node worker with your user's access (`trusted-worker`) and asks for: `workspace:read`,
 `workspace:write`, `agent:read`, `agent:launch`, `terminal:send` (only to type the one-line pointer into an
 agent), `storage:own`, `settings:own`, `notifications:show`. The worker reads and writes only under each workspace's
-`orcanvas/`, refusing paths and symlinks that lead outside it. Artboards run in sandboxed iframes with a
+`fishbone-design/`, refusing paths and symlinks that lead outside it. Artboards run in sandboxed iframes with a
 content security policy that blocks network loads; a design's own script can still navigate its frame,
 so open only designs you trust.
 
 ## Develop
 
-Source: [github.com/Lilykos/orcanvas](https://github.com/Lilykos/orcanvas).
+Source: [github.com/Lilykos/fishbone-design](https://github.com/Lilykos/fishbone-design).
 
 ```bash
 npm install && npm run vendor      # installs the dev and test dependencies (happy-dom too); bundles vendor/zod.js and assets/dc.mjs
