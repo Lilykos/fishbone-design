@@ -116,6 +116,8 @@ export async function loadHome(WindowCtor: WindowClass, initial: Partial<HomeSta
         if (name === 'dc.home') return { workspaces: state.workspaces.map((w) => ({ ...w, status: state.statuses[w.ws] ?? statusFor(w.ws, state.designs) })), designs: state.designs }
         if (name === 'dc.focused') return { ws: state.focused }
         if (name === 'dc.agents') return { rows: [] }
+        // An artboard's page: one chunk, its own id as the markup, so a test can tell the pages apart.
+        if (name === 'dc.artboard') return { chunk: `<!doctype html><html><head></head><body><p>${(input as { artboardId: string }).artboardId}</p></body></html>`, offset: 0, total: 0, done: true, version: 'v1', source: '', error: null }
         if (name === 'dc.stop') return { stopped: state.stopped }
         return {}
       },

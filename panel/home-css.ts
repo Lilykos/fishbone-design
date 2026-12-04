@@ -86,6 +86,15 @@ button { cursor: pointer; }
 .tl li.active { color: var(--fb-info-ink); font-weight: 600; }
 .tl li.active .mk { color: var(--fb-info-ink); }
 .tl .o { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--fb-divider); }
+/* A finished artboard's preview: the page drawn small in a 48 × 32 box, at its own proportions; a pending one is an empty dashed box. */
+.bannerhost { container-type: inline-size; }
+.tl .bthumb { display: grid; place-items: center; flex: none; width: 48px; height: 32px; pointer-events: none; }
+.tl .bthumb .pg { position: relative; display: block; box-sizing: border-box; overflow: hidden; border-radius: var(--fb-radius-xs); background: var(--fb-surface-2); box-shadow: inset 0 0 0 1px var(--fb-border); }
+.tl .bthumb.empty .pg { background: none; box-shadow: none; border: 1px dashed var(--fb-divider); }
+.tl .bthumb iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; opacity: 0; transition: opacity 180ms ease; }
+.tl .bthumb iframe.on { opacity: 1; }
+/* A panel this narrow has no room for the previews beside the words, so the words keep the row. */
+@container (max-width: 240px) { .tl .bthumb { display: none; } }
 
 /* Sections. */
 .sec { display: flex; align-items: baseline; gap: 6px; margin: 12px 12px 4px; }
@@ -225,6 +234,7 @@ button { cursor: pointer; }
   .spin { animation: none; }
   .menu, .dim { animation: fade 100ms linear both; }
   .design, .new, .btn, .more .ic, .mi .r .ic, .thumb iframe { transition: none; }
+  .tl .bthumb iframe { transition: none; }
   .new:active, .btn:active, .design.card:active { transform: none; }
   .design.fresh { animation: fade 120ms linear both; }
 }

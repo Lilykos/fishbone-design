@@ -38,7 +38,7 @@ test('with several agents the most urgent speaks, and shells do not count', () =
   assert.equal(summarizeAgents([row('working', { agent: null })], NOW).state, 'none')
 })
 
-const boards = (...states: ('done' | 'placeholder')[]) => states.map((s, i) => ({ id: `b${i + 1}`, title: `Board ${i + 1}`, placeholder: s === 'placeholder', changed: s === 'done' }))
+const boards = (...states: ('done' | 'placeholder')[]) => states.map((s, i) => ({ id: `b${i + 1}`, title: `Board ${i + 1}`, width: 1440, height: null, placeholder: s === 'placeholder', changed: s === 'done' }))
 
 test('creating: the first placeholder is in progress, later ones pending ("artboard 3 of 4")', () => {
   const progress = progressOf('onboarding', 'Onboarding flow', boards('done', 'done', 'placeholder', 'placeholder'))
@@ -50,8 +50,8 @@ test('creating: the first placeholder is in progress, later ones pending ("artbo
 
 test('revising: boards written this run are done, none is in progress', () => {
   const progress = progressOf('p', 'Pricing', [
-    { id: 'a', title: 'A', placeholder: false, changed: true },
-    { id: 'b', title: 'B', placeholder: false, changed: false },
+    { id: 'a', title: 'A', width: 1440, height: null, placeholder: false, changed: true },
+    { id: 'b', title: 'B', width: 1440, height: null, placeholder: false, changed: false },
   ])
   assert.equal(progress.mode, 'revising')
   assert.deepEqual(progress.artboards.map((b) => b.state), ['done', 'pending'])
@@ -89,6 +89,14 @@ test('banner when nothing is happening is the facts line', () => {
   assert.equal(bannerFor({ agent: agent('idle'), drawing: null, designs: [design('a', 'A')] }, say).short, 'Design')
 })
 
+test('each artboard keeps its page size, so the checklist can draw its preview', () => {
+  const progress = progressOf('p', 'Pricing', [
+    { id: 'a', title: 'Desktop', width: 1440, height: 900, placeholder: false, changed: true },
+    { id: 'b', title: 'Phone', width: 390, height: null, placeholder: false, changed: false },
+  ])
+  assert.deepEqual(progress.artboards.map((b) => [b.width, b.height]), [[1440, 900], [390, null]])
+})
+
 test('banner while the agent draws names the design and the artboard', () => {
   const drawing: DrawingProgress = progressOf('onboarding', 'Onboarding flow', boards('done', 'done', 'placeholder', 'placeholder'))
   const banner = bannerFor({ agent: agent('working'), drawing, designs: [] }, say)
@@ -100,9 +108,9 @@ test('banner while the agent draws names the design and the artboard', () => {
 })
 
 test('banner while the agent revises, with and without boards changed yet', () => {
-  const none = progressOf('p', 'Pricing page', [{ id: 'a', title: 'A', placeholder: false, changed: false }])
+  const none = progressOf('p', 'Pricing page', [{ id: 'a', title: 'A', width: 1440, height: null, placeholder: false, changed: false }])
   assert.equal(bannerFor({ agent: agent('working'), drawing: none, designs: [] }, say).text, 'Claude is revising Pricing page')
-  const some = progressOf('p', 'Pricing page', [{ id: 'a', title: 'A', placeholder: false, changed: true }, { id: 'b', title: 'B', placeholder: false, changed: false }])
+  const some = progressOf('p', 'Pricing page', [{ id: 'a', title: 'A', width: 1440, height: null, placeholder: false, changed: true }, { id: 'b', title: 'B', width: 1440, height: null, placeholder: false, changed: false }])
   assert.equal(bannerFor({ agent: agent('working'), drawing: some, designs: [] }, say).text, 'Claude is revising Pricing page · 1 of 2 changed')
 })
 

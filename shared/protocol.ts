@@ -13,6 +13,7 @@ export type {
   AgentState,
   AgentSummary,
   ArtboardProgressState,
+  DrawingBoard,
   Banner,
   BannerKind,
   BannerTone,

@@ -1181,8 +1181,20 @@ function escapeScript(code: string): string {
 }
 
 /** The artboard document: the CSP first, then the runtime, then the design's own page. */
-export function buildSrcdoc(html: string): string {
-  const head = `<meta http-equiv="Content-Security-Policy" content="${DESIGN_CSP}"><script>${escapeScript(RUNTIME_SOURCE)}</script>`;
+/** The same policy as a design, with no script at all: a preview is drawn, never run. Nothing loads from the network either. */
+export const PREVIEW_CSP = [
+  "default-src 'none'",
+  "style-src 'unsafe-inline' data:",
+  "img-src data: blob:",
+  "font-src data:",
+  "media-src data: blob:",
+  "connect-src 'none'",
+  "form-action 'none'",
+  "base-uri 'none'",
+].join("; ");
+
+/** Puts `head` where a document's own head goes: inside <head>, else after <html>, else after the doctype. */
+function withHead(html: string, head: string): string {
   const headTag = /<head\b[^>]*>/i.exec(html);
   if (headTag) {
     const at = headTag.index + headTag[0].length;
@@ -1196,4 +1208,13 @@ export function buildSrcdoc(html: string): string {
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
   const at = doctype ? doctype[0].length : 0;
   return `${html.slice(0, at)}<head>${head}</head>${html.slice(at)}`;
+}
+
+export function buildSrcdoc(html: string): string {
+  return withHead(html, `<meta http-equiv="Content-Security-Policy" content="${DESIGN_CSP}"><script>${escapeScript(RUNTIME_SOURCE)}</script>`);
+}
+
+/** A preview of an artboard for the panel: no runtime, no script, and no scrolling. Load it in an iframe with an empty sandbox. */
+export function buildPreviewSrcdoc(html: string): string {
+  return withHead(html, `<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}"><style>html,body{overflow:hidden!important}</style>`);
 }

@@ -22,10 +22,10 @@ const drawing = (over: Partial<DrawingProgress> = {}): DrawingProgress => ({
   title: 'Checkout flow',
   mode: 'creating',
   artboards: [
-    { id: 'a', title: 'Cart summary', state: 'done' },
-    { id: 'b', title: 'Shipping address', state: 'done' },
-    { id: 'c', title: 'Payment details', state: 'active' },
-    { id: 'd', title: 'Confirmation', state: 'pending' },
+    { id: 'a', title: 'Cart summary', state: 'done', width: 1440, height: 900 },
+    { id: 'b', title: 'Shipping address', state: 'done', width: 390, height: 844 },
+    { id: 'c', title: 'Payment details', state: 'active', width: 1440, height: 900 },
+    { id: 'd', title: 'Confirmation', state: 'pending', width: 1440, height: null },
   ],
   position: 3,
   total: 4,
@@ -145,6 +145,88 @@ test('a state pushed for one design moves it between the sections', async () => 
   assert.deepEqual(titles('Needs you'), ['Pricing page', 'Onboarding flow', 'Verbatim · Identity directions'])
   assert.equal(home.$$('section[aria-label="Needs you"] .design .s').at(-1)!.textContent, '2 artboards changed')
   assert.equal(home.$('section[aria-label="Needs you"] .c')!.textContent, '3')
+})
+
+test('a finished artboard shows its page as a script-free preview, and a pending one an empty box', async () => {
+  const home = await panel()
+  const checkout = design('checkout', 'Checkout flow', 0, stateOf({}, true))
+  home.state.designs = [home.state.designs[0]!, home.state.designs[1]!, checkout, home.state.designs[3]!]
+  // The panel reads the designs again, so the new time of the design is the one its previews are keyed by.
+  await home.changed()
+  const live: Banner = { kind: 'drawing', tone: 'live', text: 'Claude is drawing Checkout flow · 3 of 4', short: 'Claude drawing 3/4', slug: 'checkout', round: null }
+  const pagesBefore = home.requests.filter((r) => r.name === 'dc.artboard').length
+  await home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('working', Date.now() - 90_000), drawing: drawing(), banner: live }))
+  const rows = [...banner(home)!.querySelectorAll('.tl li')]
+  const boxes = rows.map((row) => row.querySelector('.bthumb')!)
+  assert.equal(boxes.length, 4)
+  assert.ok(boxes.every((box) => box.getAttribute('aria-hidden') === 'true'), 'the previews are decoration; the row names the artboard')
+  assert.deepEqual(boxes.map((box) => box.classList.contains('empty')), [false, false, true, true])
+  // A landscape page fills the 48 px width; a phone-sized page fills the 32 px height.
+  const page = (at: number) => boxes[at]!.querySelector('.pg') as HTMLElement
+  assert.equal(page(0).style.width, '48px')
+  assert.equal(page(0).style.height, '30px')
+  assert.equal(page(1).style.width, '14.8px')
+  assert.equal(page(1).style.height, '32px')
+  const frame = page(0).querySelector('iframe')!
+  assert.equal(frame.getAttribute('sandbox'), '', 'no allow-scripts: the page runs no script')
+  assert.equal(frame.getAttribute('loading'), 'lazy')
+  assert.ok(frame.getAttribute('srcdoc')!.includes('<p>a</p>'), 'the frame shows the artboard\'s own page')
+  assert.ok(frame.getAttribute('srcdoc')!.includes("default-src 'none'"), 'the page may load nothing')
+  assert.ok(!frame.getAttribute('srcdoc')!.includes("script-src 'unsafe-inline'"), 'and the canvas\'s script policy is not in it')
+  assert.equal(frame.style.width, '1440px')
+  assert.equal(frame.style.height, '900px')
+  assert.equal(boxes[2]!.querySelector('iframe'), null, 'the active artboard has no page yet')
+  const pages = home.requests.filter((r) => r.name === 'dc.artboard').slice(pagesBefore)
+  assert.deepEqual(pages.map((r) => [r.input.ws, r.input.slug, r.input.artboardId, r.input.offset]), [['w1', 'checkout', 'a', 0], ['w1', 'checkout', 'b', 0]], 'one page for each finished artboard, and none for the rest')
+})
+
+test('a redraw keeps each frame, and a page written again loads into the same frame', async () => {
+  const home = await panel()
+  const at = Date.now() - 60 * 60_000
+  home.state.designs = home.state.designs.map((d) => (d.slug === 'checkout' ? { ...d, updatedAt: at, state: stateOf({}, true) } : d))
+  const live: Banner = { kind: 'drawing', tone: 'live', text: 'Claude is drawing Checkout flow · 3 of 4', short: 'Claude drawing 3/4', slug: 'checkout', round: null }
+  // dc.home answers with the workspace's status too, so a refresh keeps the drawing on the banner.
+  const push = (since: number) => home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('working', since), drawing: drawing(), banner: live }))
+  home.state.statuses.w1 = statusFor('w1', home.state.designs, { agent: agent('working', Date.now() - 90_000), drawing: drawing(), banner: live })
+  await push(Date.now() - 90_000)
+  await home.dom.settle(100)
+  const frameOf = (index: number) => banner(home)!.querySelectorAll('.tl .bthumb')[index]!.querySelector('iframe')
+  const first = frameOf(0)
+  assert.ok(first, 'the first finished artboard has its frame')
+  const requests = home.requests.filter((r) => r.name === 'dc.artboard').length
+  // The same status again: the checklist is painted in place, so the frame is the same frame, and no page is asked for again.
+  await push(Date.now() - 91_000)
+  await home.dom.settle(100)
+  assert.ok(frameOf(0) === first, 'the frame is kept')
+  assert.equal(home.requests.filter((r) => r.name === 'dc.artboard').length, requests)
+  // The design is written again (a newer time): the same frame gets the new page.
+  home.state.designs = home.state.designs.map((d) => (d.slug === 'checkout' ? { ...d, updatedAt: at + 5_000 } : d))
+  await home.changed()
+  await home.dom.settle(100)
+  assert.ok(frameOf(0) === first, 'the frame is kept when the page is written again')
+  assert.equal(home.requests.filter((r) => r.name === 'dc.artboard').length, requests + 2, 'the finished pages are asked for again')
+  home.state.statuses = {}
+})
+
+test('a page that can\'t be read leaves its box empty, and the rest of the checklist still draws', async () => {
+  const home = await panel()
+  home.state.failing.push('dc.artboard')
+  const live: Banner = { kind: 'drawing', tone: 'live', text: 'Claude is drawing Checkout flow · 3 of 4', short: 'Claude drawing 3/4', slug: 'checkout', round: null }
+  const checkout = design('checkout', 'Checkout flow', 0, stateOf({}, true))
+  home.state.designs = [home.state.designs[0]!, home.state.designs[1]!, checkout, home.state.designs[3]!]
+  await home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('working', Date.now() - 90_000), drawing: drawing({ slug: 'checkout', artboards: [{ id: 'x', title: 'Only page', state: 'done', width: 1440, height: null }] }), banner: live }))
+  const box = banner(home)!.querySelector('.tl .bthumb')!
+  assert.equal(box.querySelector('iframe'), null)
+  assert.equal(box.classList.contains('empty'), true)
+  assert.equal(banner(home)!.querySelector('.tl .t')!.textContent, 'Only page')
+  home.state.failing.pop()
+})
+
+test('a narrow panel hides the previews, and reduced motion takes the fade away', async () => {
+  const home = await panel()
+  const css = [...home.dom.document.querySelectorAll('style')].map((style) => style.textContent).join('\n')
+  assert.match(css, /@container \(max-width: 240px\) \{ \.tl \.bthumb \{ display: none; \} \}/)
+  assert.match(css, /prefers-reduced-motion: reduce[\s\S]*\.tl \.bthumb iframe \{ transition: none; \}/)
 })
 
 // ---- Stop ----
