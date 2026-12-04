@@ -1020,7 +1020,7 @@ test('the Review tab is a thread: not sent yet first, then each round with the a
     rounds: { notSent: [draft], rounds: [{ n: 1, sentAt: Date.now() - 20 * 60_000, request: 'r.md', comments: [done, open] }] },
   })
   const heads = c.$$('.dc-side-section').map((node) => node.textContent)
-  assert.deepEqual(heads, ['Not sent yet1', 'Round 1sent 20 min ago'])
+  assert.deepEqual(heads, ['Not sent yet1', 'Round 1sent 20m ago'])
   const cards = c.$$('.dc-item')
   assert.deepEqual(cards.map((card) => card.dataset.comment), [draft.id, done.id, open.id])
   assert.ok(cards[0]!.classList.contains('dc-draft'))
@@ -1063,7 +1063,7 @@ test('a comment in no round goes under a plain Resolved group with no sent time;
   const sent = sentOne(1, 'Sent one')
   const byPerson = { ...makeComment(2, 'resolved', 'Resolved while unsent'), resolvedAt: Date.now() }
   const c = await mount({ comments: [sent, byPerson], rounds: { notSent: [], rounds: [{ n: 1, sentAt: Date.now() - 60_000, request: null, comments: [sent] }] } })
-  assert.deepEqual(c.$$('.dc-side-section').map((node) => node.textContent), ['Round 1sent 1 min ago', 'Resolved1'])
+  assert.deepEqual(c.$$('.dc-side-section').map((node) => node.textContent), ['Round 1sent 1m ago', 'Resolved1'])
   assert.equal(c.$$('.dc-side-section')[1]!.dataset.round, undefined)
 })
 

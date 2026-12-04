@@ -145,7 +145,7 @@ export function stateOf(reasons: DesignState["reasons"], working: boolean): Desi
 // ---- The banner sentence ------------------------------------------------------------------------
 
 export type BannerKind = "facts" | "drawing" | "revising" | "working" | "needs-answer" | "review";
-/** The banner's colour: neutral when idle, violet while the agent draws, amber when something needs the person. */
+/** The banner's colour: neutral when idle, info blue while the agent draws, amber when something needs the person. */
 export type BannerTone = "neutral" | "live" | "needs";
 
 export interface Banner {
@@ -180,7 +180,7 @@ export function bannerFor(input: BannerInput, say: Say): Banner {
     .sort((a, b) => b.updatedAt - a.updatedAt);
 
   if (agent.state === "needs-answer") {
-    return { kind: "needs-answer", tone: "needs", text: say("bannerNeedsAnswer", { agent: name }), short: say("bannerNeedsAnswer", { agent: name }), slug: drawing?.slug ?? null, round: null };
+    return { kind: "needs-answer", tone: "needs", text: say("bannerNeedsAnswer", { agent: name }), short: say("bannerShortAnswer", { agent: name }), slug: drawing?.slug ?? null, round: null };
   }
   if (agent.state === "working") {
     if (drawing?.mode === "creating") {
@@ -213,7 +213,7 @@ export function bannerFor(input: BannerInput, say: Say): Banner {
   const parts = [designs.length === 0 ? say("bannerNoDesigns") : say(designs.length === 1 ? "bannerDesigns_one" : "bannerDesigns_other", { count: String(designs.length) })];
   if (toSend > 0) parts.push(say("bannerToSend", { count: String(toSend) }));
   parts.push(agent.state === "none" ? say("bannerNoAgent") : say(agent.state === "done" ? "bannerAgentDone" : "bannerAgentIdle", { agent: name }));
-  return { kind: "facts", tone: "neutral", text: parts.join(" · "), short: toSend > 0 ? say("bannerToSend", { count: String(toSend) }) : say("bannerShortIdle"), slug: null, round: null };
+  return { kind: "facts", tone: "neutral", text: parts.join(" · "), short: toSend > 0 ? say("bannerShortToSend", { count: String(toSend) }) : say("bannerShortIdle"), slug: null, round: null };
 }
 
 /** The title of the desktop notifications the worker shows (the sentence is the body). */

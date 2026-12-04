@@ -14,6 +14,7 @@ export interface ThemeColors {
   accentForeground: string;
   statusSuccess: string;
   statusWarning: string;
+  statusInfo: string;
   statusDanger: string;
 }
 
@@ -30,6 +31,7 @@ export function applyTheme(root: HTMLElement, colors: ThemeColors): void {
     "--dc-accent-fg": colors.accentForeground,
     "--dc-success": colors.statusSuccess,
     "--dc-warning": colors.statusWarning,
+    "--dc-info": colors.statusInfo,
     "--dc-danger": colors.statusDanger,
   };
   for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
@@ -39,7 +41,10 @@ export const CANVAS_CSS = `
 .dc-root { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--dc-bg); color: var(--dc-fg);
   font: 13px/1.4 var(--orca-font-sans, system-ui, -apple-system, "Segoe UI", sans-serif); overflow: hidden; outline: none;
   --dc-radius: var(--orca-radius, 6px); --dc-mono: var(--orca-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); container-type: inline-size;
-  --dc-ease-out: cubic-bezier(0.23, 1, 0.32, 1); --dc-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1); }
+  --dc-ease-out: cubic-bezier(0.23, 1, 0.32, 1); --dc-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  /* Small text in a status colour uses its ink (the colour mixed 50% with the text colour), as everywhere in the fishbone family. */
+  --dc-success-ink: color-mix(in srgb, var(--dc-success) 50%, var(--dc-fg)); --dc-warning-ink: color-mix(in srgb, var(--dc-warning) 50%, var(--dc-fg));
+  --dc-info-ink: color-mix(in srgb, var(--dc-info) 50%, var(--dc-fg)); --dc-danger-ink: color-mix(in srgb, var(--dc-danger) 50%, var(--dc-fg)); }
 .dc-root * { box-sizing: border-box; }
 .dc-root button { font: inherit; color: inherit; }
 .dc-toolbar { display: flex; align-items: center; gap: 10px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--dc-border);
@@ -48,9 +53,9 @@ export const CANVAS_CSS = `
 /* The state pill and the facts chip beside the title. */
 .dc-pill { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 12px; font-size: 12px; white-space: nowrap; flex: none; }
 .dc-pill[hidden] { display: none; }
-.dc-pill[data-tone="needs"] { background: color-mix(in srgb, var(--dc-warning) 14%, transparent); color: color-mix(in srgb, var(--dc-warning) 75%, var(--dc-fg)); }
-.dc-pill[data-tone="live"] { background: color-mix(in srgb, var(--dc-accent) 14%, transparent); color: var(--dc-accent); }
-.dc-pill[data-tone="done"] { background: color-mix(in srgb, var(--dc-success) 14%, transparent); color: color-mix(in srgb, var(--dc-success) 75%, var(--dc-fg)); }
+.dc-pill[data-tone="needs"] { background: color-mix(in srgb, var(--dc-warning) 14%, var(--dc-surface)); color: var(--dc-warning-ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dc-warning) 32%, transparent); }
+.dc-pill[data-tone="live"] { background: color-mix(in srgb, var(--dc-info) 14%, var(--dc-surface)); color: var(--dc-info-ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dc-info) 32%, transparent); }
+.dc-pill[data-tone="done"] { background: color-mix(in srgb, var(--dc-success) 14%, var(--dc-surface)); color: var(--dc-success-ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dc-success) 32%, transparent); }
 .dc-pill[data-tone="quiet"] { color: var(--dc-muted); border: 1px solid var(--dc-border); }
 .dc-chip { color: var(--dc-muted); border: 1px solid var(--dc-border); font-variant-numeric: tabular-nums; }
 /* The tools: a floating dock at the bottom centre of the canvas. */
@@ -71,7 +76,7 @@ export const CANVAS_CSS = `
 .dc-dock[data-compact="2"] [data-tool="hand"], .dc-dock[data-compact="2"] [data-tool="preview"] { display: none; }
 .dc-spacer { flex: 1; }
 /* Keyboard focus and press feedback. The ring follows Orca's; the press scales the content, so a tooltip stays put. */
-.dc-root :is(button, select, input, summary):not(.dc-menu-pick, .dc-switch input, .dc-input, .dc-textarea, .dc-menu-field, .dc-menu-filter):focus-visible { outline: 2px solid var(--orca-ring, var(--dc-accent)); outline-offset: 1px; }
+.dc-root :is(button, select, input, summary):not(.dc-menu-pick, .dc-switch input, .dc-input, .dc-textarea, .dc-menu-field, .dc-menu-filter):focus-visible { outline: 2px solid Highlight; outline-offset: 1px; }
 .dc-btn, .dc-tab, .dc-segment, .dc-picker { transition: background-color .12s ease, transform .12s cubic-bezier(.23, 1, .32, 1); }
 .dc-btn svg, .dc-btn .dc-label { transition: transform .12s cubic-bezier(.23, 1, .32, 1); }
 .dc-btn:not([data-tip]):active:not(:disabled), .dc-tab:active, .dc-segment:active { transform: scale(.97); }
@@ -112,7 +117,7 @@ export const CANVAS_CSS = `
 .dc-menu-item:hover, .dc-menu-item:focus-within { background: var(--dc-surface2); }
 .dc-menu-pick { flex: 1; min-width: 0; height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border: 0; border-radius: var(--dc-radius);
   background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; outline: none; }
-.dc-menu-pick:focus-visible { box-shadow: inset 0 0 0 1.5px var(--dc-accent); }
+.dc-menu-pick:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
 .dc-menu-icon { width: 16px; height: 16px; flex: none; display: grid; place-items: center; color: var(--dc-muted); }
 .dc-current .dc-menu-icon { color: var(--dc-accent); }
 .dc-menu-icon svg { width: 16px; height: 16px; display: block; }
@@ -162,7 +167,7 @@ export const CANVAS_CSS = `
   background: var(--dc-accent); color: var(--dc-accent-fg); font-size: 10.5px; font-weight: 700; line-height: 1; pointer-events: none; }
 .dc-badge:empty { display: none; }
 .dc-status { min-width: 150px; justify-content: flex-end; max-width: 320px; overflow: hidden; text-overflow: ellipsis; display: inline-flex; align-items: center; gap: 6px; color: var(--dc-muted); white-space: nowrap; }
-.dc-dot { width: 8px; height: 8px; border-radius: 4px; background: var(--dc-accent); animation: dc-pulse 1.6s ease-in-out infinite; }
+.dc-dot { width: 8px; height: 8px; border-radius: 4px; background: var(--dc-info); animation: dc-pulse 1.6s ease-in-out infinite; }
 @keyframes dc-pulse { 50% { opacity: .3; } }
 /* The status dot stops pulsing while the editor is in the background (canvas.ts sets dc-hidden). */
 .dc-root.dc-hidden .dc-dot { animation-play-state: paused; }
@@ -198,13 +203,13 @@ export const CANVAS_CSS = `
 .dc-board-label.dc-label-off { padding: 0; gap: 0; }
 .dc-board-label [hidden] { display: none !important; }
 .dc-changed { font-size: 10.5px; line-height: 16px; padding: 0 5px; border-radius: 4px; align-self: center;
-  background: color-mix(in srgb, var(--dc-warning) 16%, transparent); color: color-mix(in srgb, var(--dc-warning) 75%, var(--dc-fg)); }
+  background: color-mix(in srgb, var(--dc-warning) 16%, transparent); color: var(--dc-warning-ink); }
 .dc-board-name { font: inherit; font-weight: 600; color: var(--dc-fg); background: none; border: 0; padding: 0; margin: 0; cursor: inherit; border-radius: 3px; }
-.dc-board-name:focus-visible, .dc-board-reload:focus-visible { outline: 2px solid var(--dc-accent); outline-offset: 1px; }
+.dc-board-name:focus-visible, .dc-board-reload:focus-visible { outline: 2px solid Highlight; outline-offset: 1px; }
 .dc-root[data-mode="move"] .dc-board-label::before { content: ""; flex: none; align-self: center; width: 6px; height: 9px; opacity: .6;
   background: radial-gradient(circle, currentColor 0.9px, transparent 1.2px) 0 0 / 3px 3px; }
-.dc-board-status { display: inline-flex; align-items: center; gap: 6px; color: var(--dc-warning); }
-.dc-board-status.dc-broken { color: var(--dc-danger); }
+.dc-board-status { display: inline-flex; align-items: center; gap: 6px; color: var(--dc-warning-ink); }
+.dc-board-status.dc-broken { color: var(--dc-danger-ink); }
 .dc-board-status svg, .dc-board-reload-icon svg { width: 14px; height: 14px; flex: none; }
 .dc-board-reload { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--dc-border);
   background: var(--dc-surface); color: var(--dc-fg); font: inherit; font-size: 12px; cursor: pointer; }
@@ -365,8 +370,8 @@ export const CANVAS_CSS = `
   background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .12s; }
 .dc-switch input:checked + span { background: var(--dc-accent); }
 .dc-switch input:checked + span::after { transform: translateX(12px); }
-.dc-switch input:focus-visible + span { outline: 2px solid var(--dc-accent); outline-offset: 2px; }
-.dc-tweak-warn { overflow-wrap: anywhere; margin-top: 6px; font-size: 12px; color: var(--dc-warning); }
+.dc-switch input:focus-visible + span { outline: 2px solid Highlight; outline-offset: 2px; }
+.dc-tweak-warn { overflow-wrap: anywhere; margin-top: 6px; font-size: 12px; color: var(--dc-warning-ink); }
 .dc-row.dc-tweak-actions { margin-top: 0; }
 .dc-side-section { display: flex; align-items: center; gap: 8px; margin: 12px 2px 6px; font-size: 12px; font-weight: 600; }
 .dc-count-n { font-weight: 400; color: var(--dc-muted); font-variant-numeric: tabular-nums; }
@@ -377,13 +382,13 @@ export const CANVAS_CSS = `
 .dc-item.dc-draft:hover { background: var(--dc-bg); border-color: color-mix(in srgb, var(--dc-fg) 28%, var(--dc-border)); }
 .dc-item-hit { display: flex; gap: 9px; align-items: flex-start; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .dc-item-text { flex: 1; min-width: 0; }
-.dc-item:has(.dc-item-hit:focus-visible) { outline: 2px solid var(--orca-ring, var(--dc-accent)); outline-offset: -2px; }
+.dc-item:has(.dc-item-hit:focus-visible) { outline: 2px solid Highlight; outline-offset: -2px; }
 .dc-item-hit:focus-visible { outline: 0; }
 .dc-item.dc-dim .dc-num, .dc-item.dc-dim .dc-item-body { opacity: .6; }
 .dc-item-done { margin-left: auto; display: inline-flex; color: var(--dc-success); }
 .dc-item-done svg { width: 13px; height: 13px; }
 .dc-when { font-weight: 400; }
-.dc-side-section:focus-visible { outline: 2px solid var(--orca-ring, var(--dc-accent)); outline-offset: 2px; border-radius: 4px; }
+.dc-side-section:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; border-radius: 4px; }
 .dc-resolved-note b { font-weight: 600; margin-right: 2px; }
 .dc-item-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dc-item-more { margin: 2px 0 0 25px; width: auto; height: 22px; }
@@ -464,7 +469,7 @@ export const CANVAS_CSS = `
 .dc-sheet .dc-btn.dc-primary .dc-dot { background: var(--dc-accent-fg); }
 @media (prefers-reduced-motion: reduce) { .dc-sheet .dc-dot { animation: none; } }
 .dc-sheet:focus { outline: none; }
-.dc-error { margin: 0; color: var(--dc-danger); font-size: 12px; overflow-wrap: anywhere; max-height: 72px; overflow: auto; }
+.dc-error { margin: 0; color: var(--dc-danger-ink); font-size: 12px; overflow-wrap: anywhere; max-height: 72px; overflow: auto; }
 /* Empty, it stays in the DOM for screen readers but takes no space: its flex gap is cancelled here. */
 .dc-error:empty { margin-top: -10px; }
 .dc-error svg { width: 14px; height: 14px; vertical-align: -2px; margin-right: 6px; }

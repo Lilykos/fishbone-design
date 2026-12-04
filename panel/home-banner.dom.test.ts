@@ -45,7 +45,7 @@ test('after a review: an amber card with the sentence, the round, and Review cha
   await home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('done', since), banner: review }))
   const card = banner(home)!
   assert.equal(card.className, 'banner needs')
-  assert.match(card.querySelector('.who')!.textContent!, /Claude finished 4 min ago/)
+  assert.match(card.querySelector('.who')!.textContent!, /Claude finished 4m ago/)
   assert.equal(card.querySelector('.who .side')!.textContent, 'Round 2')
   assert.equal(card.querySelector('.say')!.textContent, 'Claude revised Pricing page and resolved 2 of your comments.')
   assert.equal(card.querySelector('.say em')!.textContent, 'Pricing page', 'the design is underlined')
@@ -76,11 +76,11 @@ test('a review says when the agent finished: when the design last changed, or wh
   await home.changed()
   const none = { state: 'none' as const, agent: null, name: '', terminalId: null, since: null }
   await home.pushStatus(statusFor('w1', home.state.designs, { agent: none, banner: { ...review, text: 'The agent revised Pricing page and resolved 2 of your comments.' } }))
-  assert.equal(banner(home)!.querySelector('.who .text')!.textContent, 'The agent finished 4 min ago')
+  assert.equal(banner(home)!.querySelector('.who .text')!.textContent, 'The agent finished 4m ago')
   assert.equal(banner(home)!.querySelector('.who .side')!.textContent, 'Round 2')
   // A name Orca knows is used in place of the fallback.
   await home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('done', Date.now() - 2 * 60_000), banner: { ...review, text: 'Codex revised Pricing page and resolved 2 of your comments.' } }))
-  assert.equal(banner(home)!.querySelector('.who .text')!.textContent, 'Claude finished 2 min ago')
+  assert.equal(banner(home)!.querySelector('.who .text')!.textContent, 'Claude finished 2m ago')
 })
 
 test('while the agent draws, the banner is the checklist of artboards, with Watch on canvas and no Stop', async () => {
@@ -91,7 +91,7 @@ test('while the agent draws, the banner is the checklist of artboards, with Watc
   await home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('working', Date.now() - 90_000), drawing: drawing(), banner: live }))
   const card = banner(home)!
   assert.equal(card.className, 'banner live')
-  assert.equal(card.querySelector('.who .text')!.textContent, 'Claude is drawing · 1 min')
+  assert.equal(card.querySelector('.who .text')!.textContent, 'Claude is drawing · 1m')
   assert.equal(card.querySelector('.who .side')!.textContent, '3 of 4')
   assert.equal(card.querySelector('.say')!.textContent, 'Drawing Checkout flow, a new high-fidelity design.')
   assert.deepEqual([...card.querySelectorAll('.tl li')].map((li) => [li.querySelector('.t')!.textContent, li.className]), [

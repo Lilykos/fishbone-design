@@ -25,7 +25,8 @@ const type = (home: Home, text: string) => {
 test('the header has the mark, the name, the workspace picker, the gear and + New', async () => {
   const home = await panel()
   assert.ok(home.$('.top .logo svg'), 'the logo is drawn inline')
-  assert.equal(home.$('.nm b')!.textContent, 'fishbone Design')
+  assert.equal(home.$('h1.wm [role="img"]')!.getAttribute('aria-label'), 'fishbone Design', 'the wordmark names the panel')
+  assert.ok(home.$('.wm svg'), 'the wordmark is drawn inline')
   assert.equal(home.$('.wspick .label')!.textContent, 'Shop · main')
   assert.deepEqual([...(home.$('#f-ws') as HTMLSelectElement).options].map((o) => o.text), ['Choose a workspace to start in.', 'Shop · main', 'Docs · docs'])
   assert.equal(home.$('.top .ib')!.getAttribute('aria-label'), 'Settings')
@@ -49,7 +50,7 @@ test('Needs you, Working and All designs list the workspace\'s designs, with why
   const all = section(home, 'All designs')
   assert.deepEqual(titles(all), ['Pricing page', 'Onboarding flow', 'Checkout flow', 'Verbatim · Identity directions'])
   assert.equal(home.$('section[aria-label="All designs"] .c')!.textContent, '4')
-  assert.equal(all[0]!.querySelector('.w')!.textContent, '3 h ago')
+  assert.equal(all[0]!.querySelector('.w')!.textContent, '3h ago')
   assert.equal(all[0]!.className.includes('mini'), true)
 })
 

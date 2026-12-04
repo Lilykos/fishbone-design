@@ -9,11 +9,12 @@ import { pinColor, readSettings, writeSetting, type SettingKey, type Settings } 
 import { renderBanner } from "./home-banner";
 import { createComposer } from "./home-composer";
 import { css } from "./home-css";
-import { agentLabel, el, icon, SPINNER } from "./home-dom";
+import { agentLabel, ago, el, icon, SPINNER } from "./home-dom";
 import { createList, type ListView } from "./home-list";
 import { createSettingsMenu } from "./home-settings";
 import { keepCovers } from "./home-thumbs";
-import { LOGO_SVG } from "./logo";
+import { lockupName, logoMarkup, wordmarkMarkup } from "./home-brand";
+import { tokensCss } from "./fishbone-tokens";
 
 const request = (name: string, input: unknown, options?: { timeoutMs: number }) => orca.plugin.request(name as never, input as never, options) as Promise<any>;
 /** Plugin storage is optional: a failed read or write just means the choice isn't remembered. */
@@ -31,6 +32,8 @@ let chosenWs: string | null = null;
 let pickedByHand = false;
 let screen: "list" | "compose" = "list";
 let loaded = false;
+// When the designs on screen were last read; null until the first read works.
+let loadedAt: number | null = null;
 let filterText = "";
 let filterOpen = false;
 let showAll = false;
@@ -43,14 +46,22 @@ let started: { ws: string; known: Set<string>; brief: string; agent: string } | 
 let startedTimer: ReturnType<typeof setTimeout> | null = null;
 
 const style = el("style");
-style.textContent = css;
+style.textContent = `${tokensCss}\n${css}`;
 document.head.append(style);
 
 // ---- Header ----
+// The lockup and the gear on one row, then the context line (the workspace as the picker) with + New.
 const top = el("header", "top");
+const lockup = el("div", "lockup");
 const logo = el("span", "logo");
-logo.innerHTML = LOGO_SVG;
-const name = el("div", "nm");
+logo.innerHTML = logoMarkup();
+// With no design open the wordmark is the panel's heading for screen readers.
+const heading = el("h1", "wm");
+const wordmark = el("span");
+wordmark.setAttribute("role", "img");
+wordmark.setAttribute("aria-label", lockupName());
+wordmark.innerHTML = wordmarkMarkup();
+heading.append(wordmark);
 const wsPick = el("label", "wspick");
 const wsLabel = el("span", "label");
 const wsSelect = el("select");
@@ -59,7 +70,6 @@ wsSelect.setAttribute("aria-label", t("panelWorkspace"));
 wsPick.append(wsLabel);
 wsPick.insertAdjacentHTML("beforeend", icon("chevronDown", 12));
 wsPick.append(wsSelect);
-name.append(el("b", "", t("panelAppName")), wsPick);
 const gear = el("button", "ib");
 gear.type = "button";
 gear.innerHTML = icon("gear", 16);
@@ -69,21 +79,31 @@ gear.setAttribute("aria-haspopup", "menu");
 gear.setAttribute("aria-expanded", "false");
 const newButton = el("button", "new");
 newButton.type = "button";
-newButton.innerHTML = `${icon("plus", 15)}`;
+newButton.innerHTML = `${icon("plus", 14)}`;
 newButton.append(t("panelNew"));
 newButton.title = t("panelNewDesign");
-top.append(logo, name, gear, newButton);
+lockup.append(logo, heading, gear);
+const context = el("div", "context");
+context.append(wsPick, newButton);
+top.append(lockup, context);
 
 // ---- Pieces ----
 const bannerHost = el("div", "bannerhost");
 const notice = el("div", "error");
 notice.setAttribute("role", "alert");
-const loadNote = el("div", "error loadnote");
+// A refresh that failed (UI guide §5.8, §6): before anything loaded it is an error (danger); after, the designs shown
+// are the last ones read, so it is a stale notice (warning) and the panel keeps them.
+const loadNote = el("div", "callout");
 loadNote.hidden = true;
+loadNote.setAttribute("role", "alert");
+const loadText = el("span", "msg");
 const retry = el("button", "btn", t("retry"));
 retry.type = "button";
 retry.addEventListener("click", () => void refresh());
-loadNote.append(el("span"), retry);
+loadNote.append(loadText, retry);
+// "Updated 3 min ago": when the designs shown last changed.
+const updated = el("p", "updated");
+updated.hidden = true;
 
 const menu = createSettingsMenu({ settings: () => settings, change: changeSetting, anchor: gear });
 
@@ -169,7 +189,7 @@ const composeSlot = el("div");
 composeScreen.append(back, el("h2", "compose-title", t("panelNewDesign")), composeSlot);
 
 // The first run comes before the list, so with no design here its explanation and composer lead and the other workspaces sit under them.
-document.body.append(top, menu.node, bannerHost, notice, loadNote, firstRun, list.node, composeScreen);
+document.body.append(top, menu.node, loadNote, bannerHost, notice, firstRun, list.node, updated, composeScreen);
 
 // ---- Rendering ----
 const statusOf = (): WorkspaceStatus | null => (chosenWs ? statuses.get(chosenWs) ?? null : null);
@@ -228,6 +248,8 @@ function paintBanner(): void {
   );
 }
 
+/** A reason as a sentence: capital first, full stop last. */
+const sentence = (text: string): string => (text ? text.charAt(0).toUpperCase() + text.slice(1) + (/[.?!]$/.test(text) ? "" : ".") : text);
 const fail = (error: unknown): void => void (notice.textContent = describeFailure(error));
 async function openFromBanner(slug: string): Promise<void> {
   const design = designsHere().find((candidate) => candidate.slug === slug);
@@ -312,7 +334,16 @@ function render(): void {
   }
   // On a first run the facts ("No designs yet · Claude idle") say nothing the screen doesn't.
   bannerHost.hidden = composing || (empty && bannerHost.querySelector(".facts") !== null);
+  paintUpdated(composing || empty);
   newButton.setAttribute("aria-pressed", String(composing));
+}
+
+/** The footer: when the newest of this workspace's designs changed. Hidden on the first run and the composer. */
+function paintUpdated(hide = false): void {
+  const here = designsHere();
+  const latest = here.length > 0 ? Math.max(...here.map((design) => design.updatedAt)) : null;
+  updated.hidden = hide || !loaded || latest === null;
+  if (!updated.hidden && latest !== null) updated.textContent = t("panelUpdated", { when: ago(latest) });
 }
 
 // ---- Settings ----
@@ -415,11 +446,13 @@ async function loadHome(): Promise<void> {
   try {
     home = await request("dc.home", {});
   } catch (error) {
-    loadNote.firstElementChild!.textContent = t("panelLoadFailed", { error: describeFailure(error) });
+    loadNote.dataset.tone = loadedAt !== null ? "warning" : "danger";
+    loadText.textContent = loadedAt !== null ? t("panelStale", { time: new Intl.DateTimeFormat("en", { hour: "numeric", minute: "2-digit" }).format(loadedAt) }) : t("panelLoadFailed", { error: sentence(describeFailure(error)) });
     loadNote.hidden = false;
     return;
   }
   loadNote.hidden = true;
+  loadedAt = Date.now();
   workspaces = home.workspaces;
   designs = home.designs;
   for (const row of workspaces) statuses.set(row.ws, row.status);
@@ -515,7 +548,11 @@ new IntersectionObserver((entries) => {
   if (entries.some((entry) => entry.isIntersecting)) onBecameVisible();
 }).observe(document.body);
 // Ages and "1 min" read right as time passes.
+let ticks = 0;
 const tick = setInterval(() => {
-  if (loaded && screen === "list") render();
-}, 30_000);
+  if (!loaded || screen !== "list") return;
+  // The footer ticks every 15 s; the rows and the banner re-read their ages every other tick.
+  if (++ticks % 2 === 0) render();
+  else paintUpdated();
+}, 15_000);
 (tick as { unref?: () => void }).unref?.();

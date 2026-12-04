@@ -10,8 +10,8 @@ const MIN = 60_000
 
 test('ago: just now, minutes, hours, yesterday, days, then the date', () => {
   assert.equal(ago(NOW - 20_000, NOW), 'just now')
-  assert.equal(ago(NOW - 12 * MIN, NOW), '12 min ago')
-  assert.equal(ago(NOW - 2 * 60 * MIN, NOW), '2 h ago')
+  assert.equal(ago(NOW - 12 * MIN, NOW), '12m ago')
+  assert.equal(ago(NOW - 2 * 60 * MIN, NOW), '2h ago')
   assert.equal(ago(NOW - 26 * 60 * MIN, NOW), 'Yesterday')
   assert.equal(ago(NOW - 3 * 24 * 60 * MIN, NOW), '3 days ago')
   assert.equal(ago(NOW - 9 * 24 * 60 * MIN, NOW), 'Nov 24')
@@ -22,8 +22,8 @@ test('ago: just now, minutes, hours, yesterday, days, then the date', () => {
 test('elapsed: just started under a minute, else minutes', () => {
   assert.equal(elapsed(null, NOW), 'just started')
   assert.equal(elapsed(NOW - 30_000, NOW), 'just started')
-  assert.equal(elapsed(NOW - 90_000, NOW), '1 min')
-  assert.equal(elapsed(NOW - 12 * MIN, NOW), '12 min')
+  assert.equal(elapsed(NOW - 90_000, NOW), '1m')
+  assert.equal(elapsed(NOW - 12 * MIN, NOW), '12m')
 })
 
 test('needsLine: what the agent did, then what is waiting to be sent', () => {

@@ -14,7 +14,7 @@ the Paseo plugin open unchanged.
 
 ## Use it
 
-1. **Start a design.** Open the **fishbone Design** panel in the right sidebar (or press `Cmd/Ctrl+Alt+D` for
+1. **Start a design.** Open the **fishbone Design** panel in the right sidebar (the status bar item and **Design: Open panel** do the same; or press `Cmd/Ctrl+Alt+D` for
    **Design: Open canvas**, which creates `fishbone-design/canvas.design.json` the first time). Describe what you want,
    pick the agent, and press **Create** (`Cmd/Ctrl+Enter`). The agent draws it as HTML artboards in `fishbone-design/`,
    and the canvas opens on them. An agent has to be installed; with none running, the panel starts one.

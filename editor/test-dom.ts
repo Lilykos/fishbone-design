@@ -83,7 +83,7 @@ export function installDom(WindowCtor: WindowClass, size = { width: 1200, height
 
 export const THEME: ThemeColors = {
   surface0: '#fff', surface1: '#f7f7f7', surface2: '#eee', border: '#ddd', foreground: '#111', foregroundMuted: '#666',
-  accent: '#2563eb', accentForeground: '#fff', statusSuccess: '#1f8a5b', statusWarning: '#b7791f', statusDanger: '#dc2626',
+  accent: '#2563eb', accentForeground: '#fff', statusSuccess: '#30a46c', statusWarning: '#e2a336', statusInfo: '#3b82f6', statusDanger: '#dc2626',
 }
 
 export const TWEAKS: Tweak[] = [

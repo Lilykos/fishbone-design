@@ -295,8 +295,8 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
   let focusedWs: string | null = null;
   let stopped = false;
 
-  const barTone = (banner: Banner) =>
-    banner.kind === "needs-answer" ? "warning" : banner.kind === "review" ? "success" : banner.tone === "live" ? "accent" : "neutral";
+  // Colour only for attention (UI guide §10): something to review or an answer to give.
+  const barTone = (banner: Banner) => (banner.kind === "needs-answer" || banner.kind === "review" ? "warning" : "neutral");
 
   function showInBar(status: WorkspaceStatus): void {
     void host.call("statusBar.update", { id: STATUS_ITEM, text: status.banner.short, tooltip: status.banner.text, tone: barTone(status.banner), visible: true }).catch(() => {});

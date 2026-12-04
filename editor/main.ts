@@ -21,7 +21,7 @@ function css(name: string, fallback: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 }
 
-/** Orca's theme as the canvas's colors. Orca has no success/warning tokens, so those are fixed. */
+/** Orca's theme as the canvas's colors. Orca has no success, warning or info tokens, so those are the family's. */
 export function readTheme(): ThemeColors {
   const dark = document.documentElement.classList.contains("dark");
   return {
@@ -33,8 +33,10 @@ export function readTheme(): ThemeColors {
     foregroundMuted: css("--orca-muted-foreground", dark ? "#a0a0a0" : "#666666"),
     accent: css("--orca-primary", "#2563eb"),
     accentForeground: css("--orca-primary-foreground", "#ffffff"),
-    statusSuccess: dark ? "#3fb27f" : "#1f8a5b",
-    statusWarning: dark ? "#e2b052" : "#a86f00",
+    // Orca has no success, warning or info colours: these are the fishbone family's (fishbone-tokens.css, UI guide §3.2).
+    statusSuccess: "#30a46c",
+    statusWarning: "#e2a336",
+    statusInfo: dark ? "#60a5fa" : "#3b82f6",
     statusDanger: css("--orca-destructive", "#dc2626"),
   };
 }
