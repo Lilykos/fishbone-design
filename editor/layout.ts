@@ -334,6 +334,25 @@ export function revealRect(view: View, rect: Rect, width: number, height: number
   return { zoom: view.zoom, x: view.x + shift(left, w, width), y: view.y + shift(top, h, height) };
 }
 
+/**
+ * The part of the world (in world coordinates) that a viewport of `width` × `height` px shows under `view`,
+ * grown by `margin` viewports on every side. Null when the viewport has no size yet.
+ */
+export function worldRange(view: View, width: number, height: number, margin = 1): Rect | null {
+  if (width <= 0 || height <= 0 || view.zoom <= 0) return null;
+  return {
+    x: (-view.x - width * margin) / view.zoom,
+    y: (-view.y - height * margin) / view.zoom,
+    width: (width * (1 + 2 * margin)) / view.zoom,
+    height: (height * (1 + 2 * margin)) / view.zoom,
+  };
+}
+
+/** Whether two rects overlap (touching edges do not count). */
+export function overlaps(a: Rect, b: Rect): boolean {
+  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+}
+
 /** Zoom steps for the + and − buttons, as in most design tools. */
 export const ZOOM_STEPS = [0.1, 0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 

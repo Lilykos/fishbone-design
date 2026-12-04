@@ -46,6 +46,7 @@ import {
   keepCentered,
   labelRoom,
   nextLabelPx,
+  overlaps,
   revealRect,
   settleLayout,
   rowLabelCap,
@@ -56,6 +57,7 @@ import {
   type Placed,
   stepZoom,
   type View,
+  worldRange,
   zoomAt,
 } from "./layout";
 import { buildSrcdoc } from "./runtime";
@@ -174,7 +176,12 @@ interface Board {
   view: ArtboardView;
   wrap: HTMLDivElement;
   label: HTMLDivElement;
+  /** The page's iframe; null while the artboard is off screen (see `updateMounts`) or has no page to show. */
   frame: HTMLIFrameElement | null;
+  /** What stands in for the frame while it is not mounted: the same white sheet, empty. */
+  idle: HTMLDivElement | null;
+  /** Since when the artboard has been out of range with its frame still mounted; null while in range. */
+  offSince: number | null;
   error: HTMLDivElement | null;
   /** The fixed height, else the page's own height once it reports it. */
   height: number;
@@ -232,6 +239,10 @@ const COMMENT_LIMIT = 4000;
 /** 3812 → "3 812", for counts a person reads. */
 const digits = (n: number): string => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
 
+/** Artboards within this many viewports of the visible area keep a live page; the rest are empty sheets. */
+const MOUNT_MARGIN = 1;
+/** A page that has been out of that range this long is unmounted (panning back and forth does not reload it). */
+const UNMOUNT_AFTER_MS = 20_000;
 /** A page that has not reported ready after this long is marked not responding. */
 const STALL_MS = 8000;
 /** Below this many screen px an artboard's label shows only its number. */
@@ -770,6 +781,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     for (const board of boards.values()) board.label.style.transform = `scale(${1 / view.zoom})`;
     placeHeadings();
     queueLabels();
+    queueMounts();
     positionPopover();
   }
 
@@ -966,11 +978,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         height: `${rect.height}px`,
       });
       if (board.frame) board.frame.style.height = `${rect.height}px`;
+      if (board.idle) board.idle.style.height = `${rect.height}px`;
     }
     if (!userMoved) fit();
     else applyView();
     labelAll();
     syncZoomFlags();
+    updateMounts();
     hintBoards();
   }
 
@@ -1143,7 +1157,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       return;
     }
     board.stalled = false;
-    loadFrame(board);
+    loadFrame(board, true);
     boardLabel(board);
   }
 
@@ -1168,7 +1182,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** The placeholder shimmers while a page loads; it stops once the page is ready, stalled or unreadable. */
   function markLoad(board: Board): void {
-    board.wrap.classList.toggle("dc-loading", board.view.html !== null && !board.ready && !board.stalled);
+    board.wrap.classList.toggle("dc-loading", board.view.html !== null && !!board.frame && !board.ready && !board.stalled);
   }
 
   function stopStall(board: Board): void {
@@ -1204,13 +1218,16 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     });
   }
 
-  function loadFrame(board: Board): void {
+  /** Reloads the page of a mounted board. An off-screen board only keeps its new content, to load when it comes into range. */
+  function loadFrame(board: Board, mount = false): void {
     board.error?.remove();
     board.error = null;
     if (board.view.html === null) {
       stopStall(board);
       board.frame?.remove();
       board.frame = null;
+      board.idle?.remove();
+      board.idle = null;
       board.ready = false;
       const error = el("div", "dc-board-error", board.view.error ?? t("pageMissing"));
       board.error = error;
@@ -1218,12 +1235,20 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       markLoad(board);
       return;
     }
+    if (!board.frame && !mount) {
+      showIdle(board);
+      markLoad(board);
+      return;
+    }
     if (!board.frame) {
+      board.idle?.remove();
+      board.idle = null;
       const frame = el("iframe", "dc-board-frame");
       // No allow-same-origin: the design runs in an opaque origin and cannot reach Paseo.
       frame.setAttribute("sandbox", "allow-scripts allow-modals");
       frame.title = board.view.title;
       frame.style.width = `${board.view.width}px`;
+      if (board.placed) frame.style.height = `${board.placed.height}px`;
       board.frame = frame;
       board.wrap.append(frame);
     }
@@ -1231,6 +1256,80 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     board.frame.srcdoc = buildSrcdoc(board.view.html);
     watchStall(board);
     markLoad(board);
+  }
+
+  /** The empty sheet drawn where an off-screen page would be: same size, shadow and ring as the frame. */
+  function showIdle(board: Board): void {
+    if (!board.idle) {
+      const idle = el("div", "dc-board-frame dc-board-idle");
+      idle.setAttribute("aria-hidden", "true");
+      board.idle = idle;
+      board.wrap.append(idle);
+    }
+    board.idle.style.width = `${board.view.width}px`;
+    board.idle.style.height = `${board.placed?.height ?? board.height}px`;
+  }
+
+  // ---- Which pages are alive ---------------------------------------------------------------
+  // Only artboards in (or within a viewport of) the visible area run their page. The rest are empty
+  // sheets, so a design of dozens of pages does not run them all at once. The range comes from the pan
+  // and zoom already kept in `view`; a change of either is checked once per animation frame.
+
+  let mountsQueued = false;
+  let unmountTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The board whose page holds the person's selection (an element picked or being moved). */
+  let selectedBoardId: string | null = null;
+
+  function queueMounts(): void {
+    if (mountsQueued) return;
+    mountsQueued = true;
+    win!.requestAnimationFrame(updateMounts);
+  }
+
+  /** A page the person is working in is never taken away, wherever the camera is. */
+  function inUse(board: Board): boolean {
+    if (board.editing || selectedBoardId === board.view.id) return true;
+    if (popover?.state.boardId === board.view.id) return true;
+    // A previewed tweak outlines what it drives on the pages that have such elements.
+    return !!tweakShown && (board.tweakCounts?.[tweakShown] ?? 0) > 0;
+  }
+
+  function updateMounts(): void {
+    mountsQueued = false;
+    if (destroyed) return;
+    const size = viewportSize();
+    const range = worldRange(view, size.width, size.height, MOUNT_MARGIN);
+    const now = Date.now();
+    let soonest: number | null = null;
+    for (const board of boards.values()) {
+      if (board.view.html === null) continue;
+      const near = !!board.placed && (!range || overlaps(board.placed, range));
+      if (near || inUse(board)) {
+        board.offSince = null;
+        if (!board.frame && board.placed) loadFrame(board, true);
+        continue;
+      }
+      if (!board.frame) continue;
+      board.offSince ??= now;
+      const left = UNMOUNT_AFTER_MS - (now - board.offSince);
+      if (left > 0) {
+        soonest = soonest === null ? left : Math.min(soonest, left);
+        continue;
+      }
+      unmountFrame(board);
+    }
+    if (unmountTimer) clearTimeout(unmountTimer);
+    unmountTimer = soonest === null ? null : setTimeout(queueMounts, soonest + 20);
+  }
+
+  /** Drops a page that is far off screen. What the canvas keeps about it (height, tweak counts, pins, tags) stays. */
+  function unmountFrame(board: Board): void {
+    stopStall(board);
+    board.frame?.remove();
+    board.frame = null;
+    board.ready = false;
+    board.offSince = null;
+    loadFrame(board);
   }
 
   function createBoard(artboard: ArtboardView): Board {
@@ -1248,6 +1347,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       wrap,
       label,
       frame: null,
+      idle: null,
+      offSince: null,
       error: null,
       height: artboard.height ?? DEFAULT_PAGE_HEIGHT,
       ready: false,
@@ -1287,6 +1388,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     nodes.reload.addEventListener("click", () => void reloadBoard(board));
     loadFrame(board);
     boardLabel(board);
+    queueMounts();
     return board;
   }
 
@@ -1310,6 +1412,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       const resized = existing.view.width !== artboard.width || existing.view.height !== artboard.height;
       existing.view = artboard;
       if (existing.frame) existing.frame.style.width = `${artboard.width}px`;
+      if (existing.idle) existing.idle.style.width = `${artboard.width}px`;
       if (artboard.height) existing.height = artboard.height;
       if (reload) loadFrame(existing);
       boardLabel(existing);
@@ -1638,6 +1741,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (!popover) return;
     popover.node.remove();
     popover = null;
+    selectedBoardId = null;
     broadcast({ type: "clear-selection" });
     sendPins();
     renderSide();
@@ -2710,6 +2814,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       board.wrap.remove();
     }
     boards.clear();
+    selectedBoardId = null;
     // Group headings belong to the boards: none may outlive them on the error card or empty canvas.
     for (const { node } of headings) node.remove();
     headings = [];
@@ -3968,6 +4073,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         break;
       }
       case "selected":
+        selectedBoardId = board.view.id;
         // One selection across all boards: the others drop theirs.
         for (const other of boards.values()) if (other !== board && other.ready) post(other, { type: "clear-selection" });
         break;
@@ -4364,6 +4470,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       if (expectTimer) clearTimeout(expectTimer);
       resizeObserver.disconnect();
       for (const board of boards.values()) stopStall(board);
+      if (unmountTimer) clearTimeout(unmountTimer);
       win.removeEventListener("message", onMessage);
       doc.removeEventListener("pointerdown", closeMenuOutside, true);
       win.removeEventListener("blur", closeMenu);

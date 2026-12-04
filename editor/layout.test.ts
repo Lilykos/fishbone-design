@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { COLUMN_GAP, fitLabel, fitView, fitBoardLabel, groupHeadings, keepCenter, nextLabelPx, keepCentered, labelRoom, labelSpaceFor, layoutBoards, maxRowWidth, bounds, settleLayout, rowLabelCap, revealRect, type BoardSize } from './layout.ts'
+import { COLUMN_GAP, fitLabel, fitView, fitBoardLabel, groupHeadings, keepCenter, nextLabelPx, keepCentered, labelRoom, labelSpaceFor, layoutBoards, maxRowWidth, bounds, settleLayout, rowLabelCap, revealRect, worldRange, overlaps, type BoardSize } from './layout.ts'
 
 const boards = (n: number, width: number, group?: string, prefix = 'b'): BoardSize[] =>
   Array.from({ length: n }, (_, i) => ({ id: `${prefix}${i}`, width, height: 900, ...(group ? { group } : {}) }))
@@ -200,4 +200,18 @@ test('rowLabelCap takes the poorest form in a row and drops the size when any bo
   assert.deepEqual(rowLabelCap([{ mode: 'text', title: 'A', size: true }, { mode: 'number' }]), { mode: 'number', size: true })
   assert.deepEqual(rowLabelCap([{ mode: 'text', title: 'A', size: true }, { mode: 'text', title: 'B', size: false }]), { mode: 'text', size: false })
   assert.deepEqual(rowLabelCap([{ mode: 'number' }, { mode: 'hidden' }]), { mode: 'hidden', size: true })
+})
+
+test('worldRange is the part of the world the viewport shows, grown by whole viewports', () => {
+  // Panned 100 px right and 50 down at 50 %: the viewport shows the world from (-200, -100).
+  assert.deepEqual(worldRange({ x: 100, y: 50, zoom: 0.5 }, 1000, 600, 0), { x: -200, y: -100, width: 2000, height: 1200 })
+  assert.deepEqual(worldRange({ x: 0, y: 0, zoom: 1 }, 1000, 600, 1), { x: -1000, y: -600, width: 3000, height: 1800 })
+  assert.equal(worldRange({ x: 0, y: 0, zoom: 1 }, 0, 600), null)
+})
+
+test('overlaps is false for rects that only touch', () => {
+  const a = { x: 0, y: 0, width: 100, height: 100 }
+  assert.ok(overlaps(a, { x: 99, y: 99, width: 10, height: 10 }))
+  assert.ok(!overlaps(a, { x: 100, y: 0, width: 10, height: 10 }))
+  assert.ok(!overlaps(a, { x: 0, y: -20, width: 10, height: 20 }))
 })
