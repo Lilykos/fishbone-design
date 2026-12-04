@@ -1,6 +1,8 @@
 // Stop: ends the turn of the agent that is drawing; its session and terminal stay, so the person can tell it to carry on.
 // Orca's agent.interrupt (host API 1.11) is used when the host has it. Otherwise one Escape is typed into the agent's
-// terminal with terminal.sendText, which is how Claude Code and Codex stop a running turn. Never Ctrl+C: in Claude Code it
+// terminal with terminal.sendText, which is how Claude Code and Codex stop a running turn. On Orca 1.4.287 sendText only
+// reaches the focused workspace's terminals, so when the agent is in another workspace that one is focused first
+// (terminal.focus) and the Escape goes once Orca reports it focused. Never Ctrl+C: in Claude Code it
 // clears the input and a second one quits. Only terminals this worker started (owned.ts) and agents whose key is known.
 import { summarizeAgents } from "../shared/inbox";
 import type { AgentRow } from "../shared/protocol";
@@ -18,8 +20,50 @@ export function canStop(host: HostCaller, terminalId: string | null, agent: stri
   return host.has?.(INTERRUPT_METHOD) === true || (!!agent && ESCAPE_AGENTS.has(agent));
 }
 
-/** Interrupts the working agent among `rows`; throws when there is none this worker may stop. */
-export async function stopAgent(host: HostCaller, rows: readonly AgentRow[], now: number, fail: (message: string) => Error): Promise<{ stopped: boolean }> {
+/** Whether the focused workspace lists `terminalId` among its terminals; null when Orca will not say. */
+async function isFocused(host: HostCaller, terminalId: string): Promise<boolean | null> {
+  try {
+    const context = (await host.call("workspace.readContext", {})) as { terminals?: { id: string }[] } | null;
+    if (context === null) return false;
+    return Array.isArray(context?.terminals) ? context.terminals.some((terminal) => terminal.id === terminalId) : null;
+  } catch {
+    return null;
+  }
+}
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** How long to wait for Orca to report the switched-to workspace as focused. */
+export interface FocusWait {
+  stepMs: number;
+  maxMs: number;
+}
+const FOCUS_WAIT: FocusWait = { stepMs: 100, maxMs: 2000 };
+
+/** Brings the terminal's workspace to the front; false when Orca cannot or does not. */
+async function focusTerminal(host: HostCaller, terminalId: string, wait: FocusWait): Promise<boolean> {
+  if (host.has?.("terminal.focus") !== true) return false;
+  try {
+    const { focused } = (await host.call("terminal.focus", { terminalId })) as { focused: boolean };
+    if (focused !== true) return false;
+  } catch {
+    return false;
+  }
+  for (let waited = 0; waited < wait.maxMs && (await isFocused(host, terminalId)) === false; waited += wait.stepMs) await pause(wait.stepMs);
+  return true;
+}
+
+/**
+ * Interrupts the working agent among `rows`; throws when there is none this worker may stop. `blocked` means the agent's
+ * workspace is not the focused one and Orca would not switch to it: the person has to open it and press Stop again.
+ */
+export async function stopAgent(
+  host: HostCaller,
+  rows: readonly AgentRow[],
+  now: number,
+  fail: (message: string) => Error,
+  wait: FocusWait = FOCUS_WAIT,
+): Promise<{ stopped: boolean; blocked?: true }> {
   const { terminalId, state, agent } = summarizeAgents(rows, now);
   await ownedReady();
   if (state !== "working" || !terminalId || !canStop(host, terminalId, agent)) throw fail("[agent_stop] There is no agent here that fishbone Design can stop.");
@@ -27,6 +71,13 @@ export async function stopAgent(host: HostCaller, rows: readonly AgentRow[], now
     const { interrupted } = (await host.call(INTERRUPT_METHOD, { terminalId })) as { interrupted: boolean };
     return { stopped: interrupted === true };
   }
-  const sent = (await host.call("terminal.sendText", { terminalId, text: ESCAPE, enter: false })) as { accepted?: boolean } | undefined;
-  return { stopped: sent?.accepted !== false };
+  const switched = (await isFocused(host, terminalId)) === false;
+  if (switched && !(await focusTerminal(host, terminalId, wait))) return { stopped: false, blocked: true };
+  try {
+    const sent = (await host.call("terminal.sendText", { terminalId, text: ESCAPE, enter: false })) as { accepted?: boolean } | undefined;
+    return { stopped: sent?.accepted !== false };
+  } catch (error) {
+    if (switched) return { stopped: false, blocked: true };
+    throw error;
+  }
 }

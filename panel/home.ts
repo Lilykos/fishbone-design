@@ -212,11 +212,11 @@ function showStarted(ws: string, brief: string, known: string[], agent: string):
 }
 
 /** Stop, per workspace: pressed and waiting for the agent to stop, or failed the last time. Dropped when the agent is no longer working. */
-const stopping = new Map<string, { pending: boolean; failed: boolean; timer?: ReturnType<typeof setTimeout> }>();
+const stopping = new Map<string, { pending: boolean; failed: boolean; elsewhere?: string; timer?: ReturnType<typeof setTimeout> }>();
 const STOP_WAIT_MS = 15_000;
 function stopAgent(ws: string): void {
   if (stopping.get(ws)?.pending) return;
-  const mine: { pending: boolean; failed: boolean; timer?: ReturnType<typeof setTimeout> } = { pending: true, failed: false };
+  const mine: { pending: boolean; failed: boolean; elsewhere?: string; timer?: ReturnType<typeof setTimeout> } = { pending: true, failed: false };
   stopping.set(ws, mine);
   paintBanner();
   const settle = (failed: boolean): void => {
@@ -228,7 +228,8 @@ function stopAgent(ws: string): void {
   };
   // When it worked, the banner changes on its own once the agent reports it stopped; if it never does, the button comes back.
   request("dc.stop", { ws })
-    .then((answer: { stopped: boolean }) => {
+    .then((answer: { stopped: boolean; blocked?: boolean; workspace?: string | null }) => {
+      if (answer.blocked) mine.elsewhere = answer.workspace ?? "";
       if (!answer.stopped) settle(true);
       else {
         mine.timer = setTimeout(() => settle(false), STOP_WAIT_MS);

@@ -284,3 +284,23 @@ test('when Stop fails the banner stays, says so, and the button comes back', asy
   await home.dom.settle()
   assert.equal(banner(home)!.querySelector('.stopfail'), null)
 })
+
+test('when Stop could not bring the agent\'s workspace to the front, the message names the workspace to open', async () => {
+  const home = await panel()
+  home.state.blocked = 'Orca · readme'
+  // The last test left a Stop pending: the agent is done, then it works again.
+  await home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('done', Date.now()), banner: review }))
+  await home.pushStatus(drawingStatus(home, true))
+  button(home, 'Stop')!.click()
+  await home.dom.settle()
+  assert.equal(banner(home)!.querySelector('.stopfail')!.textContent, "Couldn't stop the agent. Open Orca · readme and try again")
+  home.state.blocked = ''
+  button(home, 'Stop')!.click()
+  await home.dom.settle()
+  assert.equal(banner(home)!.querySelector('.stopfail')!.textContent, "Couldn't stop the agent. Open its workspace and try again")
+  home.state.blocked = undefined
+  home.state.stopped = false
+  button(home, 'Stop')!.click()
+  await home.dom.settle()
+  assert.equal(banner(home)!.querySelector('.stopfail')!.textContent, "Couldn't stop the agent. Try again", 'any other failure keeps the plain message')
+})

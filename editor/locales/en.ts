@@ -330,6 +330,8 @@ const en = {
   "panelStop": "Stop",
   "panelStopping": "Stopping…",
   "panelStopFailed": "Couldn't stop the agent. Try again",
+  "panelStopFailedAt": "Couldn't stop the agent. Open {{workspace}} and try again",
+  "panelStopFailedElsewhere": "Couldn't stop the agent. Open its workspace and try again",
   "panelRound": "Round {{n}}",
   "panelFinished": "{{agent}} finished {{when}}",
   "panelAgentDrawing": "{{agent}} is drawing",
