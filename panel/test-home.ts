@@ -2,7 +2,7 @@
 // home.ts builds its page when it loads and a module loads once per process, so each test file gets
 // one panel and drives it through `state` and `changed()`.
 import { installDom, type TestDom, type WindowClass } from '../editor/test-dom.ts'
-import type { AgentState, DesignState, DrawingProgress, HomeDesign, HomeWorkspace, WorkspaceStatus } from '../shared/protocol.ts'
+import type { AgentRow, AgentState, DesignState, DrawingProgress, HomeDesign, HomeWorkspace, WorkspaceStatus } from '../shared/protocol.ts'
 
 /** A design nothing is waiting on. */
 export const calm = (): DesignState => ({ state: 'all', reasons: { unsent: 0, resolved: 0, changedArtboards: [], isNew: false }, lastOpenedAt: null })
@@ -54,6 +54,8 @@ export interface HomeState {
   failing: string[]
   /** What `orca.settings.get()` answers: fishbone Design's settings that the person changed. */
   settings: Record<string, unknown>
+  /** The agents dc.agents lists. */
+  agents: AgentRow[]
   /** What dc.stop answers: whether Orca interrupted the agent. */
   stopped: boolean
 }
@@ -84,7 +86,7 @@ export interface Home {
 
 export async function loadHome(WindowCtor: WindowClass, initial: Partial<HomeState> = {}): Promise<Home> {
   const dom = installDom(WindowCtor, { width: 320, height: 800 })
-  const state: HomeState = { workspaces: WORKSPACES, designs: [], statuses: {}, failing: [], storage: new Map(), storageFails: false, focused: null, settings: {}, stopped: true, ...initial }
+  const state: HomeState = { workspaces: WORKSPACES, designs: [], statuses: {}, failing: [], storage: new Map(), storageFails: false, focused: null, settings: {}, agents: [], stopped: true, ...initial }
   const requests: Home['requests'] = []
   const writes: Home['writes'] = []
   const settingWrites: Home['settingWrites'] = []
@@ -115,7 +117,7 @@ export async function loadHome(WindowCtor: WindowClass, initial: Partial<HomeSta
         if (state.failing.includes(name)) throw new Error('the worker said no')
         if (name === 'dc.home') return { workspaces: state.workspaces.map((w) => ({ ...w, status: state.statuses[w.ws] ?? statusFor(w.ws, state.designs) })), designs: state.designs }
         if (name === 'dc.focused') return { ws: state.focused }
-        if (name === 'dc.agents') return { rows: [] }
+        if (name === 'dc.agents') return { rows: state.agents }
         // An artboard's page: one chunk, its own id as the markup, so a test can tell the pages apart.
         if (name === 'dc.artboard') return { chunk: `<!doctype html><html><head></head><body><p>${(input as { artboardId: string }).artboardId}</p></body></html>`, offset: 0, total: 0, done: true, version: 'v1', source: '', error: null }
         if (name === 'dc.stop') return { stopped: state.stopped }

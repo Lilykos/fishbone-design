@@ -6,6 +6,7 @@ import { t } from "../editor/i18n";
 import { newDesignPrompt } from "../shared/prompts";
 import { KIND_PLACEHOLDER_KEY, promptKind, START_KINDS, type StartKind } from "../shared/kinds";
 import type { Settings } from "../shared/settings";
+import { agentKindName } from "../shared/agent-name";
 import { agentLabel, agentMark, el, fileToBase64, icon } from "./home-dom";
 
 type Request = (name: string, input: unknown, options?: { timeoutMs: number }) => Promise<any>;
@@ -29,6 +30,8 @@ export interface Composer {
   focus(): void;
   /** Re-reads what depends on the chosen workspace and the settings. */
   workspaceChanged(): void;
+  /** An agent or a terminal came or went: the list of running agents is asked for again (settles quickly, so a burst is one ask). */
+  agentsChanged(): void;
   settingsChanged(): void;
   importZip(file: File | null): Promise<void>;
   say(text: string): void;
@@ -128,8 +131,9 @@ export function createComposer(deps: ComposerDeps): Composer {
   let nativePicker = false;
   let agentsFor = "";
   let loadingAgents = false;
+  let agentsAsked = 0;
   const optionLabel = (value: string): string =>
-    value === "running" && running ? running.title
+    value === "running" && running ? t("panelRunningShort", { agent: agentKindName(running.agent ?? "agent") })
       : value === pickAgent ? t("sendSheetPickAgent")
         : value ? agentLabel(value) : t("panelChooseAgent");
   function syncAgentChip(): void {
@@ -142,7 +146,7 @@ export function createComposer(deps: ComposerDeps): Composer {
   function renderAgents(): void {
     const { defaultAgent } = deps.settings();
     agentSelect.textContent = "";
-    if (running) agentSelect.append(new Option(t("panelRunning", { title: running.title }), "running"));
+    if (running) agentSelect.append(new Option(t("panelRunning", { title: agentKindName(running.agent ?? "agent") }), "running"));
     if (nativePicker) {
       agentSelect.append(new Option(t("sendSheetPickAgent"), pickAgent));
       agentSelect.value = running && agentChoice !== pickAgent ? "running" : pickAgent;
@@ -160,7 +164,9 @@ export function createComposer(deps: ComposerDeps): Composer {
       agentSelect.append(new Option(t("panelNewAgent", { agent: agentLabel(agent) }), agent));
     }
     const options = Array.from(agentSelect.options, (option) => option.value);
-    agentSelect.value = agentChoice && options.includes(agentChoice) ? agentChoice : options[0]!;
+    // A choice that is gone (the running agent's terminal closed) falls back to the default, and the select stays usable.
+    if (agentChoice && !options.includes(agentChoice)) agentChoice = null;
+    agentSelect.value = agentChoice ?? options[0]!;
     syncAgentChip();
   }
   agentSelect.addEventListener("change", () => {
@@ -168,10 +174,12 @@ export function createComposer(deps: ComposerDeps): Composer {
     syncActions();
     syncAgentChip();
   });
+  let agentsTimer: ReturnType<typeof setTimeout> | null = null;
   async function loadAgents(): Promise<void> {
     const ws = deps.workspace() ?? "";
     agentsFor = ws;
     loadingAgents = Boolean(ws);
+    const asked = ++agentsAsked;
     syncActions();
     let next: typeof running = null;
     let canPick = false;
@@ -184,7 +192,10 @@ export function createComposer(deps: ComposerDeps): Composer {
         // No list: the person can still start a new agent.
       }
     }
-    if ((deps.workspace() ?? "") !== ws) return;
+    // An older answer never overwrites a newer one, and a list for another workspace is dropped.
+    if ((deps.workspace() ?? "") !== ws || asked !== agentsAsked) return;
+    // The agent the failed send named is gone: its error goes with it.
+    if (running && !next && message.textContent === t("errTerminalNotAgent")) message.textContent = "";
     running = next;
     loadingAgents = false;
     nativePicker = canPick;
@@ -293,6 +304,11 @@ export function createComposer(deps: ComposerDeps): Composer {
       syncActions();
       // The agents are listed again only when the chosen workspace is not the one they were listed for.
       if ((deps.workspace() ?? "") !== agentsFor) void loadAgents();
+    },
+    agentsChanged() {
+      if (agentsTimer) clearTimeout(agentsTimer);
+      agentsTimer = setTimeout(() => void loadAgents(), 150);
+      (agentsTimer as { unref?: () => void }).unref?.();
     },
     settingsChanged() {
       // The kind the settings name is the one the person starts on, until they pick one here.

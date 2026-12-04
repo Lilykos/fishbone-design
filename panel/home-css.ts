@@ -120,6 +120,13 @@ button { cursor: pointer; }
 .design .s .d.done { background: var(--fb-success-ink); }
 .design .s .d.pin { background: var(--oc-pin); }
 .design .s .spin { color: var(--fb-info-ink); }
+.design > .btn.sm { flex: none; white-space: nowrap; }
+/* A narrow panel: the title takes the line and the row's button shrinks to its icon (it keeps its name for readers and the tooltip). */
+@media (max-width: 259px) {
+  .design > .btn.sm { width: 28px; padding: 0; }
+  .design > .btn.sm .bl { display: none; }
+  .design.item .t { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+}
 .design .w { flex: none; font-size: 12px; color: var(--fb-fg-muted); white-space: nowrap; }
 .design .unread { display: block; font-size: 12px; color: var(--fb-warning-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .design .note { margin: 2px 0 0; white-space: normal; }
@@ -214,8 +221,9 @@ button { cursor: pointer; }
 .menu h3 { margin: 8px 8px 4px; font-size: 12px; font-weight: 600; color: var(--fb-fg-muted); }
 .menu h3:first-child { margin-top: 4px; }
 .mi { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 8px; border: 0; border-radius: 6px; background: none; text-align: left; }
-.mi:hover, .mi:focus-visible { background: var(--fb-surface-1); }
-.mi:focus-visible { outline-offset: -2px; }
+.mi:hover, .mi:focus { background: var(--fb-surface-1); }
+/* :focus, not :focus-visible: the menu moves focus in itself, and after a mouse click the browser would not call that visible. */
+.mi:focus { outline: 2px solid Highlight; outline-offset: -2px; }
 .mi .ck { width: 16px; flex: none; display: grid; place-items: center; }
 .mi .r { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; font-size: 12px; color: var(--fb-fg-muted); }
 .mi .r .ic { transition: transform var(--fb-dur-enter) var(--fb-ease); }
@@ -226,7 +234,7 @@ button { cursor: pointer; }
 .swatches { margin-left: auto; display: flex; gap: 5px; }
 .sw { width: 14px; height: 14px; padding: 0; border: 0; border-radius: 50%; }
 .sw[aria-checked="true"] { box-shadow: 0 0 0 2px var(--orca-popover, var(--fb-bg)), 0 0 0 3px var(--fb-fg); }
-.sw:focus-visible { outline: 2px solid Highlight; outline-offset: 3px; }
+.sw:focus { outline: 2px solid Highlight; outline-offset: 3px; }
 .msep { height: 1px; margin: 6px 4px; background: var(--fb-border); }
 .mfoot { padding: 6px 8px 4px; font-size: 12px; color: var(--fb-fg-muted); }
 

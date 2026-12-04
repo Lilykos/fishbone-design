@@ -143,7 +143,7 @@ export function createList(actions: ListActions): List {
     const send = el("button", "btn sm");
     send.type = "button";
     send.innerHTML = `${icon("send", 12)}`;
-    send.append(t("panelSend"));
+    send.append(el("span", "bl", t("panelSend")));
     const note = el("div", "note error");
     note.hidden = true;
     root.append(open, side, send);
@@ -225,9 +225,11 @@ export function createList(actions: ListActions): List {
       row.action = action;
       row.send.textContent = "";
       if (action === "send") row.send.insertAdjacentHTML("afterbegin", icon("send", 12));
-      row.send.append(action === "send" ? t("panelSend") : t("panelOpen"));
+      row.send.append(el("span", "bl", action === "send" ? t("panelSend") : t("panelOpen")));
     }
-    row.send.setAttribute("aria-label", action === "send" ? t("panelSendAria", { title: design.title }) : t("panelOpenAria", { title: design.title }));
+    const actionName = action === "send" ? t("panelSendAria", { title: design.title }) : t("panelOpenAria", { title: design.title });
+    row.send.setAttribute("aria-label", actionName);
+    row.send.title = actionName;
     row.root.title = design.error ?? `${design.workspaceName} · ${design.slug}`;
     const detail = spec.line ? spec.line.text : design.error ? t("designUnreadable") : "";
     row.open.setAttribute("aria-label", [t("panelOpenAria", { title: design.title }), detail, kind !== "item" && design.openComments ? counted("openComments", design.openComments) : ""].filter(Boolean).join(", "));

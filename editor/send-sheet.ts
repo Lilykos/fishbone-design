@@ -2,6 +2,7 @@
 // UP sent straight to the panel's own agent; Orca editors have none, and a workspace may run
 // several agents, or none.
 import type { Anchor, Comment, Manifest } from "../shared/design";
+import { agentKindName } from "../shared/agent-name";
 import type { AgentRow, RequestKind } from "../shared/protocol";
 import { DEFAULT_AGENTS, type DefaultAgent } from "../shared/settings";
 import { button, el } from "./dom";
@@ -24,20 +25,16 @@ export interface SheetModel {
   resume: string | null;
 }
 
-/** An agent's name in the picker: its title, its kind, a short id that tells twin terminals apart. */
+/** An agent's name in the picker: its kind, then a short id that tells twin terminals apart. */
 function agentLabel(row: AgentRow, drewThis: boolean): string {
-  const name = row.title ?? row.agent ?? t("sendSheetTo");
-  const parts = [name];
-  if (row.agent && row.agent !== name) parts.push(row.agent);
+  const parts = [row.agent ? agentKindName(row.agent) : t("sendSheetTo")];
   if (row.terminalId) parts.push(`#${row.terminalId.slice(-4)}`);
   if (drewThis) parts.push(t("sendSheetDrew"));
   if (row.state === "working") parts.push(t("sendSheetWorking"));
   return parts.join(" · ");
 }
 
-function capitalised(kind: string): string {
-  return kind.charAt(0).toUpperCase() + kind.slice(1);
-}
+const capitalised = agentKindName;
 
 /**
  * Which agents to offer and which one is chosen at first: the recorded session (resumed when it is
@@ -61,7 +58,7 @@ export function pickedName(model: SheetModel, rows: readonly AgentRow[], termina
   if (!terminalId) return null;
   if (terminalId === RESUME && model.resume) return capitalised(model.resume);
   const row = rows.find((candidate) => candidate.terminalId === terminalId);
-  return row ? (row.title ?? row.agent ?? null) : null;
+  return row ? (row.agent ? agentKindName(row.agent) : null) : null;
 }
 
 /** Where a request goes, in words: the first line of the send sheet. */
