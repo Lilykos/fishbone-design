@@ -132,7 +132,7 @@ export interface DesignState {
   /**
    * Why. `working` wins over `needs-you` as the section; the reasons still list what is waiting.
    * `needs-you` means any of: the agent resolved comments or changed artboards since the person last
-   * opened the design, or comments wait to be sent.
+   * opened the design, or comments wait to be sent, or it was left half drawn (`unfinished`).
    */
   reasons: {
     /** Comments not sent yet. */
@@ -143,6 +143,8 @@ export interface DesignState {
     changedArtboards: string[];
     /** Never opened, and made after the workspace was first seen: the agent drew it. */
     isNew: boolean;
+    /** Some artboards are still placeholders and the agent isn't drawing now: it was stopped, or gave up, half way. Absent on older workers. */
+    unfinished?: { done: number; total: number };
   };
   /** When the person last opened the design in the canvas; null when they never have. */
   lastOpenedAt: number | null;
@@ -150,7 +152,7 @@ export interface DesignState {
 
 export function stateOf(reasons: DesignState["reasons"], working: boolean): DesignStateName {
   if (working) return "working";
-  return reasons.unsent > 0 || reasons.resolved > 0 || reasons.changedArtboards.length > 0 ? "needs-you" : "all";
+  return reasons.unsent > 0 || reasons.resolved > 0 || reasons.changedArtboards.length > 0 || reasons.unfinished ? "needs-you" : "all";
 }
 
 // ---- The banner sentence ------------------------------------------------------------------------
@@ -177,6 +179,8 @@ export interface BannerInput {
   drawing: DrawingProgress | null;
   /** What to call the agent when none is running: the one that drew the designs, when the canvas knows it. */
   fallbackName?: string;
+  /** The slug of the design the agent last worked on (from its request, or from watching it draw); the sentence names that one when it needs the person. */
+  focus?: string | null;
   /** Every design of the workspace. */
   designs: { slug: string; title: string; state: DesignState; updatedAt: number }[];
 }
@@ -186,9 +190,16 @@ export function bannerFor(input: BannerInput, say: Say): Banner {
   const { agent, drawing, designs } = input;
   const name = agent.name || input.fallbackName || say("bannerAgentFallback");
   const toSend = designs.reduce((sum, design) => sum + design.state.reasons.unsent, 0);
+  // A design left half drawn is news only when it is the one the agent was working on; an older one stays in the panel without a sentence.
   const review = designs
-    .filter((design) => design.state.state === "needs-you" && (design.state.reasons.resolved > 0 || design.state.reasons.changedArtboards.length > 0))
+    .filter((design) => {
+      const { resolved, changedArtboards, unfinished } = design.state.reasons;
+      if (design.state.state !== "needs-you") return false;
+      if (unfinished) return design.slug === input.focus;
+      return resolved > 0 || changedArtboards.length > 0;
+    })
     .sort((a, b) => b.updatedAt - a.updatedAt);
+  const focused = review.find((design) => design.slug === input.focus);
 
   if (agent.state === "needs-answer") {
     return { kind: "needs-answer", tone: "needs", text: say("bannerNeedsAnswer", { agent: name }), short: say("bannerShortAnswer", { agent: name }), slug: drawing?.slug ?? null, round: null };
@@ -206,20 +217,23 @@ export function bannerFor(input: BannerInput, say: Say): Banner {
     return { kind: "working", tone: "live", text: say("bannerWorking", { agent: name }), short: say("bannerShortWorking", { agent: name }), slug: null, round: null };
   }
   if (review.length > 0) {
-    const first = review[0]!;
-    const { resolved, changedArtboards, isNew } = first.state.reasons;
-    const values = { agent: name, design: first.title, count: String(review.length === 1 ? resolved : review.length) };
+    const first = focused ?? review[0]!;
+    const only = !!focused || review.length === 1;
+    const { resolved, changedArtboards, isNew, unfinished } = first.state.reasons;
+    const values = { agent: name, design: first.title, count: String(only ? resolved : review.length) };
     const key =
-      review.length > 1
+      !only
         ? "bannerMany"
-        : resolved > 0 && changedArtboards.length > 0
+        : unfinished
+          ? "bannerStopped"
+          : resolved > 0 && changedArtboards.length > 0
           ? "bannerRevisedResolved"
           : resolved > 0
             ? "bannerResolved"
             : isNew
               ? "bannerDrew"
               : "bannerRevised";
-    return { kind: "review", tone: "needs", text: say(key, values), short: say("bannerShortReview", { count: String(review.length) }), slug: review.length === 1 ? first.slug : null, round: null };
+    return { kind: "review", tone: "needs", text: say(key, values), short: say("bannerShortReview", { count: String(review.length) }), slug: only ? first.slug : null, round: null };
   }
   const parts = [designs.length === 0 ? say("bannerNoDesigns") : say(designs.length === 1 ? "bannerDesigns_one" : "bannerDesigns_other", { count: String(designs.length) })];
   if (toSend > 0) parts.push(say("bannerToSend", { count: String(toSend) }));

@@ -12,9 +12,10 @@ export interface Line {
 
 /** Why a design is in Needs you: what the agent did and what is waiting to be sent. */
 export function needsLine(state: DesignState): Line {
-  const { resolved, changedArtboards, isNew, unsent } = state.reasons;
+  const { resolved, changedArtboards, isNew, unsent, unfinished } = state.reasons;
   const parts: string[] = [];
-  if (resolved > 0) parts.push(counted("panelResolved", resolved));
+  if (unfinished) parts.push(t("panelUnfinished", { done: String(unfinished.done), total: String(unfinished.total) }));
+  else if (resolved > 0) parts.push(counted("panelResolved", resolved));
   else if (isNew) parts.push(t("panelIsNew"));
   else if (changedArtboards.length > 0) parts.push(counted("panelChanged", changedArtboards.length));
   const agentDid = parts.length > 0;

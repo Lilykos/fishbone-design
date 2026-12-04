@@ -26,6 +26,8 @@ import {
 import { readSettings } from "../shared/settings";
 import type { DesignSummary } from "../shared/views";
 import { listAgents, parseRecorded } from "./agents";
+import { noteWork, workedOn } from "./focus";
+import { pruneOwned, ownedReady } from "./owned";
 import { canStop } from "./stop";
 import { STATUS_ITEM } from "./commands";
 import { TWEAKS_FILE } from "../shared/tweaks";
@@ -51,6 +53,14 @@ export function nextRefreshDelay(lastRunAt: number | undefined, now: number, min
 
 /** The page `dc.mjs create` leaves for each artboard until the agent writes the real one. */
 const PLACEHOLDER = 'data-dc-id="placeholder"';
+
+/** Whether the page is still the placeholder `dc.mjs create` leaves; a missing page counts too. Placeholder pages are small, so larger ones aren't read. */
+async function isPlaceholder(file: string): Promise<boolean> {
+  const info = await stat(file).catch(() => null);
+  if (!info) return true;
+  if (info.size > 4096) return false;
+  return (await readFile(file, "utf8").catch(() => "")).includes(PLACEHOLDER);
+}
 
 /** What the worker remembers per workspace (plugin storage, key `inbox:<ws>`). */
 interface Seen {
@@ -158,6 +168,16 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     return info !== null && (info.birthtimeMs > 0 ? info.birthtimeMs : info.mtimeMs) > baseline;
   }
 
+  /** A design whose pages are still placeholders while no agent is drawing it was left half drawn (stopped, or the agent gave up). */
+  async function unfinishedOf(root: string, slug: string): Promise<{ unfinished?: { done: number; total: number } }> {
+    const read = await store.readManifest(root, slug);
+    if (!read.manifest || read.manifest.artboards.length === 0) return {};
+    const dir = designDir(root, slug);
+    const flags = await Promise.all(read.manifest.artboards.map((artboard) => isPlaceholder(path.join(dir, artboard.file))));
+    const left = flags.filter(Boolean).length;
+    return left > 0 ? { unfinished: { done: flags.length - left, total: flags.length } } : {};
+  }
+
   async function stateFor(root: string, slug: string, seen: Seen, working: boolean, since?: number): Promise<DesignState> {
     const entry = seen.designs[slug];
     const cutoff = since ?? entry?.openedAt ?? seen.baseline;
@@ -168,6 +188,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
       resolved: comments.filter((comment) => comment.status === "resolved" && (comment.resolvedAt ?? 0) > cutoff && !entry?.ownResolved?.includes(comment.id)).length,
       changedArtboards: changed,
       isNew: !entry && changed.length > 0 && (await createdAfter(root, slug, seen.baseline)),
+      ...(!working ? await unfinishedOf(root, slug) : {}),
     };
     return { state: stateOf(reasons, working), reasons, lastOpenedAt: entry?.openedAt ?? null };
   }
@@ -244,11 +265,14 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     const now = deps.now();
     // A workspace that doesn't use the canvas keeps nothing in storage, and has no agent to ask about; one that does is first seen now, so its older designs aren't news.
     const initialized = await store.isInitialized(root).catch(() => false);
+    let listedOk = false;
     const [slugs, seen, rows] = await Promise.all([
       store.listSlugs(root),
       loadSeen(ws, initialized),
-      initialized ? listAgents(host, ws).catch(() => []) : Promise.resolve([]),
+      initialized ? listAgents(host, ws).then((list) => ((listedOk = true), list), () => []) : Promise.resolve([]),
+      ownedReady(),
     ]);
+    if (listedOk) pruneOwned(ws, rows.filter((row) => row.agent).map((row) => row.terminalId).filter((id): id is string => !!id), now);
     const agent = summarizeAgents(rows, now);
     const before = touched ? cache.get(ws) : undefined;
     const listed: Listed[] = await Promise.all(
@@ -271,7 +295,10 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     // With no agent running, "Claude" is whoever drew the newest design the canvas has a record of.
     const recorded = await store.readDesignAgents(root).catch(() => ({}) as Record<string, string>);
     const drew = [...listed].sort((a, b) => b.updatedAt - a.updatedAt).map((design) => parseRecorded(recorded[design.slug] ?? null)).find(Boolean);
-    const banner = bannerFor({ agent, fallbackName: agentDisplayName(drew?.agent), drawing, designs: designs.map((design) => ({ slug: design.slug, title: design.summary.title, state: design.state, updatedAt: design.updatedAt })) }, t);
+    // The design the agent is on right now, else the one its last request or last drawing was about.
+    if (drawing) noteWork(ws, drawing.slug, now);
+    const focus = drawing?.slug ?? (await workedOn(ws))?.slug ?? null;
+    const banner = bannerFor({ agent, fallbackName: agentDisplayName(drew?.agent), drawing, focus, designs: designs.map((design) => ({ slug: design.slug, title: design.summary.title, state: design.state, updatedAt: design.updatedAt })) }, t);
     if (banner.slug) banner.round = (await rounds(root, banner.slug)).rounds.length || null;
     const status: WorkspaceStatus = {
       ws,

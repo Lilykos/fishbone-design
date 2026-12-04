@@ -3,11 +3,15 @@ import type { OrcaWorkerApi } from "orca/worker";
 import "../shared/protocol";
 import { registerCommands } from "./commands";
 import { registerHandlers } from "./handlers";
+import { bindFocus } from "./focus";
+import { loadOwned } from "./owned";
 import { closeAll } from "./watch";
 
 let stop: (() => void) | null = null;
 
 export default function activate(orca: OrcaWorkerApi): void {
+  void loadOwned(orca.storage);
+  bindFocus(orca.storage);
   stop = registerHandlers(orca);
   registerCommands(orca);
 }
