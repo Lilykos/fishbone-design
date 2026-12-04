@@ -1220,3 +1220,139 @@ test('M2: opening a floating panel at the last Fit fits the design to what is le
   await c.settle(400)
   assert.ok(parseInt(zoom(c)!) < full, `${full}% → ${zoom(c)}`)
 })
+
+// ---- Only the artboards near the screen run their page ----------------------------------------
+
+/** 20 desktop artboards, 1440 × 900 each, ids b0 … b19. */
+const twenty = (): Partial<FakeState> => ({
+  artboards: Array.from({ length: 20 }, (_, i) => ({
+    id: `b${i}`, title: `Board ${i}`, file: `b${i}.html`, width: 1440, height: 900, html: `<h1 data-dc-id="t${i}">Page ${i}</h1>`, error: null, version: `v${i}`, source: `s${i}`,
+  })),
+  comments: [],
+})
+const frames = (c: Mounted) => c.$$('.dc-board iframe').length
+const alive = (c: Mounted, id: string) => !!c.$(`[data-board="${id}"] iframe`)
+const idle = (c: Mounted, id: string) => !!c.$(`[data-board="${id}"] .dc-board-idle`)
+const aliveIds = (c: Mounted) => c.$$('.dc-board').filter((b) => b.querySelector('iframe')).map((b) => b.dataset.board!)
+const pan = (c: Mounted, deltaX: number, deltaY: number) =>
+  c.$('.dc-viewport')!.dispatchEvent(new c.dom.win.WheelEvent('wheel', { deltaX, deltaY, bubbles: true, cancelable: true }) as unknown as Event)
+/** At 100%, pans so the top-left of the board sits near the top-left of the screen. */
+function panTo(c: Mounted, id: string) {
+  const at = /translate\(([-\d.]+)px, ([-\d.]+)px\)/.exec(c.$('.dc-world')!.style.transform)!
+  const wrap = c.$(`[data-board="${id}"]`)!
+  pan(c, Number(at[1]) - (100 - parseFloat(wrap.style.left)), Number(at[2]) - (100 - parseFloat(wrap.style.top)))
+}
+/** Pretends this much time has passed for the canvas's clock while `run` goes. */
+async function later<T>(ms: number, run: () => Promise<T>): Promise<T> {
+  const real = Date.now
+  const start = real()
+  Date.now = () => start + ms
+  try {
+    return await run()
+  } finally {
+    Date.now = real
+  }
+}
+
+/** Fit, then 100% and the camera at the top-left board, once the pages Fit had running have been let go. */
+async function atTopLeft(c: Mounted) {
+  await c.settle(100)
+  press(c, c.root, '1')
+  await c.settle(400)
+  panTo(c, 'b0')
+  await later(25_000, async () => {
+    pan(c, 0, 0)
+    await c.settle(100)
+  })
+}
+test('a small design is drawn whole: every page runs and none is a placeholder', async () => {
+  const c = await mount()
+  await c.settle(100)
+  assert.equal(frames(c), 2)
+  assert.equal(c.$$('.dc-board-idle').length, 0)
+})
+
+test('at 100% only the pages near the screen run; the rest are empty sheets with their labels', async () => {
+  const c = await mount(twenty())
+  await atTopLeft(c)
+  const running = frames(c)
+  assert.ok(running > 0 && running < 20, `${running} of 20 pages running: ${aliveIds(c)}`)
+  assert.equal(running + c.$$('.dc-board-idle').length, 20, 'every other board shows a sheet')
+  assert.ok(alive(c, 'b0'))
+  assert.ok(idle(c, 'b19'))
+  assert.equal(c.$$('.dc-board-name').length, 20, 'every label stays')
+  // The sheet has the board's size, like the frame it stands in for.
+  const sheet = c.$('[data-board="b19"] .dc-board-idle') as HTMLElement
+  assert.equal(sheet.style.width, '1440px')
+  assert.equal(sheet.style.height, '900px')
+})
+
+test('panning brings the pages that come near the screen to life', async () => {
+  const c = await mount(twenty())
+  await atTopLeft(c)
+  assert.ok(idle(c, 'b19'))
+  panTo(c, 'b19')
+  await c.settle(100)
+  assert.ok(alive(c, 'b19'), `the last board runs once the view is down there: ${aliveIds(c)}`)
+  assert.ok(frames(c) < 20)
+})
+
+test('a page far from the screen is dropped after a while, but not one with an open comment', async () => {
+  const c = await mount(twenty())
+  await atTopLeft(c)
+  assert.ok(alive(c, 'b0') && alive(c, 'b1'))
+  // A comment is being read on b0.
+  press(c, c.root, 'c')
+  fromPage(c, 'b0', { type: 'pick', picked, viewport, crumbs: ['body', 'h1'] })
+  assert.ok(popoverNode(c))
+  panTo(c, 'b19')
+  await c.settle(100)
+  assert.ok(alive(c, 'b0') && alive(c, 'b1'), 'still within the grace period')
+  await later(25_000, async () => {
+    pan(c, 0, 10)
+    await c.settle(100)
+  })
+  assert.ok(idle(c, 'b1'), 'an unused far page is dropped')
+  assert.ok(alive(c, 'b0'), 'the page with the open comment stays')
+  assert.ok(alive(c, 'b19'))
+})
+
+test('a page being edited or holding the selection is not dropped either', async () => {
+  const c = await mount(twenty())
+  await atTopLeft(c)
+  fromPage(c, 'b0', { type: 'editing', on: true })
+  fromPage(c, 'b1', { type: 'selected' })
+  panTo(c, 'b19')
+  await c.settle(100)
+  await later(25_000, async () => {
+    pan(c, 0, 10)
+    await c.settle(100)
+  })
+  assert.ok(alive(c, 'b0') && alive(c, 'b1'))
+  assert.ok(idle(c, 'b2'), 'an untouched far page goes')
+})
+
+test('a page that comes back after being dropped runs again, once', async () => {
+  const c = await mount(twenty())
+  await atTopLeft(c)
+  panTo(c, 'b19')
+  await c.settle(100)
+  await later(25_000, async () => {
+    pan(c, 0, 10)
+    await c.settle(100)
+  })
+  assert.ok(idle(c, 'b0'))
+  panTo(c, 'b0')
+  await c.settle(100)
+  assert.ok(alive(c, 'b0'))
+  assert.equal(c.$$('[data-board="b0"] iframe').length, 1)
+  assert.equal(c.$$('[data-board="b0"] .dc-board-idle').length, 0)
+})
+
+test('with every page on screen, as at Fit, they all run', async () => {
+  const c = await mount(twenty())
+  await c.settle(100)
+  press(c, c.root, '0')
+  await c.settle(400)
+  assert.equal(frames(c), 20)
+})
