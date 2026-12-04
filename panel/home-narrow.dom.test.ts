@@ -16,6 +16,7 @@ test("a Needs-you row's button has its words in a span that a narrow panel hides
 
 test('the canvas keeps Send on one line and lets the review line wrap', () => {
   assert.ok(/\.dc-split \.dc-btn:first-child > span \{[^}]*white-space: nowrap/.test(CANVAS_CSS))
-  assert.ok(/\.dc-review \{[^}]*flex-wrap: wrap/.test(CANVAS_CSS))
+  assert.ok(/\.dc-review > span \{[^}]*min-width: 0/.test(CANVAS_CSS), 'the sentence can shrink and wrap')
+  assert.ok(/\.dc-review \.dc-btn\.dc-mini \{[^}]*width: auto/.test(CANVAS_CSS), 'the Review button is as wide as its word')
   assert.ok(/\.dc-pane-bar \{[^}]*flex-wrap: wrap/.test(CANVAS_CSS))
 })

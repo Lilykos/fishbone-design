@@ -174,8 +174,13 @@ export const CANVAS_CSS = `
 .dc-dot.dc-still { animation: none; background: var(--dc-muted); }
 .dc-dot.dc-still.dc-success { background: var(--dc-success); }
 .dc-dot.dc-still.dc-warning { background: var(--dc-warning); }
-.dc-review { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; font-size: 12px; color: var(--dc-muted); }
+.dc-review { display: flex; flex: 0 1 auto; align-items: center; gap: 2px 6px; min-width: 0; font-size: 12px; color: var(--dc-muted); }
 .dc-review:empty { display: none; }
+/* A narrow canvas: the sentence wraps inside its own space and the Review button stays whole at the end of the line. */
+.dc-review > span { flex: 0 1 auto; min-width: 0; }
+.dc-review > .dc-btn { flex: none; }
+/* The generic .dc-mini is a 22px square for icons; the Review button is a word. */
+.dc-review .dc-btn.dc-mini { width: auto; height: 24px; padding: 0 8px; white-space: nowrap; }
 .dc-new { padding: 0 5px; border-radius: calc(var(--dc-radius) + 2px); font-size: 10px; font-weight: 600; color: var(--dc-accent-fg); background: var(--dc-accent); }
 .dc-check-mark { color: var(--dc-success); }
 .dc-btn.dc-primary.dc-success { background: var(--dc-success); }

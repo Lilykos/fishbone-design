@@ -125,6 +125,7 @@ button { cursor: pointer; }
 @media (max-width: 259px) {
   .design > .btn.sm { width: 28px; padding: 0; }
   .design > .btn.sm .bl { display: none; }
+  .design.item .t { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 }
 .design .w { flex: none; font-size: 12px; color: var(--fb-fg-muted); white-space: nowrap; }
 .design .unread { display: block; font-size: 12px; color: var(--fb-warning-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
