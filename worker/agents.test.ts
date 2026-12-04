@@ -29,9 +29,9 @@ test('pickTarget picks a lone agent and asks when there are several', () => {
 test('writeRequest keeps the text exactly and returns a workspace-relative path', async () => {
   const root = makeRoot(['minimal'])
   const rel = await writeRequest(root, 'minimal', 'comments', 'Line one\nLine two', Date.UTC(2026, 10, 25, 9, 8, 7))
-  assert.equal(rel, 'orcanvas/minimal/.requests/20261125-090807-comments.md')
+  assert.equal(rel, 'fishbone-design/minimal/.requests/20261125-090807-comments.md')
   assert.equal(readFileSync(path.join(root, rel), 'utf8'), 'Line one\nLine two\n')
-  assert.equal(pointerLine(rel), 'Read orcanvas/minimal/.requests/20261125-090807-comments.md and do what it asks.')
+  assert.equal(pointerLine(rel), 'Read fishbone-design/minimal/.requests/20261125-090807-comments.md and do what it asks.')
 })
 
 async function boot(root: string, results: Record<string, unknown>) {
@@ -70,7 +70,7 @@ test('dc.send with no agent says so and types nothing', async () => {
 
 test('dc.send resumes the recorded session when it is not running', async () => {
   const root = makeRoot(['minimal'])
-  writeFileSync(path.join(root, 'orcanvas/canvas.design.json'), JSON.stringify({ version: 1, agents: { minimal: 'claude:s-old' } }))
+  writeFileSync(path.join(root, 'fishbone-design/canvas.design.json'), JSON.stringify({ version: 1, agents: { minimal: 'claude:s-old' } }))
   let resumed = false
   const { host, worker } = await boot(root, {
     'agents.list': () => listed(resumed ? [row({ terminalId: 'term-r', sessionId: 's-old' })] : [row({ terminalId: 'other', sessionId: 'x' })]),
@@ -96,7 +96,7 @@ test('dc.start launches an agent with a pointer to the brief', async () => {
   assert.equal(launch.agent, 'claude')
   assert.equal(launch.prompt, undefined)
   const typed = (host.callsOf('terminal.sendText') as any[])[0]
-  assert.match(typed.text, /^Read orcanvas\/\.requests\/\d{8}-\d{6}-new\.md and do what it asks\.$/)
+  assert.match(typed.text, /^Read fishbone-design\/\.requests\/\d{8}-\d{6}-new\.md and do what it asks\.$/)
   const file = typed.text.slice(5, typed.text.indexOf(' and do'))
   assert.match(readFileSync(path.join(root, file), 'utf8'), /A pricing page/)
   await worker.deactivate()
@@ -113,7 +113,7 @@ test('cancelling the native picker does not write a design request or send termi
     workspaceId: 'w1', root, slug: 'minimal', kind: 'comments', text: 'Move the heading', nativePicker: true,
   })
   assert.deepEqual(result, { cancelled: true })
-  assert.equal(existsSync(path.join(root, 'orcanvas/minimal/.requests')), false)
+  assert.equal(existsSync(path.join(root, 'fishbone-design/minimal/.requests')), false)
 })
 
 test('a confirmed native choice receives the brief in the selected terminal', async () => {
@@ -125,7 +125,7 @@ test('a confirmed native choice receives the brief in the selected terminal', as
         case 'agents.list':
           return listed([row({ terminalId: 'chosen', agent: 'codex' })])
         case 'agent.launchWithPicker':
-          assert.equal(existsSync(path.join(root, 'orcanvas/.requests')), false)
+          assert.equal(existsSync(path.join(root, 'fishbone-design/.requests')), false)
           return { cancelled: false, terminalId: 'chosen', agent: 'codex' }
         case 'terminal.sendText':
           sent.push(params)
@@ -141,11 +141,11 @@ test('a confirmed native choice receives the brief in the selected terminal', as
   assert.deepEqual(sent, [{ terminalId: 'chosen', text: pointerLine(result.request), enter: true }])
 })
 
-test('dc.send without a design writes under orcanvas/.requests', async () => {
+test('dc.send without a design writes under fishbone-design/.requests', async () => {
   const root = makeRoot([])
   const { worker } = await boot(root, { 'agents.list': listed([row({ terminalId: 'term-1' })]) })
   const out = await worker.request('dc.send', { ws: 'w1', kind: 'new', text: 'A brief' })
-  assert.match(out.request, /^orcanvas\/\.requests\/\d{8}-\d{6}-new\.md$/)
+  assert.match(out.request, /^fishbone-design\/\.requests\/\d{8}-\d{6}-new\.md$/)
   await worker.deactivate()
 })
 
@@ -164,12 +164,12 @@ test('dc.launch starts an agent on a design request and records its session for 
   assert.equal((host.callsOf('agent.launch') as any[])[0].prompt, undefined)
   const typed = host.callsOf('terminal.sendText') as any[]
   assert.equal(typed.length, 1)
-  assert.match(typed[0].text, /^Read orcanvas\/minimal\/\.requests\/.+-comments\.md and do what it asks\.$/)
+  assert.match(typed[0].text, /^Read fishbone-design\/minimal\/\.requests\/.+-comments\.md and do what it asks\.$/)
   assert.equal(typed[0].terminalId, 'L1')
   const end = Date.now() + 3000
   let agents: Record<string, string> = {}
   while (Date.now() < end) {
-    try { agents = JSON.parse(readFileSync(path.join(root, 'orcanvas/canvas.design.json'), 'utf8')).agents ?? {} } catch {}
+    try { agents = JSON.parse(readFileSync(path.join(root, 'fishbone-design/canvas.design.json'), 'utf8')).agents ?? {} } catch {}
     if (agents.minimal) break
     await new Promise((r) => setTimeout(r, 50))
   }
@@ -210,20 +210,20 @@ test('dc.launch records the session once Orca reports it, after the launch retur
   const end = Date.now() + 8000
   let agents: Record<string, string> = {}
   while (Date.now() < end && !agents.minimal) {
-    try { agents = JSON.parse(readFileSync(path.join(root, 'orcanvas/canvas.design.json'), 'utf8')).agents ?? {} } catch {}
+    try { agents = JSON.parse(readFileSync(path.join(root, 'fishbone-design/canvas.design.json'), 'utf8')).agents ?? {} } catch {}
     await new Promise((r) => setTimeout(r, 100))
   }
   assert.equal(agents.minimal, 'claude:late-session')
   await worker.deactivate()
 })
 
-test('in a workspace opened at orcanvas/, the pointer and CLI are relative to orcanvas/', async () => {
+test('in a workspace opened at fishbone-design/, the pointer and CLI are relative to fishbone-design/', async () => {
   const root = makeRoot(['minimal'])
-  writeFileSync(path.join(root, 'orcanvas/canvas.design.json'), '{"version":1,"id":"x"}')
+  writeFileSync(path.join(root, 'fishbone-design/canvas.design.json'), '{"version":1,"id":"x"}')
   resetWorkspaceCache()
-  const host = mockHost({ results: { ...workspaces({ wd: path.join(root, 'orcanvas') }), 'terminal.sendText': { accepted: true }, 'agents.list': listed([row({ terminalId: 'T' })]) } })
+  const host = mockHost({ results: { ...workspaces({ wd: path.join(root, 'fishbone-design') }), 'terminal.sendText': { accepted: true }, 'agents.list': listed([row({ terminalId: 'T' })]) } })
   const worker = await mountWorker(main, { host })
-  const out = await worker.request('dc.send', { ws: 'wd', slug: 'minimal', kind: 'comments', text: 'Then run: node orcanvas/.canvas/dc.mjs resolve minimal 1 "<what you changed>"' })
+  const out = await worker.request('dc.send', { ws: 'wd', slug: 'minimal', kind: 'comments', text: 'Then run: node fishbone-design/.canvas/dc.mjs resolve minimal 1 "<what you changed>"' })
   const typed = (host.callsOf('terminal.sendText') as any[])[0].text
   assert.match(typed, /^Read minimal\/\.requests\/.+-comments\.md and do what it asks\.$/)
   assert.match(readFileSync(path.join(root, out.request), 'utf8'), /node \.canvas\/dc\.mjs resolve minimal 1/)
@@ -232,7 +232,7 @@ test('in a workspace opened at orcanvas/, the pointer and CLI are relative to or
 
 test('a resumed session gets its pointer only once it accepts input', async () => {
   const root = makeRoot(['minimal'])
-  writeFileSync(path.join(root, 'orcanvas/canvas.design.json'), JSON.stringify({ version: 1, agents: { minimal: 'claude:s-old' } }))
+  writeFileSync(path.join(root, 'fishbone-design/canvas.design.json'), JSON.stringify({ version: 1, agents: { minimal: 'claude:s-old' } }))
   let resumed = false
   let tries = 0
   const { worker } = await boot(root, {

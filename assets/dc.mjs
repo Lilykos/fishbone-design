@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Orcanvas agent CLI (generated from tools/dc.ts).
+// fishbone Design agent CLI (generated from tools/dc.ts).
 
 // tools/dc.ts
 import { existsSync, readFileSync } from "node:fs";
@@ -8801,7 +8801,7 @@ function overrides(tweaks2, values) {
 }
 function renderTweaksCss(tweaks2, values) {
   const lines = Object.entries(overrides(tweaks2, values)).filter(([, value]) => value !== "").map(([name, value]) => `  ${name}: ${value};`);
-  const header = "/* Written by Orcanvas from tweaks.json; change the values on the canvas, not here. */\n";
+  const header = "/* Written by fishbone Design from tweaks.json; change the values on the canvas, not here. */\n";
   return lines.length ? `${header}:root {
 ${lines.join("\n")}
 }
@@ -8812,8 +8812,8 @@ function usesVariable(html, name) {
 }
 
 // shared/design.ts
-var DESIGN_DIR = "orcanvas";
-var LEGACY_DESIGN_DIR = "design";
+var DESIGN_DIR = "fishbone-design";
+var LEGACY_DESIGN_DIRS = ["orcanvas", "design"];
 var CANVAS_FILE = "canvas.json";
 var MANIFEST_FILE = "design.json";
 var COMMENTS_FILE = "comments.json";
@@ -8960,7 +8960,7 @@ function formatTweaks(manifest, values) {
 }
 
 // worker/paths.ts
-import { lstatSync } from "node:fs";
+import { lstatSync, renameSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import path from "node:path";
 var PathError = class extends Error {
@@ -8973,8 +8973,17 @@ function isCanvasFolder(folder) {
 function designRoot(workspaceRoot) {
   const current = path.join(workspaceRoot, DESIGN_DIR);
   if (lstatSync(current, { throwIfNoEntry: false })) return current;
-  const legacy = path.join(workspaceRoot, LEGACY_DESIGN_DIR);
-  return lstatSync(legacy, { throwIfNoEntry: false })?.isDirectory() && isCanvasFolder(legacy) ? legacy : current;
+  for (const name of LEGACY_DESIGN_DIRS) {
+    const legacy = path.join(workspaceRoot, name);
+    if (!lstatSync(legacy, { throwIfNoEntry: false })?.isDirectory() || !isCanvasFolder(legacy)) continue;
+    try {
+      renameSync(legacy, current);
+      return current;
+    } catch {
+      return legacy;
+    }
+  }
+  return current;
 }
 function designDir(workspaceRoot, slug) {
   return path.join(designRoot(workspaceRoot), slug);
@@ -9007,13 +9016,16 @@ import path3 from "node:path";
 
 // worker/guide.ts
 var sizes = Object.entries(SIZE_PRESETS).map(([name, size]) => `${name} ${size.width}x${size.height}`).join(", ");
-var GUIDE_START = "# Designs\n\nThis folder holds designs shown on Orcanvas in Orca.";
-var LEGACY_GUIDE_START = "# Designs\n\nThis folder holds designs shown on the Design canvas in Orca.";
+var GUIDE_START = "# Designs\n\nThis folder holds designs shown on fishbone Design in Orca.";
+var LEGACY_GUIDE_STARTS = [
+  "# Designs\n\nThis folder holds designs shown on Orcanvas in Orca.",
+  "# Designs\n\nThis folder holds designs shown on the Design canvas in Orca."
+];
 function DESIGN_GUIDE(folder = DESIGN_DIR) {
   const CLI2 = `node ${folder}/${CLI_FILE}`;
   return `# Designs
 
-This folder holds designs shown on Orcanvas in Orca. The user looks at them there,
+This folder holds designs shown on fishbone Design in Orca. The user looks at them there,
 points at elements and writes comments, and asks you to revise.
 
 ## The canvas CLI
@@ -9361,7 +9373,7 @@ async function refreshGuide(root) {
   if (cli) await writeIfChanged(path3.join(base2, CLI_FILE), cli);
   const readme = path3.join(base2, README_FILE);
   const current = await readOrNull(readme);
-  const isOrcaGuide = current !== null && (current.startsWith(GUIDE_START) || current.startsWith(LEGACY_GUIDE_START));
+  const isOrcaGuide = current !== null && [GUIDE_START, ...LEGACY_GUIDE_STARTS].some((start) => current.startsWith(start));
   if (current === guide || current !== null && !isOrcaGuide) return;
   await writeFileAtomic(readme, guide);
 }
@@ -9554,7 +9566,7 @@ var usage = (message) => new Exit(1, { ok: false, error: message, usage: USAGE }
 var invalid = (message, extra = {}) => new Exit(2, { ok: false, error: message, ...extra });
 function findRoot(from) {
   const self = fileURLToPath2(import.meta.url);
-  if ([DESIGN_DIR, LEGACY_DESIGN_DIR].some((folder) => self.endsWith(path4.sep + path4.join(folder, CLI_FILE)))) {
+  if ([DESIGN_DIR, ...LEGACY_DESIGN_DIRS].some((folder) => self.endsWith(path4.sep + path4.join(folder, CLI_FILE)))) {
     return path4.dirname(path4.dirname(path4.dirname(self)));
   }
   for (let dir = path4.resolve(from); ; dir = path4.dirname(dir)) {
@@ -9631,7 +9643,7 @@ async function create(root, args) {
   }
   return {
     ok: true,
-    message: `Created ${folder}/${slug}/. It shows on Orcanvas now. Replace each placeholder page with the design; conventions are in ${folder}/README.md.`,
+    message: `Created ${folder}/${slug}/. It shows on fishbone Design now. Replace each placeholder page with the design; conventions are in ${folder}/README.md.`,
     files: checked.data.artboards.map((artboard) => `${folder}/${slug}/${artboard.file}`)
   };
 }

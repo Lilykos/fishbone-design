@@ -1,5 +1,5 @@
-// The settings menu under the gear: the common choices one click away, reading and writing Orcanvas's settings
-// (the same ones Orca shows under Settings › Plugins › Orcanvas). Keyboard: arrows move, Enter chooses, Escape closes.
+// The settings menu under the gear: the common choices one click away, reading and writing fishbone Design's settings
+// (the same ones Orca shows under Settings › Plugins › fishbone Design). Keyboard: arrows move, Enter chooses, Escape closes.
 import { DEFAULT_AGENTS, PIN_CHOICES, PIN_CHOICE_NAMES, type DefaultAgent, type PinChoice, type Settings, type SettingKey } from "../shared/settings";
 import { START_KINDS, KIND_LABEL_KEY, type StartKind } from "../shared/kinds";
 import { t } from "../editor/i18n";

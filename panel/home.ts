@@ -1,4 +1,4 @@
-// The Orcanvas panel (Orca's right sidebar), built as an inbox: what needs you now, what the agent is doing,
+// The fishbone Design panel (Orca's right sidebar), built as an inbox: what needs you now, what the agent is doing,
 // then every design. This file is the wiring: the state, the screens (list, the "+ New" composer, first run),
 // and the events that keep them current. The pieces live in home-*.ts.
 import "../shared/protocol";
@@ -24,7 +24,7 @@ const store = (key: string, value: unknown): void => void Promise.resolve(orca.s
 let workspaces: HomeWorkspace[] = [];
 let designs: HomeDesign[] = [];
 const statuses = new Map<string, WorkspaceStatus>();
-// Orcanvas's settings (Orca Settings › Plugins), read as the panel opens; a change made there or here updates the panel.
+// fishbone Design's settings (Orca Settings › Plugins), read as the panel opens; a change made there or here updates the panel.
 let settings: Settings = await readSettings(orca);
 let chosenWs: string | null = null;
 // A pick by hand holds against the next change of the focused workspace (see onWorkspaceChanged).

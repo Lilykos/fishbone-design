@@ -16,7 +16,7 @@ Unit = covered by `orca plugin test .` only.
 | Send sheet: preview, no-agent → Start Claude, Cancel sends nothing | Live | ✅ |
 | Agent receives pointer, edits page, resolves via CLI | Live (Claude Code) | ✅ comment resolved with note |
 | Start Claude (dc.launch) outside the plugin folder | Live | ✅ prompt typed after start-up |
-| Workspace opened at `orcanvas/` itself | Live | ✅ |
+| Workspace opened at `fishbone-design/` itself | Live | ✅ |
 | Status bar item | Live | ✅ shown |
 | Home panel: composer, recents, thumbnails | Live | ✅ |
 | Home panel: open a design → its canvas | Live (dc.open) | ✅ canvas switched to the design |

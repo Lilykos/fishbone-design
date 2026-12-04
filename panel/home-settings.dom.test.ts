@@ -1,4 +1,4 @@
-// Orcanvas's settings, as the panel honours them. One panel is loaded for the whole file (see
+// fishbone Design's settings, as the panel honours them. One panel is loaded for the whole file (see
 // test-home.ts), so these tests share one set of settings and run in order.
 import { Window } from 'happy-dom'
 import { assert, test } from 'orca/testing'

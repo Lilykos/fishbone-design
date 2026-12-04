@@ -1,8 +1,8 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
-import { lstatSync } from "node:fs";
+import { lstatSync, renameSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import path from "node:path";
-import { CANVAS_ENTRY, CANVAS_FILE, DESIGN_DIR, LEGACY_DESIGN_DIR } from "../shared/design";
+import { CANVAS_ENTRY, CANVAS_FILE, DESIGN_DIR, LEGACY_DESIGN_DIRS } from "../shared/design";
 
 export class PathError extends Error {}
 
@@ -12,12 +12,24 @@ export function isCanvasFolder(folder: string): boolean {
   );
 }
 
+/**
+ * The workspace's canvas folder. A canvas still under an older name (orcanvas/, design/) is renamed
+ * to DESIGN_DIR the first time it is looked up; if the rename fails, it is used where it is.
+ */
 export function designRoot(workspaceRoot: string): string {
   const current = path.join(workspaceRoot, DESIGN_DIR);
   if (lstatSync(current, { throwIfNoEntry: false })) return current;
-  const legacy = path.join(workspaceRoot, LEGACY_DESIGN_DIR);
-  return lstatSync(legacy, { throwIfNoEntry: false })?.isDirectory() &&
-    isCanvasFolder(legacy) ? legacy : current;
+  for (const name of LEGACY_DESIGN_DIRS) {
+    const legacy = path.join(workspaceRoot, name);
+    if (!lstatSync(legacy, { throwIfNoEntry: false })?.isDirectory() || !isCanvasFolder(legacy)) continue;
+    try {
+      renameSync(legacy, current);
+      return current;
+    } catch {
+      return legacy;
+    }
+  }
+  return current;
 }
 
 export function designDir(workspaceRoot: string, slug: string): string {

@@ -1,5 +1,5 @@
-// Orcanvas's settings: declared in orca-plugin.json (`contributes.settings`, which Orca shows under
-// Settings › Plugins › Orcanvas) and read the same way from the worker, the panel and the editor.
+// fishbone Design's settings: declared in orca-plugin.json (`contributes.settings`, which Orca shows under
+// Settings › Plugins › fishbone Design) and read the same way from the worker, the panel and the editor.
 // The defaults here and the manifest's must agree; shared/settings.test.ts checks it.
 import { DEFAULT_KIND, START_KINDS, type StartKind } from "./kinds";
 

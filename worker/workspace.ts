@@ -1,6 +1,6 @@
 // Maps an Orca workspace id to its folder on this host, asked of Orca rather than trusted from a frame.
 import path from "node:path";
-import { DESIGN_DIR, LEGACY_DESIGN_DIR } from "../shared/design";
+import { DESIGN_DIR, LEGACY_DESIGN_DIRS } from "../shared/design";
 import { workspaceLabel } from "../shared/workspace-label";
 import { isCanvasFolder } from "./paths";
 
@@ -37,7 +37,7 @@ export async function listWorkspaceRows(host: HostCaller, fresh = false): Promis
   return answer.workspaces;
 }
 
-/** The name the Orcanvas panel shows for a workspace ("project · name", or just the name), from the panel's own formatter. */
+/** The name the fishbone Design panel shows for a workspace ("project · name", or just the name), from the panel's own formatter. */
 export function workspaceDisplayName(row: Pick<WorkspaceRow, "name" | "project"> | undefined): string | null {
   if (!row) return null;
   return workspaceLabel(row.project, row.name);
@@ -48,7 +48,7 @@ export function workspaceDisplayName(row: Pick<WorkspaceRow, "name" | "project">
  * workspace when no workspace holds it, so a workspace can be design/ itself: then it is the parent.
  */
 export function designHome(workspacePath: string): string {
-  if ([DESIGN_DIR, LEGACY_DESIGN_DIR].includes(path.basename(workspacePath)) && isCanvasFolder(workspacePath)) {
+  if ([DESIGN_DIR, ...LEGACY_DESIGN_DIRS].includes(path.basename(workspacePath)) && isCanvasFolder(workspacePath)) {
     return path.dirname(workspacePath);
   }
   return workspacePath;

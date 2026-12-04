@@ -1,4 +1,4 @@
-// The Orcanvas panel in a DOM: the header, the sections, the "+ New" composer and first run. One panel is
+// The fishbone Design panel in a DOM: the header, the sections, the "+ New" composer and first run. One panel is
 // loaded for the whole file (see test-home.ts), so these tests run in order and each leaves it as the next expects.
 import { Window } from 'happy-dom'
 import { assert, test } from 'orca/testing'
@@ -25,7 +25,7 @@ const type = (home: Home, text: string) => {
 test('the header has the mark, the name, the workspace picker, the gear and + New', async () => {
   const home = await panel()
   assert.ok(home.$('.top .logo svg'), 'the logo is drawn inline')
-  assert.equal(home.$('.nm b')!.textContent, 'Orcanvas')
+  assert.equal(home.$('.nm b')!.textContent, 'fishbone Design')
   assert.equal(home.$('.wspick .label')!.textContent, 'Shop · main')
   assert.deepEqual([...(home.$('#f-ws') as HTMLSelectElement).options].map((o) => o.text), ['Choose a workspace to start in.', 'Shop · main', 'Docs · docs'])
   assert.equal(home.$('.top .ib')!.getAttribute('aria-label'), 'Settings')

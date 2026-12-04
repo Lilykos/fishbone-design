@@ -1,4 +1,4 @@
-// The Orcanvas worker: owns every file read and write under <workspace>/design/.
+// The fishbone Design worker: owns every file read and write under <workspace>/design/.
 import type { OrcaWorkerApi } from "orca/worker";
 import "../shared/protocol";
 import { registerCommands } from "./commands";

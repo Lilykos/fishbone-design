@@ -7,16 +7,19 @@ const sizes = Object.entries(SIZE_PRESETS)
   .join(", ");
 
 /** How every version of the guide since the rename starts, so an older copy can be told from a file someone wrote. */
-export const GUIDE_START = "# Designs\n\nThis folder holds designs shown on Orcanvas in Orca.";
-/** How the guide started before the rename to Orcanvas (plugin id design-canvas): still an Orca guide, so refreshed. */
-export const LEGACY_GUIDE_START = "# Designs\n\nThis folder holds designs shown on the Design canvas in Orca.";
+export const GUIDE_START = "# Designs\n\nThis folder holds designs shown on fishbone Design in Orca.";
+/** How the guide started under earlier names (Orcanvas; plugin id design-canvas before it): still an Orca guide, so refreshed. */
+export const LEGACY_GUIDE_STARTS = [
+  "# Designs\n\nThis folder holds designs shown on Orcanvas in Orca.",
+  "# Designs\n\nThis folder holds designs shown on the Design canvas in Orca.",
+];
 
 /** Written to design/.canvas/GUIDE.md (always current) and design/README.md (when missing). */
 export function DESIGN_GUIDE(folder = DESIGN_DIR): string {
   const CLI = `node ${folder}/${CLI_FILE}`;
   return `# Designs
 
-This folder holds designs shown on Orcanvas in Orca. The user looks at them there,
+This folder holds designs shown on fishbone Design in Orca. The user looks at them there,
 points at elements and writes comments, and asks you to revise.
 
 ## The canvas CLI

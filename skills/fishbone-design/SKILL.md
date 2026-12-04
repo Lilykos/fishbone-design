@@ -1,0 +1,14 @@
+---
+name: fishbone-design
+description: Use the local fishbone Design canvas in Orca for UI concepts, artboards, wireframes, prototypes, and revisions requested through canvas comments or tweaks.
+---
+
+# fishbone Design
+
+Use fishbone Design when the user asks to put design work on the local canvas. It displays self-contained HTML artboards for comparison and feedback inside the current Orca workspace.
+
+1. Work in the project the user named. Store new canvas files in its `fishbone-design/` directory. Open **Design: Open canvas** once to initialise the folder and install `fishbone-design/.canvas/dc.mjs`. A canvas from an earlier version, in `orcanvas/` or `design/`, is renamed to `fishbone-design/` when fishbone Design next opens it.
+2. Read `fishbone-design/.canvas/GUIDE.md` and run `node fishbone-design/.canvas/dc.mjs list` from the project root. Use `read <slug>` for an existing design or `create <slug> @brief.json` to scaffold a new one. If the workspace was opened at the canvas directory itself, use `node .canvas/dc.mjs`.
+3. Write one local HTML file per artboard. Keep its assets with the design and add stable `data-dc-id` attributes to elements the user might comment on. For alternatives, use the same representative content and viewport so the layout differences are easy to compare.
+4. Preserve the user's saved tweak values. For a revision requested through comments, use `resolve <slug> <number> "<what changed>"` after making the change.
+5. Run `node fishbone-design/.canvas/dc.mjs validate <slug>`. Give the user the canvas entry path and the design name so they can review the artboards in Orca.

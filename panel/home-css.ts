@@ -1,4 +1,4 @@
-// The panel's stylesheet. Colours come from Orca's --orca-* tokens; the four state tones below are Orcanvas's own
+// The panel's stylesheet. Colours come from Orca's --orca-* tokens; the four state tones below are fishbone Design's own
 // (Orca has no tokens for "working", "needs you" or "done"), one set per theme like the canvas's.
 export const css = `
 :root { color-scheme: light dark;

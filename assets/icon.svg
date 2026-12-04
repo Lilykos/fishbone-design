@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 40 460 460" width="512" height="512">
-  <title>Orcanvas: paint marking</title>
-  <!-- Option 1, paint marking. The same orca as Orca Progress (black #0e1a20, white keyline, no tile). Its white belly marking is a single brush stroke: pressed down at the chin, thinning and splitting into dry bristles toward the tail. Progress's marking is a check; Orcanvas's marking is paint. Monochrome. -->
+  <title>fishbone Design: paint marking</title>
+  <!-- Option 1, paint marking. The same orca as Orca Progress (black #0e1a20, white keyline, no tile). Its white belly marking is a single brush stroke: pressed down at the chin, thinning and splitting into dry bristles toward the tail. Progress's marking is a check; fishbone Design's marking is paint. Monochrome. -->
   <g transform="translate(262 270) rotate(-32) scale(0.8)">
   <g fill="#ffffff" stroke="#ffffff" stroke-width="35" stroke-linejoin="round">
   <path d="M242 6 C244 -26 218 -60 172 -76 C122 -92 82 -90 40 -90 C-40 -90 -100 -72 -150 -48 C-190 -30 -214 -20 -232 -15 L-232 15 C-210 22 -180 36 -140 52 C-80 78 -20 96 40 98 C112 100 172 84 208 60 C230 46 240 28 242 6 Z"/>

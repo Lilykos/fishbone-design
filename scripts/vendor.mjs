@@ -20,7 +20,7 @@ if (existsSync('tools/dc.ts')) {
     format: 'esm',
     platform: 'node',
     target: 'node20',
-    banner: { js: '#!/usr/bin/env node\n// Orcanvas agent CLI (generated from tools/dc.ts).' },
+    banner: { js: '#!/usr/bin/env node\n// fishbone Design agent CLI (generated from tools/dc.ts).' },
     outfile: 'assets/dc.mjs'
   })
 }
