@@ -95,3 +95,33 @@ test('a change made in Orca Settings shows in the open menu', async () => {
   assert.equal(named(home, 'Show other workspaces').getAttribute('aria-checked'), 'false')
   key(home, menu(home), 'Escape')
 })
+
+test('opened with the mouse, the menu still takes focus and the keys work wherever focus is in the frame', async () => {
+  const home = await panel()
+  gear(home).click()
+  assert.equal(home.dom.document.activeElement, items(home)[0], 'focus moved in')
+  // Focus slipped out (the frame had not taken it yet): the keys still reach the menu, from the document.
+  ;(home.dom.document.activeElement as HTMLElement).blur()
+  key(home, home.dom.document.body, 'ArrowDown')
+  assert.equal(home.dom.document.activeElement, items(home)[0])
+  key(home, home.dom.document.body, 'End')
+  assert.equal(home.dom.document.activeElement, items(home).at(-1))
+  key(home, home.dom.document.body, 'Home')
+  assert.equal(home.dom.document.activeElement, items(home)[0])
+  ;(home.dom.document.activeElement as HTMLElement).blur()
+  key(home, home.dom.document.body, 'ArrowUp')
+  assert.equal(home.dom.document.activeElement, items(home).at(-1), 'Up from nowhere starts at the last row')
+  ;(home.dom.document.activeElement as HTMLElement).blur()
+  key(home, home.dom.document.body, 'Escape')
+  assert.equal(menu(home).parentElement!.hidden, true)
+  assert.equal(home.dom.document.activeElement, gear(home))
+  // Closed: the keys are the page's again.
+  key(home, home.dom.document.body, 'ArrowDown')
+  assert.equal(home.dom.document.activeElement, gear(home))
+})
+
+test('a focused row shows a ring, whether or not the browser calls the focus "visible"', async () => {
+  const { css: homeCss } = await import('./home-css.ts')
+  assert.ok(/\.mi:focus \{[^}]*outline: 2px solid Highlight/.test(homeCss), 'row ring')
+  assert.ok(/\.sw:focus \{[^}]*outline: 2px solid Highlight/.test(homeCss), 'swatch ring')
+})

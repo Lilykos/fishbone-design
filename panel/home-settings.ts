@@ -126,21 +126,33 @@ export function createSettingsMenu(deps: SettingsMenuDeps): SettingsMenu {
     if (before >= 0) targets()[Math.min(before, targets().length - 1)]?.focus();
   }
 
+  /** Focus goes into the menu however it was opened. After a mouse click the frame itself may not have focus yet. */
+  function focusFirst(): void {
+    window.focus();
+    targets()[0]?.focus();
+  }
   function open(): void {
     paint();
     node.hidden = false;
     deps.anchor.setAttribute("aria-expanded", "true");
-    targets()[0]?.focus();
+    document.addEventListener("keydown", onKey);
+    focusFirst();
+    // The click that opened it can still be settling: look again once it has.
+    requestAnimationFrame(() => {
+      if (!node.hidden && !menu.contains(document.activeElement)) focusFirst();
+    });
   }
   function close(returnFocus = true): void {
     if (node.hidden) return;
     node.hidden = true;
     expanded = null;
+    document.removeEventListener("keydown", onKey);
     deps.anchor.setAttribute("aria-expanded", "false");
     if (returnFocus) deps.anchor.focus();
   }
 
-  menu.addEventListener("keydown", (event) => {
+  // On the document while it is open, so the keys work wherever focus is in the frame, not only on a row.
+  function onKey(event: KeyboardEvent): void {
     const list = targets();
     const at = list.indexOf(document.activeElement as HTMLElement);
     const go = (next: number) => {
@@ -151,11 +163,11 @@ export function createSettingsMenu(deps: SettingsMenuDeps): SettingsMenu {
       event.preventDefault();
       close();
     } else if (event.key === "ArrowDown" || event.key === "ArrowRight") go(at + 1);
-    else if (event.key === "ArrowUp" || event.key === "ArrowLeft") go(at - 1);
+    else if (event.key === "ArrowUp" || event.key === "ArrowLeft") go(at < 0 ? list.length - 1 : at - 1);
     else if (event.key === "Home") go(0);
     else if (event.key === "End") go(list.length - 1);
     else if (event.key === "Tab") close(false);
-  });
+  }
   dim.addEventListener("click", () => close());
 
   return {
