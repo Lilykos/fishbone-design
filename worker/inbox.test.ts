@@ -735,7 +735,7 @@ test('a workspace that was removed is no longer counted in the status bar item',
 })
 
 // ---- Orca's list of workspaces ----
-const listedPosts = (worker: { posts: { event: string }[] }) => worker.posts.filter((p) => p.event === 'dc.workspaces').length
+const listedPosts = (worker: { posts: readonly { event: string }[] }) => worker.posts.filter((p) => p.event === 'dc.workspaces').length
 
 test('a workspace added or removed in Orca is pushed to the panel, so its picker lists the change', async () => {
   const a = makeRoot([])
@@ -751,7 +751,7 @@ test('a workspace added or removed in Orca is pushed to the panel, so its picker
   await worker.emit('workspace.created', { workspaceId: 'w2', workspaceListId: 'w2', kind: 'worktree', path: b, branch: 'main' })
   assert.equal(listedPosts(worker), 1)
   host.respond('workspace.list', workspaces({ w1: a })['workspace.list'])
-  await worker.emit('workspace.removed', { workspaceId: 'w2', workspaceListId: 'w2', kind: 'worktree', path: b, branch: 'main' })
+  await worker.emit('workspace.removed', { workspaceId: 'w2', workspaceListId: 'w2', kind: 'worktree', path: b })
   assert.equal(listedPosts(worker), 2)
   await worker.deactivate()
 })

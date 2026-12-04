@@ -42,7 +42,7 @@ let othersOpen = (await stored("home:othersOpen")) === true;
 const savedLater = await stored("home:later");
 let later: Record<string, string> = savedLater && typeof savedLater === "object" ? (savedLater as Record<string, string>) : {};
 // What Create just sent, until the agent's first artboard exists: the banner says it is on its way.
-let started: { ws: string; known: Set<string>; brief: string; agent: string } | null = null;
+let started: { ws: string; known: Set<string>; brief: string; agent: string; at: number; sawWorking: boolean } | null = null;
 let startedTimer: ReturnType<typeof setTimeout> | null = null;
 
 const style = el("style");
@@ -202,7 +202,7 @@ function hideStarted(): void {
 }
 function showStarted(ws: string, brief: string, known: string[], agent: string): void {
   hideStarted();
-  started = { ws, known: new Set(known), brief, agent };
+  started = { ws, known: new Set(known), brief, agent, at: Date.now(), sawWorking: false };
   startedTimer = setTimeout(() => {
     hideStarted();
     render();
@@ -239,8 +239,21 @@ function stopAgent(ws: string): void {
     .catch(() => settle(true));
 }
 
+/**
+ * The "Sent to" card is for the wait before the agent shows anything. It goes once the agent's turn has ended (it was seen
+ * working and has stopped, or Orca says it finished after the request) or a design of the workspace changed after the request:
+ * a revision of an existing design adds no new design, so that is how it is known to be done.
+ */
+function settleStarted(status: WorkspaceStatus | null): void {
+  if (!started) return;
+  if (status?.agent.state === "working") started.sawWorking = true;
+  else if (status && (started.sawWorking || (status.agent.state === "done" && status.agent.since !== null && status.agent.since >= started.at))) hideStarted();
+  if (started && designs.some((design) => design.ws === started!.ws && design.updatedAt > started!.at)) hideStarted();
+}
+
 function paintBanner(): void {
   const status = statusOf();
+  if (started && started.ws === chosenWs) settleStarted(status);
   const working = status !== null && status.drawing !== null && status.agent.state === "working";
   if (started && started.ws === chosenWs && !working) {
     const card = el("section", "banner live drawing");
