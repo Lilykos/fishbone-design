@@ -243,6 +243,9 @@ export function bannerFor(input: BannerInput, say: Say): Banner {
   return { kind: "facts", tone: "neutral", text: parts.join(" · "), short: toSend > 0 ? say("bannerShortToSend", { count: String(toSend) }) : say("bannerShortIdle"), slug: null, round: null };
 }
 
+/** The status bar item when the focused workspace has nothing to say. */
+export const idleBar = (say: Say): { text: string; tooltip: string } => ({ text: say("bannerShortIdle"), tooltip: say("statusBarTooltip") });
+
 /** The title of the desktop notifications the worker shows (the sentence is the body). */
 export const notificationTitle = (say: Say): string => say("notifyAppTitle");
 

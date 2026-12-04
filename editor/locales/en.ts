@@ -105,6 +105,7 @@ const en = {
   "bannerShortWorking": "Design · {{agent}} working",
   "bannerShortReview": "Design · {{count}} to review",
   "bannerShortIdle": "Design",
+  "statusBarTooltip": "Open fishbone Design",
   "bannerShortToSend": "Design · {{count}} to send",
   "bannerShortAnswer": "Design · {{agent}} needs an answer",
   "agentBusyHint": "{{agent}} is working. It will see this after it finishes.",
