@@ -168,7 +168,8 @@ test('a failed resolve shows its error in a toast and keeps the comment open', a
   fromPage(c, 'home', { type: 'pin', id: 'c-test1', viewport })
   c.fake.failNext('updateComment', new Error('disk full'))
   click(c.byName('Resolve'))
-  await c.settle(80)
+  // The toast gets its text 50 ms after it opens (so screen readers announce it); wait for that, not a fixed time, so a busy machine cannot beat it.
+  for (let i = 0; i < 50 && !/disk full/.test(c.$('.dc-toast-error')?.textContent ?? ''); i++) await c.settle(20)
   assert.match(c.$('.dc-toast-error')!.textContent!, /disk full/)
   assert.equal(c.$$('.dc-item').length, 2)
 })
