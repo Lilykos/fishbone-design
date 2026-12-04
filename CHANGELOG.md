@@ -8,6 +8,10 @@
 `Lilykos/fishbone-design`. Designs now live in `fishbone-design/`; a canvas in `orcanvas/` or `design/` is
 renamed to it the first time it is opened. Load it as a new plugin; saved settings and panel preferences reset.
 
+- **New designs stay "drawing", whichever way the request arrived:** a design made for a brief is "drawing" until the run ends and "drew" after it, also when the brief went to an agent that was already running and every board landed at once. It is decided by the request, not by counting boards.
+- **A canvas opened on a new design shows nothing as Changed:** when the canvas opens by itself while a new design is drawn, its boards carry no Changed tags and no "changed N artboards" pill. The panel still says "Claude drew <name>" until you open the finished design.
+- **The workspace picker follows Orca's list:** a project added in Orca (and its workspace opened) is listed and followed without restarting the plugin, and the designs of a removed project no longer count under "designs in other workspaces". The worker listens to workspace.created, workspace.changed and workspace.removed.
+- **The "Sent to" card clears:** it goes when the agent's turn ends or a design changes after the request, and says "It shows up here and on the canvas as soon as something is drawn", which is true for a new design and for a revision.
 - **Stop works from another workspace:** when the agent is in a workspace you are not looking at, Stop switches to that workspace first and then presses Escape. If Orca won't switch, the banner says "Couldn't stop the agent. Open <workspace> and try again".
 - **The panel catches up after a restart:** when the plugin's worker restarts, or the panel is shown or the window focused again, the panel loads again instead of keeping old numbers.
 - **The status bar item stays current:** it follows the focused workspace and the agent's status in every workspace, goes back to plain "Design" when that workspace doesn't use the canvas, and stops counting a workspace that was removed. It now also listens for workspaces being created and removed.

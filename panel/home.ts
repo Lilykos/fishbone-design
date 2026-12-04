@@ -42,7 +42,7 @@ let othersOpen = (await stored("home:othersOpen")) === true;
 const savedLater = await stored("home:later");
 let later: Record<string, string> = savedLater && typeof savedLater === "object" ? (savedLater as Record<string, string>) : {};
 // What Create just sent, until the agent's first artboard exists: the banner says it is on its way.
-let started: { ws: string; known: Set<string>; brief: string; agent: string } | null = null;
+let started: { ws: string; known: Set<string>; brief: string; agent: string; at: number; sawWorking: boolean } | null = null;
 let startedTimer: ReturnType<typeof setTimeout> | null = null;
 
 const style = el("style");
@@ -202,7 +202,7 @@ function hideStarted(): void {
 }
 function showStarted(ws: string, brief: string, known: string[], agent: string): void {
   hideStarted();
-  started = { ws, known: new Set(known), brief, agent };
+  started = { ws, known: new Set(known), brief, agent, at: Date.now(), sawWorking: false };
   startedTimer = setTimeout(() => {
     hideStarted();
     render();
@@ -239,8 +239,21 @@ function stopAgent(ws: string): void {
     .catch(() => settle(true));
 }
 
+/**
+ * The "Sent to" card is for the wait before the agent shows anything. It goes once the agent's turn has ended (it was seen
+ * working and has stopped, or Orca says it finished after the request) or a design of the workspace changed after the request:
+ * a revision of an existing design adds no new design, so that is how it is known to be done.
+ */
+function settleStarted(status: WorkspaceStatus | null): void {
+  if (!started) return;
+  if (status?.agent.state === "working") started.sawWorking = true;
+  else if (status && (started.sawWorking || (status.agent.state === "done" && status.agent.since !== null && status.agent.since >= started.at))) hideStarted();
+  if (started && designs.some((design) => design.ws === started!.ws && design.updatedAt > started!.at)) hideStarted();
+}
+
 function paintBanner(): void {
   const status = statusOf();
+  if (started && started.ws === chosenWs) settleStarted(status);
   const working = status !== null && status.drawing !== null && status.agent.state === "working";
   if (started && started.ws === chosenWs && !working) {
     const card = el("section", "banner live drawing");
@@ -428,7 +441,10 @@ wsSelect.addEventListener("change", () => {
   choose(wsSelect.value);
 });
 
-/** The picker shows the focused workspace, when it is one of the listed workspaces. */
+/** Set when Orca is on a workspace the panel doesn't list yet (a project just added): the next load of the list follows it. */
+let followWhenListed = false;
+
+/** The picker shows the focused workspace; one the panel doesn't list yet is looked for in a fresh list. */
 async function followFocus(): Promise<void> {
   let ws: string | null = null;
   try {
@@ -436,7 +452,16 @@ async function followFocus(): Promise<void> {
   } catch {
     return;
   }
-  if (!ws || ws === chosenWs || !workspaces.some((row) => row.ws === ws)) return;
+  if (!ws || ws === chosenWs) return;
+  if (!workspaces.some((row) => row.ws === ws)) {
+    followWhenListed = false;
+    await refresh();
+    if (!workspaces.some((row) => row.ws === ws)) {
+      followWhenListed = true;
+      return;
+    }
+  }
+  followWhenListed = false;
   choose(ws);
 }
 
@@ -486,6 +511,7 @@ async function refresh(): Promise<void> {
   } finally {
     refreshing = false;
   }
+  if (followWhenListed && !pickedByHand) await followFocus();
 }
 
 async function loadHome(): Promise<void> {
@@ -567,6 +593,11 @@ function refreshSoon(): void {
 }
 orca.plugin.on("dc.changed", refreshSoon);
 orca.plugin.on("dc.ready", () => void refresh());
+// Orca's workspaces changed (the worker watches them): list them again, and follow Orca onto one the panel didn't know.
+orca.plugin.on("dc.workspaces", () => {
+  followWhenListed = true;
+  void refresh();
+});
 // The agent's state, the drawing in progress and the banner: pushed whenever they change.
 orca.plugin.on("dc.status", ({ ws, status }) => {
   statuses.set(ws, status);

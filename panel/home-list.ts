@@ -255,7 +255,9 @@ export function createList(actions: ListActions): List {
     const used = new Set<string>();
     const inChosen = inWorkspace(view);
     const current = view.designs.filter(inChosen);
-    const others = view.designs.filter((design) => !inChosen(design));
+    // Only workspaces Orca still lists count: a removed project's designs may linger in what the panel holds.
+    const listed = new Set(view.workspaces.map((workspace) => workspace.ws));
+    const others = view.designs.filter((design) => !inChosen(design) && listed.has(design.ws));
     const needle = view.filter.trim().toLocaleLowerCase();
     const fits = (design: HomeDesign) => !needle || [design.title, design.workspaceName, design.project ?? ""].some((text) => text.toLocaleLowerCase().includes(needle));
     const cap = needle || view.showAll ? Infinity : SHOWN;

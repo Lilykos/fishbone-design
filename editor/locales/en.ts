@@ -348,7 +348,7 @@ const en = {
   "panelSayDrawing": "Drawing {{design}}, a new {{kind}}.",
   "panelSayRevising": "Revising {{design}}.",
   "panelSentTo": "Sent to {{agent}}",
-  "panelStarted": "It opens on the canvas as soon as the first artboard exists.",
+  "panelStarted": "It shows up here and on the canvas as soon as something is drawn.",
   "panelHelloTitle": "Design with your agent, on a canvas",
   "panelHelloBody": "{{agent}} draws your idea as HTML artboards. You point at what should change, and it revises.",
   "panelStep1Title": "Describe",

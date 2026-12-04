@@ -582,6 +582,83 @@ test('after a request about a design the agent drew earlier, it is revised, not 
   await worker.deactivate()
 })
 
+test('a new design asked of an agent that was already running is drawn, then "drew", even when every board lands between two looks', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  const agents = [agentRow('done', Date.now() - 60_000)]
+  const { worker } = await boot(root, { agents, storage: seenAMinuteAgo })
+  await worker.request('dc.send', { ws: 'w1', kind: 'new', text: 'a tea shop' })
+  agents[0] = agentRow('working', Date.now() - 2000)
+  // The design and all its boards appear at once: no look ever saw a placeholder.
+  drawDesign(root, 'tea', 'Tea shop', [true, true, true])
+  const running = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(running.banner.kind, 'drawing')
+  assert.equal(running.drawing!.mode, 'creating')
+  assert.equal(running.banner.text, 'Claude is drawing Tea shop · 3 of 3')
+  agents[0] = agentRow('done', Date.now() - 500)
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).banner.text, 'Claude drew Tea shop.')
+  await worker.deactivate()
+})
+
+test('a design that was there before a new brief is still revised, not drawn', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'savor', 'Savor', [true, true])
+  const agents = [agentRow('done', Date.now() - 60_000)]
+  const { worker } = await boot(root, { agents, storage: { 'inbox:w1': { baseline: Date.now() - 600_000, designs: { savor: { openedAt: Date.now() - 300_000 } } } } })
+  await worker.request('dc.send', { ws: 'w1', kind: 'new', text: 'add a dark variant' })
+  agents[0] = agentRow('working', Date.now() - 2000)
+  drawDesign(root, 'savor', 'Savor', [true, true, true])
+  const running = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(running.banner.kind, 'revising')
+  await worker.deactivate()
+})
+
+test('a design made for a brief becomes an existing one once a request is about it', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  const agents = [agentRow('working', Date.now() - 20_000)]
+  const { worker } = await boot(root, { agents, storage: seenAMinuteAgo })
+  await worker.request('dc.send', { ws: 'w1', kind: 'new', text: 'a tea shop' })
+  drawDesign(root, 'tea', 'Tea shop', [true, true])
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).banner.kind, 'drawing')
+  agents[0] = agentRow('done', Date.now() - 1000)
+  await worker.request('dc.status', { ws: 'w1' })
+  await worker.request('dc.send', { ws: 'w1', slug: 'tea', kind: 'comments', text: 'x' })
+  agents[0] = agentRow('working', Date.now() - 500)
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).banner.kind, 'revising', 'the brief does not claim it again')
+  await worker.deactivate()
+})
+
+test('a canvas opened on a new design while it is drawn sees no Changed tags, and the panel still says "Claude drew"', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  const agents = [agentRow('working', Date.now() - 20_000)]
+  const { worker } = await boot(root, { agents, storage: seenAMinuteAgo })
+  drawDesign(root, 'tea', 'Tea shop', [true, false, false])
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).drawing!.mode, 'creating')
+  // The canvas opened itself and reports each new version of the design it shows.
+  const first = await worker.request('dc.opened', { ws: 'w1', slug: 'tea' })
+  assert.equal(first.reasons.isNew, true)
+  drawDesign(root, 'tea', 'Tea shop', [true, true, false])
+  const second = await worker.request('dc.opened', { ws: 'w1', slug: 'tea' })
+  assert.equal(second.reasons.isNew, true, 'still new on the later calls, so the canvas draws no tags')
+  drawDesign(root, 'tea', 'Tea shop', [true, true, true])
+  const third = await worker.request('dc.opened', { ws: 'w1', slug: 'tea' })
+  assert.equal(third.reasons.isNew, true)
+  agents[0] = agentRow('done', Date.now() - 1000)
+  const done = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(done.banner.text, 'Claude drew Tea shop.')
+  assert.equal(done.banner.kind, 'review')
+  // The person looks at the finished design: it is theirs now.
+  const looked = await worker.request('dc.opened', { ws: 'w1', slug: 'tea' })
+  assert.equal(looked.reasons.isNew, true, 'what the canvas is told on opening is still "new"')
+  const after = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(after.designs[0]!.state.state, 'all')
+  assert.notEqual(after.banner.kind, 'review')
+  await worker.deactivate()
+})
+
 // ---- The status bar item follows the focused workspace and what exists ----
 const bar = (host: { callsOf(method: string): unknown[] }) => (host.callsOf('statusBar.update') as any[]).filter((u) => u.text !== undefined)
 
@@ -654,5 +731,45 @@ test('a workspace that was removed is no longer counted in the status bar item',
   await worker.emit('workspace.removed', { workspaceId: 'w1', workspaceListId: 'w1', kind: 'worktree', path: used })
   assert.equal(bar(host).at(-1).text, 'Design')
   assert.equal((await worker.request('dc.home', {})).workspaces.length, 0)
+  await worker.deactivate()
+})
+
+// ---- Orca's list of workspaces ----
+const listedPosts = (worker: { posts: readonly { event: string }[] }) => worker.posts.filter((p) => p.event === 'dc.workspaces').length
+
+test('a workspace added or removed in Orca is pushed to the panel, so its picker lists the change', async () => {
+  const a = makeRoot([])
+  const b = makeRoot([])
+  resetWorkspaceCache()
+  const host = mockHost({
+    results: { ...workspaces({ w1: a }), 'workspace.readContext': ctx('w1'), 'agents.list': { agents: [] }, 'notifications.show': { shown: true }, 'statusBar.update': {} },
+    storage: seenAMinuteAgo as never,
+  })
+  const worker = await mountWorker(main, { host })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  host.respond('workspace.list', workspaces({ w1: a, w2: b })['workspace.list'])
+  await worker.emit('workspace.created', { workspaceId: 'w2', workspaceListId: 'w2', kind: 'worktree', path: b, branch: 'main' })
+  assert.equal(listedPosts(worker), 1)
+  host.respond('workspace.list', workspaces({ w1: a })['workspace.list'])
+  await worker.emit('workspace.removed', { workspaceId: 'w2', workspaceListId: 'w2', kind: 'worktree', path: b })
+  assert.equal(listedPosts(worker), 2)
+  await worker.deactivate()
+})
+
+test('a workspace Orca announces before its list has it is looked for again shortly', async () => {
+  const a = makeRoot([])
+  const b = makeRoot([])
+  resetWorkspaceCache()
+  const host = mockHost({
+    results: { ...workspaces({ w1: a }), 'workspace.readContext': ctx('w1'), 'agents.list': { agents: [] }, 'notifications.show': { shown: true }, 'statusBar.update': {} },
+    storage: seenAMinuteAgo as never,
+  })
+  const worker = await mountWorker(main, { host })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  await worker.emit('workspace.created', { workspaceId: 'w2', workspaceListId: 'w2', kind: 'worktree', path: b, branch: 'main' })
+  assert.equal(listedPosts(worker), 0, 'the list is the same: nothing to say yet')
+  host.respond('workspace.list', workspaces({ w1: a, w2: b })['workspace.list'])
+  await new Promise((resolve) => setTimeout(resolve, 1_000))
+  assert.equal(listedPosts(worker), 1)
   await worker.deactivate()
 })

@@ -16,6 +16,7 @@ export function bindFocus(storage: OwnedStorage | null): void {
   store = storage;
   memory.clear();
   createdMemory.clear();
+  briefMemory.clear();
 }
 
 export function noteWork(ws: string, slug: string, now = Date.now()): void {
@@ -76,16 +77,52 @@ export async function noteCreated(ws: string, slug: string, now = Date.now()): P
 
 /** A request went out about `slug`: it is an existing design now, whoever drew it. */
 export async function dropCreated(ws: string, slug: string): Promise<void> {
+  await addBriefKnown(ws, slug);
   const known = await loadCreated(ws, Date.now());
   if (known[slug] === undefined) return;
   delete known[slug];
   void store?.set(`created:${ws}`, { ...known } as never).catch(() => {});
 }
 
+// A brief for a new design went out to an agent (a fresh launch or one already running): which designs existed then.
+// A design that appears afterwards is the agent's own creation, however fast it draws it, so the banner says "drawing"
+// until the run ends and "drew" after it, and never "revising". Kept in storage (key `brief:<ws>`).
+export interface Brief {
+  at: number;
+  known: string[];
+}
+const briefMemory = new Map<string, Brief | null>();
+
+export async function noteBrief(ws: string, known: readonly string[], now = Date.now()): Promise<void> {
+  const brief = { at: now, known: [...known] };
+  briefMemory.set(ws, brief);
+  await store?.set(`brief:${ws}`, brief as never).catch(() => {});
+}
+
+/** The latest brief for a new design in `ws`, while it is recent; null when there is none. */
+export async function briefed(ws: string, now = Date.now()): Promise<Brief | null> {
+  let brief = briefMemory.get(ws);
+  if (brief === undefined) {
+    const stored = (await store?.get(`brief:${ws}`).catch(() => null)) as Partial<Brief> | null | undefined;
+    brief = stored && typeof stored.at === "number" && Array.isArray(stored.known) ? { at: stored.at, known: stored.known.filter((slug): slug is string => typeof slug === "string") } : null;
+    briefMemory.set(ws, brief);
+  }
+  return brief && now - brief.at <= CREATED_KEEP_MS ? brief : null;
+}
+
+async function addBriefKnown(ws: string, slug: string): Promise<void> {
+  const brief = await briefed(ws);
+  if (!brief || brief.known.includes(slug)) return;
+  brief.known.push(slug);
+  void store?.set(`brief:${ws}`, brief as never).catch(() => {});
+}
+
 /** A workspace that no longer exists keeps nothing. */
 export function forgetWorkspace(ws: string): void {
   memory.delete(ws);
   createdMemory.delete(ws);
+  briefMemory.delete(ws);
   void store?.set(`focus:${ws}`, null as never).catch(() => {});
   void store?.set(`created:${ws}`, null as never).catch(() => {});
+  void store?.set(`brief:${ws}`, null as never).catch(() => {});
 }
