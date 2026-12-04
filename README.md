@@ -7,6 +7,8 @@ designs as HTML artboards in `fishbone-design/`; you look at them side by side o
 change, move things, fix text and tune values, and the agent revises. The designs are files in your repo,
 so the agent that drew them can build them too.
 
+![The fishbone Design canvas in Orca: four artboards of a tea shop landing page, the floating toolbar, and the Review thread on the right with a comment Claude has resolved and one waiting to be sent.](docs/images/canvas-review-dark.png)
+
 A port of the MIT-licensed Paseo plugin
 [paseo-design-canvas](https://github.com/961853266hyt/paseo-plugins/tree/main/plugins/design-canvas)
 0.4.1, with fixes for what got in the way in real use (see [CHANGELOG](CHANGELOG.md)). Designs made with
@@ -18,12 +20,20 @@ the Paseo plugin open unchanged.
    **Design: Open canvas**, which creates `fishbone-design/canvas.design.json` the first time). Describe what you want,
    pick the agent, and press **Create** (`Cmd/Ctrl+Enter`). The agent draws it as HTML artboards in `fishbone-design/`,
    and the canvas opens on them. An agent has to be installed; with none running, the panel starts one.
+   While it draws, the panel's banner shows the checklist with a thumbnail for each artboard as it finishes,
+   and a **Stop** button if fishbone Design started the agent.
+
+   ![The panel's drawing banner at 320 px wide: a checklist of eight artboards with thumbnails, Watch on canvas and Stop.](docs/images/drawing-banner-dark.png)
+
 2. **Point at what should change.** Press **Comment** (`C`) and click an element. It picks the nearest named
    element (Alt+click picks the exact one). Write what should change. The popover's ↑ steps to the parent
    element and ↓ back to the child.
 3. **Send it.** Comments wait as numbered pins until **Send to the agent**, which shows the exact request first
    and lets you pick the agent, or start Claude when none is running. The agent reads the request and revises
    the design.
+
+   ![The Send these comments sheet: the exact request text, a choice of agent, Cancel and Send.](docs/images/send-sheet-dark.png)
+
 4. **Check the result.** A pin turns green when the agent has resolved its comment; open the pin to read the
    agent's note. Tweak the design with **Tweaks**, which shows the values the agent declared (colors, sliders,
    switches, choices); changes show on every artboard as you drag, and are saved to the design's `tweaks.css`.
@@ -39,7 +49,11 @@ More on the canvas:
   a banner says what the agent is doing, **Needs you** lists designs with comments to send or changes to review,
   **Working** shows what is being drawn, and **All designs** lists the rest with live thumbnails (as a list or a
   grid), with the other workspaces' designs one row away. **+ New** opens the composer, the gear opens the
-  settings, and exported zips can be imported.
+  settings, and exported zips can be imported. It follows Orca's light and dark themes.
+
+  | Dark | Light |
+  | --- | --- |
+  | ![The panel in dark: a design under Needs you with one comment not sent yet, and a Send button.](docs/images/panel-needs-you-dark.png) | ![The same panel in the light theme.](docs/images/panel-needs-you-light.png) |
 
 ## Settings
 
