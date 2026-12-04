@@ -4,7 +4,7 @@
 // clears the input and a second one quits. Only terminals this worker started (owned.ts) and agents whose key is known.
 import { summarizeAgents } from "../shared/inbox";
 import type { AgentRow } from "../shared/protocol";
-import { isOwned } from "./owned";
+import { isOwned, ownedReady } from "./owned";
 import type { HostCaller } from "./workspace";
 
 export const INTERRUPT_METHOD = "agent.interrupt";
@@ -21,6 +21,7 @@ export function canStop(host: HostCaller, terminalId: string | null, agent: stri
 /** Interrupts the working agent among `rows`; throws when there is none this worker may stop. */
 export async function stopAgent(host: HostCaller, rows: readonly AgentRow[], now: number, fail: (message: string) => Error): Promise<{ stopped: boolean }> {
   const { terminalId, state, agent } = summarizeAgents(rows, now);
+  await ownedReady();
   if (state !== "working" || !terminalId || !canStop(host, terminalId, agent)) throw fail("[agent_stop] There is no agent here that fishbone Design can stop.");
   if (host.has?.(INTERRUPT_METHOD) === true) {
     const { interrupted } = (await host.call(INTERRUPT_METHOD, { terminalId })) as { interrupted: boolean };

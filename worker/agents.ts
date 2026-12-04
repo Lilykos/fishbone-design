@@ -9,7 +9,8 @@ import * as store from "./store";
 import { watchRoot } from "./watch";
 import { assertInsideDesign, designRoot } from "./paths";
 import type { HostCaller } from "./workspace";
-import { markOwned } from "./owned";
+import { clearWork, noteWork } from "./focus";
+import { isOwned, markOwned, ownedReady } from "./owned";
 
 export type Target = { kind: "one"; row: AgentRow } | { kind: "choose"; rows: AgentRow[] } | { kind: "none" };
 
@@ -162,7 +163,7 @@ async function waitForAgent(host: HostCaller, workspaceId: string, terminalId: s
 /** Resumes a recorded session and waits until Orca lists it, idle, in that terminal. */
 async function resume(host: HostCaller, workspaceId: string, recorded: { agent: string; sessionId: string }): Promise<string> {
   const { terminalId } = (await host.call("agent.resume", { workspaceId, ...recorded })) as { terminalId: string };
-  markOwned(terminalId);
+  markOwned(terminalId, workspaceId);
   // Never type into the terminal unless Orca lists an agent there (plan focus item 5).
   if (!(await waitForAgent(host, workspaceId, terminalId))) {
     throw coded("action_failed", `[agent_not_ready] The ${recorded.agent} agent didn't resume in time. It's still open in its terminal, so send again once it shows a prompt.`);
@@ -230,7 +231,7 @@ async function launchWith(
     ({ terminalId } = (await host.call("agent.launch", params, { signal }).catch(failLaunch)) as { terminalId: string });
     launchedAgent = agent;
   }
-  markOwned(terminalId);
+  markOwned(terminalId, workspaceId);
   const row = await waitForAgent(host, workspaceId, terminalId);
   if (!row) throw coded("action_failed", `[agent_not_ready] The ${launchedAgent} agent didn't start in time. It's still open in its terminal, so send again once it shows a prompt.`);
   await typeWhenAccepted(host, terminalId, pointer);
@@ -276,10 +277,15 @@ export async function send(host: HostCaller, input: SendInput, now = Date.now())
         ? coded("invalid_params", "[no_agent] No agent is running in this workspace. Start an agent in a terminal here, then send again.")
         : coded("invalid_params", "[choose_agent] Several agents are running in this workspace. Choose which one should get this.");
   }
+  // An agent this plugin launched earlier stays ours when it gets another request; one the person started is never marked.
+  await ownedReady();
+  if (isOwned(terminalId)) markOwned(terminalId!, input.workspaceId);
   const chosen = rows.find((row) => row.terminalId === terminalId);
   if (input.slug && !recorded && chosen && recordOf(chosen)) await store.rememberDesignAgent(input.root, input.slug, recordOf(chosen)!);
   const pointer = await prepare({ root: input.root, cwd: input.cwd ?? input.root }, input.slug, input.kind, input.text, now);
   // A just-resumed agent refuses input for a moment, like a launched one.
+  if (input.slug) noteWork(input.workspaceId, input.slug, now);
+  else clearWork(input.workspaceId);
   if (resumed) await typeWhenAccepted(host, terminalId!, pointer);
   else await host.call("terminal.sendText", { terminalId: terminalId!, text: pointer.line, enter: true }).catch(() => {
     throw notAccepted(pointer);
@@ -301,6 +307,7 @@ export async function launch(
   const result = await launchWith(host, input, () =>
     prepare({ root: input.root, cwd: input.cwd ?? input.root }, input.slug, input.kind, input.text, now),
   );
+  if (!result.cancelled) noteWork(input.workspaceId, input.slug, now);
   if (!result.cancelled) recordWhenKnown(host, input.workspaceId, input.root, input.slug, result.terminalId);
   return result;
 }
@@ -314,6 +321,7 @@ export async function start(
   input: LaunchInput & { text: string },
   now = Date.now(),
 ): Promise<LaunchResult> {
+  clearWork(input.workspaceId);
   const known = new Set(await store.listSlugs(input.root));
   const result = await launchWith(host, input, async () => {
     await store.initCanvas(input.root);

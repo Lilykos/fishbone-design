@@ -33,6 +33,7 @@ test('needsLine: what the agent did, then what is waiting to be sent', () => {
   assert.deepEqual(needsLine(stateOf({ changedArtboards: ['a'] })), { dot: 'done', text: '1 artboard changed' })
   assert.deepEqual(needsLine(stateOf({ changedArtboards: ['a', 'b'], isNew: true })), { dot: 'done', text: 'New design' })
   assert.deepEqual(needsLine(stateOf({ resolved: 2, unsent: 1 })), { dot: 'done', text: '2 comments resolved, 1 comment not sent yet' })
+  assert.deepEqual(needsLine(stateOf({ unfinished: { done: 2, total: 5 }, isNew: true, changedArtboards: ['a'] })), { dot: 'done', text: 'Not finished · 2 of 5 drawn' })
 })
 
 test('workingLine: drawing, revising, or just working', () => {

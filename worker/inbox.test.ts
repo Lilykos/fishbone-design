@@ -28,6 +28,7 @@ async function boot(root: string, options: Boot = {}) {
       'agents.list': { agents: options.agents ?? [] },
       'notifications.show': { shown: true },
       'statusBar.update': {},
+      'terminal.sendText': { accepted: true },
     },
     settings: options.settings as never,
     storage: options.storage as never,
@@ -484,5 +485,46 @@ test('dc.home does not ask for agents in workspaces without a canvas', async () 
   const home = await worker.request('dc.home', {})
   assert.deepEqual((host.callsOf('agents.list') as any[]).map((c) => c.workspaceId), ['w1'])
   assert.equal(home.workspaces.find((w) => w.ws === 'w2')!.status.agent.state, 'none')
+  await worker.deactivate()
+})
+
+test('a stopped, half-drawn design shows in Needs you as not finished, and the banner names it with the agent that was stopped', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'travel', 'Travel blog', [true, true], undefined)
+  drawDesign(root, 'savor', 'Savor — Recipe Studio', [true, false, false])
+  const agents = [agentRow('working', Date.now() - 20_000)]
+  const { worker } = await boot(root, { agents, storage: seenAMinuteAgo })
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).banner.text, 'Claude is drawing Savor — Recipe Studio · 2 of 3')
+  agents[0] = agentRow('done', Date.now() - 1000)
+  const status = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(status.banner.text, 'Claude was stopped while drawing Savor — Recipe Studio.')
+  assert.equal(status.banner.slug, 'savor')
+  const savor = status.designs.find((design: any) => design.slug === 'savor')!
+  assert.equal(savor.state.state, 'needs-you')
+  assert.deepEqual(savor.state.reasons.unfinished, { done: 1, total: 3 })
+  assert.equal(status.designs.find((design: any) => design.slug === 'travel')!.state.reasons.unfinished, undefined)
+  await worker.deactivate()
+})
+
+test('after a request about one design, the banner names that design even when another changed more recently', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  const resolved = file(comment(1, { status: 'resolved', sentAt: Date.now() - 40_000, resolvedAt: Date.now() - 5_000, resolution: 'Done' }))
+  drawDesign(root, 'ember', 'Ember', [true], resolved)
+  drawDesign(root, 'travel', 'Travel blog', [true, true])
+  const future = new Date(Date.now() + 60_000)
+  utimesSync(path.join(root, 'fishbone-design/travel/b1.html'), future, future)
+  const { worker } = await boot(root, { agents: [agentRow('done', Date.now() - 1000)], storage: { ...seenAMinuteAgo, 'focus:w1': { slug: 'ember', at: Date.now() - 30_000 } } })
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).banner.text, 'Claude revised Ember and resolved 1 of your comments.')
+  await worker.deactivate()
+})
+
+test('sending a request records the design as the one the agent works on', async () => {
+  const root = makeRoot(['minimal'])
+  await initCanvas(root)
+  const { host, worker } = await boot(root, { agents: [agentRow('waiting')], storage: { 'focus:w1': { slug: 'old', at: 1 } } })
+  await worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'x' })
+  assert.equal((host.data().storage['focus:w1'] as any).slug, 'minimal')
   await worker.deactivate()
 })
