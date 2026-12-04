@@ -18,6 +18,23 @@ renamed to it the first time it is opened. Load it as a new plugin; saved settin
   a first-run screen, and a settings menu under the gear. The designs list defaults to rows. The panel no longer
   keeps its own grid/list or other-workspaces choices: the grid/list choice is the "Designs list" setting.
 
+**The fishbone look.** The plugin now follows the fishbone family's UI guide, like fishbone Progress.
+
+- **Logo and header:** the manifest and editor icons are the fishbone Design icon, the panel's sidebar icon is the
+  fishbone path icon (it was the `layers` icon), and the panel header shows the logo and the "fishbone Design" wordmark,
+  with the workspace as the context line. The brand files are in `branding/fishbone/`.
+- **Colours:** the panel loads the shared fishbone tokens (`panel/fishbone-tokens.css`). Working is info blue instead
+  of violet, needs you is warning amber, done is success green, and small status text uses the tokens' ink so it
+  passes contrast. The canvas's working pills, pulsing dot and status colours match.
+- **Banner:** the 3px inline-start strip is gone. The banner is a callout in the family's state recipe.
+- **States:** a failed read before anything loaded is an error with Try again; a failed refresh later is a warning
+  that says when the shown designs were read, and keeps them. The list ends with "Updated 3m ago".
+- **Copy and polish:** times read `5m ago` and `2h ago`; Retry is Try again; focus rings use the system highlight;
+  radii, type sizes and spacing follow the guide's scales.
+- **Command and status bar:** new command "Design: Open panel" (`fishbone-design.openPanel`); the status bar item
+  reads "Design" or "Design · 2 to review", opens the panel, and is tinted only when something needs you.
+- **Requires Orca 1.4.274 or newer** (`engines.orca`), for the path icon.
+
 ## 0.2.0
 
 **Renamed to Orcanvas.** The plugin id is now `orcanvas` (it was `design-canvas`), and the commands are
