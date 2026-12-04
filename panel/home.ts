@@ -396,6 +396,8 @@ newButton.addEventListener("click", () => {
     render();
   }
   composer.focus();
+  // A fresh look at the running agents: a terminal may have closed since the list was read.
+  composer.agentsChanged();
 });
 back.addEventListener("click", () => {
   screen = "list";
@@ -571,7 +573,12 @@ orca.settings?.onDidChange?.(() => {
 });
 orca.on("workspace.created", () => void refresh());
 orca.on("workspace.removed", () => void refresh());
-orca.on("workspace.changed", () => void onWorkspaceChanged());
+orca.on("workspace.changed", () => {
+  void onWorkspaceChanged();
+  composer.agentsChanged();
+});
+// An agent started, finished or went away: the composer's "Running agent" follows.
+orca.on("agent.status.changed", () => composer.agentsChanged());
 // Orca can show the panel again without a new workspace: a visibility change, or the panel's box coming back on screen.
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") onBecameVisible();
