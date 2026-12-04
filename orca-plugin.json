@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "fishbone-design",
   "name": "fishbone Design",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "description": "Where people and agents design together: HTML artboards on a canvas, with comments, edits and tweaks the agent revises.",
   "icon": "branding/fishbone/icon.png",
   "engines": {

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0
 
 **Renamed to fishbone Design**, part of the fishbone family of Orca plugins. The plugin id is now
 `fishbone-design` (it was `orcanvas`), the commands are `fishbone-design.openCanvas` and
