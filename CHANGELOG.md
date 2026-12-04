@@ -19,6 +19,10 @@ renamed to it the first time it is opened. Load it as a new plugin; saved settin
   amber when something needs you), the sections Needs you / Working / All designs, a focused "+ New" composer,
   a first-run screen, and a settings menu under the gear. The designs list defaults to rows. The panel no longer
   keeps its own grid/list or other-workspaces choices: the grid/list choice is the "Designs list" setting.
+- **Previews on the drawing checklist:** while an agent draws, each finished artboard on the banner's checklist shows a
+  small preview of its page, in a 48 × 32 box at the page's proportions; the artboards still to come show an empty box.
+  The previews draw the page without running its scripts or loading anything. They hide in a panel 240 px wide or
+  narrower, and don't fade in when reduced motion is on.
 
 **The fishbone look.** The plugin now follows the fishbone family's UI guide, like fishbone Progress.
 
