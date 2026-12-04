@@ -9,6 +9,7 @@ import * as store from "./store";
 import { watchRoot } from "./watch";
 import { assertInsideDesign, designRoot } from "./paths";
 import type { HostCaller } from "./workspace";
+import { markOwned } from "./owned";
 
 export type Target = { kind: "one"; row: AgentRow } | { kind: "choose"; rows: AgentRow[] } | { kind: "none" };
 
@@ -161,6 +162,7 @@ async function waitForAgent(host: HostCaller, workspaceId: string, terminalId: s
 /** Resumes a recorded session and waits until Orca lists it, idle, in that terminal. */
 async function resume(host: HostCaller, workspaceId: string, recorded: { agent: string; sessionId: string }): Promise<string> {
   const { terminalId } = (await host.call("agent.resume", { workspaceId, ...recorded })) as { terminalId: string };
+  markOwned(terminalId);
   // Never type into the terminal unless Orca lists an agent there (plan focus item 5).
   if (!(await waitForAgent(host, workspaceId, terminalId))) {
     throw coded("action_failed", `[agent_not_ready] The ${recorded.agent} agent didn't resume in time. It's still open in its terminal, so send again once it shows a prompt.`);
@@ -228,6 +230,7 @@ async function launchWith(
     ({ terminalId } = (await host.call("agent.launch", params, { signal }).catch(failLaunch)) as { terminalId: string });
     launchedAgent = agent;
   }
+  markOwned(terminalId);
   const row = await waitForAgent(host, workspaceId, terminalId);
   if (!row) throw coded("action_failed", `[agent_not_ready] The ${launchedAgent} agent didn't start in time. It's still open in its terminal, so send again once it shows a prompt.`);
   await typeWhenAccepted(host, terminalId, pointer);

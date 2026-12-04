@@ -15,6 +15,7 @@ import {
 import { tweakValueSchema } from "../shared/tweaks";
 import type { ArtboardView } from "../shared/views";
 import * as agents from "./agents";
+import { stopAgent } from "./stop";
 import { registerHome } from "./home";
 import { createInbox } from "./inbox";
 import { sliceChunk, UploadBuffer } from "./chunks";
@@ -283,6 +284,11 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
     // The name the panel shows for the workspace ("project · name"), not the worktree's folder.
     workspaceName: workspaceDisplayName((await listWorkspaceRows(host)).find((row) => row.id === workspaceId)),
   }));
+
+  // The agent is looked up again, so Stop never reaches a terminal the panel only remembers.
+  handle("dc.stop", ws, async ({ ws: workspaceId }) =>
+    stopAgent(host, await agents.listAgents(host, workspaceId), deps.now(), (message) => coded("action_failed", message)),
+  );
 
   handle("dc.openManifest", design, async ({ ws: workspaceId, slug }, root) => {
     const { cwd } = await resolveWorkspace(host, workspaceId);
