@@ -87,8 +87,8 @@ test('the panel draws working in info blue, needs you in warning and done in suc
   const css = read('./home-css.ts')
   assert.match(css, /\.banner\.live \{ --fb-tone: var\(--fb-info\)/)
   assert.match(css, /\.banner\.needs \{ --fb-tone: var\(--fb-warning\)/)
-  assert.doesNotMatch(css, /#6a4fa6|#a493e0|--oc-live|--oc-needs|--oc-done/, 'the old violet and its tones are gone')
-  assert.doesNotMatch(css, /border-inline-start/, 'no 3px inline-start strip: the banner is a callout')
+  assert.ok(!/#6a4fa6|#a493e0|--oc-live|--oc-needs|--oc-done/.test(css), 'the old violet and its tones are gone')
+  assert.ok(!/border-inline-start/.test(css), 'no 3px inline-start strip: the banner is a callout')
 })
 
 test('the tokens, the logo and the wordmark the panel carries are the files in branding/fishbone', () => {

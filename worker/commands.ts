@@ -4,6 +4,7 @@ import path from "node:path";
 import type { OrcaWorkerApi } from "orca/worker";
 import { CANVAS_ENTRY } from "../shared/design";
 import { designRoot } from "./paths";
+import { openPanel, pluginRoot } from "./open-panel";
 import * as store from "./store";
 import { resolveWorkspace, type HostCaller } from "./workspace";
 
@@ -28,6 +29,7 @@ export function registerCommands(orca: OrcaWorkerApi): void {
   orca.commands.register("fishbone-design.openCanvas", async () => {
     await openCanvas(host, await focused(host));
   });
+  orca.commands.register("fishbone-design.openPanel", () => openPanel(pluginRoot()));
   orca.commands.register("fishbone-design.newDesign", async () => {
     const workspaceId = await focused(host);
     // The canvas reads this when it opens (or is already open) and shows its new-design card.

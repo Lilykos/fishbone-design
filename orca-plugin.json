@@ -53,6 +53,11 @@
     ],
     "commands": [
       {
+        "id": "fishbone-design.openPanel",
+        "title": "Design: Open panel",
+        "when": "workspace"
+      },
+      {
         "id": "fishbone-design.openCanvas",
         "title": "Design: Open canvas",
         "when": "workspace"
@@ -75,8 +80,8 @@
         "id": "design",
         "text": "Design",
         "icon": "layers",
-        "tooltip": "fishbone Design: open or start a design",
-        "command": "fishbone-design.openCanvas"
+        "tooltip": "Open fishbone Design",
+        "command": "fishbone-design.openPanel"
       }
     ],
     "events": [
