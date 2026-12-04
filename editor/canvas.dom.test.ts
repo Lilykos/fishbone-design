@@ -268,6 +268,17 @@ function withSheet(c: Mounted, onSend: () => Promise<void> = async () => {}) {
 const sendButton = (c: Mounted) => c.$('[data-testid="design-canvas-send"]') as HTMLButtonElement
 const sheetButton = (c: Mounted, label: string) => c.$$('.dc-sheet button').find((b) => b.textContent!.trim() === label) as HTMLButtonElement
 
+test("with Orca's native picker and no agent chosen, Send says it will ask; picking an agent names it again", async () => {
+  const c = await mount({ nativePicker: true, comments: [makeComment(1, 'pending', 'Make the title bigger'), makeComment(2, 'pending', 'Check the spacing')] })
+  await c.settle(20)
+  assert.equal(sendButton(c).textContent!.trim(), 'Send 2 comments…')
+  click(c.$('[data-testid="design-canvas-send-menu"]') as HTMLButtonElement)
+  await c.settle(20)
+  click(c.$$('.dc-popup .dc-menu-pick').find((b) => b.textContent!.startsWith('Reviewer'))!)
+  await c.settle(20)
+  assert.equal(sendButton(c).textContent!.trim(), 'Send 2 to Reviewer')
+})
+
 test('Send opens the sheet with the request text, and Cancel closes it without marking anything sent', async () => {
   const c = await mount()
   const texts = withSheet(c)
