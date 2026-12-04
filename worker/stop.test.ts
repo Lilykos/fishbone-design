@@ -25,42 +25,73 @@ const fake = (has: boolean, answer: unknown = { interrupted: true }) => {
   }
 }
 
-test('Stop is offered for an agent in a terminal this worker started, when Orca has agent.interrupt', () => {
+const sendTextFake = (hasInterrupt: boolean, accepted = true) => {
+  const calls: Array<[string, any]> = []
+  return {
+    calls,
+    host: {
+      has: (method: string) => hasInterrupt && method === 'agent.interrupt',
+      async call(method: string, params?: unknown) {
+        calls.push([method, params])
+        if (method === 'agent.interrupt') return { interrupted: true }
+        return { accepted }
+      },
+    },
+  }
+}
+
+test('Stop is offered for Claude and Codex in a terminal this worker started, even without agent.interrupt', () => {
   markOwned('ours')
-  assert.equal(canStop(fake(true).host, 'ours'), true)
+  assert.equal(canStop(fake(false).host, 'ours', 'claude'), true)
+  assert.equal(canStop(fake(false).host, 'ours', 'codex'), true)
+  assert.equal(canStop(fake(true).host, 'ours', 'claude'), true)
 })
 
-test('no Stop when Orca has no agent.interrupt (today\'s Orca) or the terminal was not started here', () => {
+test('no Stop for a terminal not started here, an unknown agent without agent.interrupt, or no terminal', () => {
   markOwned('ours')
-  assert.equal(canStop(fake(false).host, 'ours'), false)
-  assert.equal(canStop(fake(true).host, 'theirs'), false)
-  assert.equal(canStop(fake(true).host, null), false)
-  assert.equal(canStop({ call: async () => ({}) }, 'ours'), false, 'a host with no has()')
+  assert.equal(canStop(fake(true).host, 'theirs', 'claude'), false)
+  assert.equal(canStop(fake(false).host, 'ours', 'gemini'), false)
+  assert.equal(canStop(fake(false).host, 'ours', null), false)
+  assert.equal(canStop(fake(true).host, null, 'claude'), false)
+  assert.equal(canStop({ call: async () => ({}) }, 'ours', 'gemini'), false, 'a host with no has()')
+  assert.equal(canStop(fake(true).host, 'ours', 'gemini'), true, 'agent.interrupt does not need to know the agent')
 })
 
-test('stopAgent interrupts the working agent by its terminal id', async () => {
+test('without agent.interrupt, Stop types a single Escape, no Enter, and never Ctrl+C', async () => {
   markOwned('ours')
-  const { host, calls } = fake(true)
+  const { host, calls } = sendTextFake(false)
+  assert.deepEqual(await stopAgent(host, [row('ours')], Date.now(), fail), { stopped: true })
+  assert.deepEqual(calls, [['terminal.sendText', { terminalId: 'ours', text: '\u001b', enter: false }]])
+  assert.ok(!JSON.stringify(calls).includes('\\u0003'))
+})
+
+test('agent.interrupt is preferred when the host has it, and no Escape is typed', async () => {
+  markOwned('ours')
+  const { host, calls } = sendTextFake(true)
   assert.deepEqual(await stopAgent(host, [row('ours')], Date.now(), fail), { stopped: true })
   assert.deepEqual(calls, [['agent.interrupt', { terminalId: 'ours' }]])
 })
 
-test('stopAgent says not stopped when Orca did not interrupt, and passes Orca\'s refusal on', async () => {
+test('Stop says not stopped when Orca does not accept the Escape, and passes a refusal on', async () => {
   markOwned('ours')
-  assert.deepEqual(await stopAgent(fake(true, { interrupted: false }).host, [row('ours')], Date.now(), fail), { stopped: false })
-  await assert.rejects(() => stopAgent(fake(true, fail('refused')).host, [row('ours')], Date.now(), fail))
+  assert.deepEqual(await stopAgent(sendTextFake(false, false).host, [row('ours')], Date.now(), fail), { stopped: false })
+  const refusing = { has: () => false, async call(): Promise<unknown> { throw fail('refused') } }
+  await assert.rejects(() => stopAgent(refusing, [row('ours')], Date.now(), fail))
+  const interruptRefused = { has: () => true, async call(): Promise<unknown> { throw fail('refused') } }
+  await assert.rejects(() => stopAgent(interruptRefused, [row('ours')], Date.now(), fail))
 })
 
-test('stopAgent never calls Orca for an agent this worker did not start, one that is not working, or with no API', async () => {
+test('Stop sends nothing for a terminal this worker did not start, an unknown agent, or an agent that is not working', async () => {
   markOwned('ours')
-  for (const [has, rows] of [[true, [row('theirs')]], [true, [row('ours', 'waiting')]], [false, [row('ours')]], [true, []]] as const) {
-    const { host, calls } = fake(has)
-    await assert.rejects(() => stopAgent(host, [...rows], Date.now(), fail))
+  const gemini = { ...row('ours'), agent: 'gemini' } as AgentRow
+  for (const rows of [[row('theirs')], [gemini], [row('ours', 'waiting')], []]) {
+    const { host, calls } = sendTextFake(false)
+    await assert.rejects(() => stopAgent(host, rows, Date.now(), fail))
     assert.equal(calls.length, 0)
   }
 })
 
-test('the status the worker pushes says canStop is false on an Orca without agent.interrupt', async () => {
+test('the status the worker pushes says canStop is true for an owned Claude on an Orca without agent.interrupt (Escape fallback)', async () => {
   resetWorkspaceCache()
   const root = makeRoot(['minimal'])
   await initCanvas(root)
@@ -77,6 +108,6 @@ test('the status the worker pushes says canStop is false on an Orca without agen
   const worker = await mountWorker(main, { host })
   await worker.emit('agent.status.changed', { workspaceId: 'w1', workspaceListId: 'w1', paneKey: 'p1', state: 'working', receivedAt: Date.now(), terminalId: 'ours' })
   const pushed = worker.posts.filter((p) => p.event === 'dc.status')
-  assert.equal((pushed.at(-1)!.payload as any).status.canStop, false)
+  assert.equal((pushed.at(-1)!.payload as any).status.canStop, true)
   await worker.deactivate()
 })
