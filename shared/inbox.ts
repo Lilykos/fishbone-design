@@ -78,11 +78,20 @@ export type ArtboardProgressState = "done" | "active" | "pending";
  * artboard is drawn and the agent is changing some; those it has already written are done, and
  * none is in progress, because a revision doesn't go in order.
  */
+/** One artboard on the checklist: its place in the design, its state, and its page's size (height null when the page is as tall as it needs to be). */
+export interface DrawingBoard {
+  id: string;
+  title: string;
+  state: ArtboardProgressState;
+  width: number;
+  height: number | null;
+}
+
 export interface DrawingProgress {
   slug: string;
   title: string;
   mode: "creating" | "revising";
-  artboards: { id: string; title: string; state: ArtboardProgressState }[];
+  artboards: DrawingBoard[];
   /** Creating: the 1-based place of the artboard in progress ("artboard 3 of 4"), or the number done when none is. Revising: how many are changed. */
   position: number;
   total: number;
@@ -97,7 +106,7 @@ export interface DrawingProgress {
 export function progressOf(
   slug: string,
   title: string,
-  boards: readonly { id: string; title: string; placeholder: boolean; changed: boolean }[],
+  boards: readonly { id: string; title: string; width: number; height: number | null; placeholder: boolean; changed: boolean }[],
 ): DrawingProgress {
   const creating = boards.some((board) => board.placeholder);
   let active = -1;
@@ -105,6 +114,8 @@ export function progressOf(
   const artboards = boards.map((board, at) => ({
     id: board.id,
     title: board.title,
+    width: board.width,
+    height: board.height,
     state: (creating ? (at === active ? "active" : board.placeholder ? "pending" : "done") : board.changed ? "done" : "pending") as ArtboardProgressState,
   }));
   const done = artboards.filter((board) => board.state === "done").length;

@@ -199,7 +199,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
           const file = path.join(dir, artboard.file);
           const page = await readFile(file, "utf8").catch(() => null);
           const at = await mtimeOf(file);
-          return { id: artboard.id, title: artboard.title, placeholder: page === null || page.includes(PLACEHOLDER), changed: at >= since - 1_000 && own[artboard.id] !== at };
+          return { id: artboard.id, title: artboard.title, width: artboard.width, height: artboard.height ?? null, placeholder: page === null || page.includes(PLACEHOLDER), changed: at >= since - 1_000 && own[artboard.id] !== at };
         }),
       );
       const progress = progressOf(design.slug, design.summary.title, boards);
