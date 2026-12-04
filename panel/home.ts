@@ -211,6 +211,33 @@ function showStarted(ws: string, brief: string, known: string[], agent: string):
   (startedTimer as { unref?: () => void }).unref?.();
 }
 
+/** Stop, per workspace: pressed and waiting for the agent to stop, or failed the last time. Dropped when the agent is no longer working. */
+const stopping = new Map<string, { pending: boolean; failed: boolean; timer?: ReturnType<typeof setTimeout> }>();
+const STOP_WAIT_MS = 15_000;
+function stopAgent(ws: string): void {
+  if (stopping.get(ws)?.pending) return;
+  const mine: { pending: boolean; failed: boolean; timer?: ReturnType<typeof setTimeout> } = { pending: true, failed: false };
+  stopping.set(ws, mine);
+  paintBanner();
+  const settle = (failed: boolean): void => {
+    clearTimeout(mine.timer);
+    if (stopping.get(ws) !== mine) return;
+    mine.pending = false;
+    mine.failed = failed;
+    paintBanner();
+  };
+  // When it worked, the banner changes on its own once the agent reports it stopped; if it never does, the button comes back.
+  request("dc.stop", { ws })
+    .then((answer: { stopped: boolean }) => {
+      if (!answer.stopped) settle(true);
+      else {
+        mine.timer = setTimeout(() => settle(false), STOP_WAIT_MS);
+        (mine.timer as { unref?: () => void }).unref?.();
+      }
+    })
+    .catch(() => settle(true));
+}
+
 function paintBanner(): void {
   const status = statusOf();
   const working = status !== null && status.drawing !== null && status.agent.state === "working";
@@ -235,10 +262,11 @@ function paintBanner(): void {
   }
   renderBanner(
     bannerHost,
-    { status, designs: designsHere(), dismissed: later[status.ws] ?? null, now: Date.now() },
+    { status, designs: designsHere(), dismissed: later[status.ws] ?? null, now: Date.now(), stop: stopping.get(status.ws) },
     {
       open: (slug) => void openFromBanner(slug),
       openCanvas: () => void (chosenWs && request("dc.openCanvas", { ws: chosenWs }).catch(fail)),
+      stop: () => stopAgent(status.ws),
       later(key) {
         later = { ...later, [status.ws]: key };
         store("home:later", later);
@@ -521,6 +549,10 @@ orca.plugin.on("dc.changed", refreshSoon);
 // The agent's state, the drawing in progress and the banner: pushed whenever they change.
 orca.plugin.on("dc.status", ({ ws, status }) => {
   statuses.set(ws, status);
+  if (status.agent.state !== "working") {
+    clearTimeout(stopping.get(ws)?.timer);
+    stopping.delete(ws);
+  }
   // Each design's state came with it, so the sections re-sort without asking for the list again.
   const states = new Map(status.designs.map((design) => [design.slug, design.state]));
   designs = designs.map((design) => (design.ws === ws && states.has(design.slug) ? { ...design, state: states.get(design.slug)! } : design));

@@ -12,6 +12,8 @@ export interface BannerActions {
   openCanvas(): void;
   /** Dismiss the banner until the next change. */
   later(key: string): void;
+  /** Ask the agent drawing here to stop its turn. */
+  stop(): void;
 }
 
 export interface BannerInput {
@@ -21,6 +23,8 @@ export interface BannerInput {
   /** The key of the banner the person put off with Later, if any. */
   dismissed: string | null;
   now: number;
+  /** Stop was pressed and the agent has not stopped yet; or the last try failed. */
+  stop?: { pending: boolean; failed: boolean };
 }
 
 /** What identifies a banner: when it changes (a new sentence, another design, another round) a dismissed one comes back. */
@@ -107,7 +111,22 @@ export function renderBanner(host: HTMLElement, input: BannerInput, actions: Ban
     card.append(who, say(text, drawing.title), checklist(drawing.artboards));
     const acts = el("div", "acts");
     acts.append(button(t("panelWatch"), "eye", true, () => actions.open(drawing.slug)));
+    if (status.canStop) {
+      const pending = input.stop?.pending === true;
+      const stop = button(pending ? t("panelStopping") : t("panelStop"), null, false, () => actions.stop());
+      stop.classList.add("stop");
+      if (pending) {
+        stop.setAttribute("aria-disabled", "true");
+        stop.classList.add("busy");
+      }
+      acts.append(stop);
+    }
     card.append(acts);
+    if (status.canStop && input.stop?.failed && !input.stop.pending) {
+      const failed = el("p", "stopfail", t("panelStopFailed"));
+      failed.setAttribute("role", "alert");
+      card.append(failed);
+    }
     host.append(card);
     return;
   }
