@@ -145,6 +145,8 @@ export const LABEL_GAP = 8;
 export const LABEL_MIN_PX = 120;
 /** However little room there is, this many characters of a title stay (then an ellipsis). */
 export const LABEL_MIN_CHARS = 8;
+/** A board with a Changed tag beside its name gives the tag the room, so its name may shrink further (then the number, only when even this does not fit). */
+export const LABEL_MIN_CHARS_TAGGED = 3;
 
 const segmenter = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
 

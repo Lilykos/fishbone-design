@@ -38,6 +38,8 @@ import {
   LABEL_HEIGHT,
   type FittedLabel,
   fitBoardLabel,
+  LABEL_MIN_CHARS,
+  LABEL_MIN_CHARS_TAGGED,
   type BoardLabelFit,
   type GroupHeading,
   fitLabel,
@@ -1155,6 +1157,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       hideName = mode === "hidden";
     }
     nodes.name.textContent = nameText;
+        tagged ? LABEL_MIN_CHARS_TAGGED : LABEL_MIN_CHARS,
     nodes.name.setAttribute("aria-label", artboard.title);
     nodes.name.classList.toggle("dc-sr", statusShape === "icon" || hideName);
     board.label.classList.toggle("dc-label-off", hideName && !stuck);
