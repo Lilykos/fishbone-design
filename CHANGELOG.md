@@ -15,6 +15,11 @@
   - When several agents work in one workspace, each new design is recorded as made by the agent whose request created it.
   - An older canvas folder is renamed on open only when it holds nothing but canvas files and nothing uses it: no agent mid-turn, no request waiting, no other workspace opened there. Otherwise the panel says why the designs stay where they are.
   - Two requests sent at once to one agent reach it as two lines.
+- **Fixes from the second re-review (storage and worker):**
+  - A comments.json or tweaks.json that can't be read in one design shows that design's own error; the home list and every other design still load. An older canvas folder whose comments.json can't be read stays where it is, since a request may still be waiting on it.
+  - The page limits hold everywhere pages are read: the status check while an agent works reads no more than a placeholder's size and only inside the design folder, opening a design reads its pages one at a time into the bounded cache, the panel's covers and previews have a total size limit, and the agents' `validate` checks a page's size before reading it.
+  - The agents' `read` fails, naming tweaks.json, when the saved tweak values can't be read, instead of showing the defaults as saved.
+  - A new design is recorded as an agent's only when that is certain: not when the request never reached the agent, and not when more than one unmarked design appeared. Otherwise its author is unknown and Stop isn't offered for it.
 - **Fixes from the independent review (canvas and panel):**
   - Work started on a design stays with that design: a move, text edit, artboard drag, tweak change, Undo, send or comment made just before you open another design is written to the design it was made in, never to the new one. Undo and Redo are kept per design.
   - Thumbnails in the panel and the canvas design picker are drawn without running the design's scripts. Artboards can no longer open alert or confirm dialogs over the editor.
