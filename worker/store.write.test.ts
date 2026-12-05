@@ -35,19 +35,17 @@ test('editText keeps entities around the change', async () => {
   assert.match(readFileSync(page(root), 'utf8'), /Tim &amp; Jerry/)
 })
 
-test('a new comment takes the next number after the highest one still there', async () => {
+test('pin numbers only go up: a deleted comment’s number is never handed out again (review C7, N4)', async () => {
   const root = makeRoot(['minimal'])
   const first = await addComment(root, 'minimal', 'one', anchor, 1)
   const second = await addComment(root, 'minimal', 'two', anchor, 2)
   const third = await addComment(root, 'minimal', 'three', anchor, 3)
   assert.deepEqual([first.number, second.number, third.number], [1, 2, 3])
-  // A number in the middle of the run is not handed out again while a higher one is still there.
-  await deleteComment(root, 'minimal', first.id)
+  await deleteComment(root, 'minimal', third.id)
   assert.equal((await addComment(root, 'minimal', 'four', anchor, 4)).number, 4)
-  // With no comments left, the pins start again at 1.
-  const left = (await readComments(root, 'minimal')).comments
-  for (const comment of left) await deleteComment(root, 'minimal', comment.id)
-  assert.equal((await addComment(root, 'minimal', 'five', anchor, 5)).number, 1)
+  // With no comments left, the next pin still takes the next number.
+  for (const comment of (await readComments(root, 'minimal')).comments) await deleteComment(root, 'minimal', comment.id)
+  assert.equal((await addComment(root, 'minimal', 'five', anchor, 5)).number, 5)
 })
 
 test('trash moves the design under .trash', async () => {

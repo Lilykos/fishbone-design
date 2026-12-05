@@ -1,9 +1,9 @@
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { makeRoot, workspaces } from '../tests/helpers.ts'
 import { execFileSync } from 'node:child_process'
-import { commentsPrompt } from '../shared/prompts.ts'
+import { commentsPrompt, newDesignPrompt } from '../shared/prompts.ts'
 import { addComment, deleteComment, initCanvas } from './store.ts'
 import * as main from './index.ts'
 import { launch, pickTarget, pointerLine, start, typing, writeRequest } from './agents.ts'
@@ -390,17 +390,85 @@ async function sendComments(root: string, numbers: number[]) {
   await worker.deactivate()
 }
 
-test('resolving a pin number from an old request never resolves a newer comment that took the number', async () => {
+/** The resolve line a request asks its agent to run, run as the agent would: by a shell in the workspace. */
+function runResolveLine(root: string, request: string): { code: number; out: any } {
+  const line = readFileSync(path.join(root, request), 'utf8').split('\n').find((text) => text.startsWith('node ') && text.includes(' resolve '))
+  assert.ok(line, 'the request has a resolve line')
+  try {
+    return { code: 0, out: JSON.parse(execFileSync('sh', ['-c', line!], { cwd: root, encoding: 'utf8' })) }
+  } catch (error: any) {
+    return { code: error.status, out: JSON.parse(error.stdout) }
+  }
+}
+
+async function sendTo(root: string, terminalId: string, ids: string[]): Promise<string> {
+  const manifest = JSON.parse(readFileSync(path.join(root, 'fishbone-design/minimal/design.json'), 'utf8'))
+  const batch = commentsOf(root).filter((c) => ids.includes(c.id))
+  const { worker } = await boot(root, { 'agents.list': listed([row({ terminalId: 'term-a', sessionId: 'sa' }), row({ terminalId: 'term-b', sessionId: 'sb' })]) })
+  const out = await worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: commentsPrompt('minimal', manifest, batch), terminalId })
+  await worker.deactivate()
+  return out.request
+}
+
+test('an old request resolves only the comment it carried, never the one that replaced it (review N4)', async () => {
+  const root = makeRoot(['minimal'])
+  await initCanvas(root)
+  // #1 goes to agent A and is deleted; a new comment goes to agent B. Then A runs its resolve line.
+  const old = await addComment(root, 'minimal', 'Make it blue', pin, 1)
+  const forA = await sendTo(root, 'term-a', [old.id])
+  await deleteComment(root, 'minimal', old.id)
+  const fresh = await addComment(root, 'minimal', 'Make it red', pin, 2)
+  const forB = await sendTo(root, 'term-b', [fresh.id])
+  const a = runResolveLine(root, forA)
+  assert.equal(a.code, 2)
+  assert.match(a.out.error, /No such comments/)
+  assert.notEqual(commentsOf(root).find((c) => c.id === fresh.id).status, 'resolved', 'B’s comment is not resolved by A')
+  const b = runResolveLine(root, forB)
+  assert.equal(b.code, 0)
+  assert.equal(commentsOf(root).find((c) => c.id === fresh.id).status, 'resolved')
+})
+
+test('a request records the comments it carried, even when a pin changes before it is filed (review N4)', async () => {
   const root = makeRoot(['minimal'])
   await initCanvas(root)
   const old = await addComment(root, 'minimal', 'Make it blue', pin, 1)
-  assert.equal(old.number, 1)
-  await sendComments(root, [1])
+  const manifest = JSON.parse(readFileSync(path.join(root, 'fishbone-design/minimal/design.json'), 'utf8'))
+  const text = commentsPrompt('minimal', manifest, commentsOf(root).filter((c) => c.id === old.id))
+  // Between the prompt being made and the request being filed, the comment goes and another comes.
   await deleteComment(root, 'minimal', old.id)
-  const fresh = await addComment(root, 'minimal', 'Not sent yet', pin, 2)
-  assert.equal(fresh.number, 1, 'the pin number is reused, as the canvas numbers pins')
-  assert.equal(cli(root, ['resolve', 'minimal', '1', 'Made it blue']), 2)
-  assert.equal(commentsOf(root).find((c) => c.id === fresh.id).status, 'pending')
+  await addComment(root, 'minimal', 'Something else', pin, 2)
+  const { worker } = await boot(root, { 'agents.list': listed([row({ terminalId: 'term-a' })]) })
+  const out = await worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text })
+  await worker.deactivate()
+  const ids = JSON.parse(readFileSync(path.join(root, out.request.replace(/\.md$/, '.ids.json')), 'utf8'))
+  assert.deepEqual(ids.comments, { 1: old.id })
+})
+
+test('a pin number that older requests sent as two different comments is refused, and says how to resolve (review N4)', async () => {
+  const root = makeRoot(['minimal'])
+  await initCanvas(root)
+  // As an older version numbered pins: #1 deleted, and the next comment took #1 again; both were sent by number.
+  const first = await addComment(root, 'minimal', 'Make it blue', pin, 1)
+  const requests = path.join(root, 'fishbone-design/minimal/.requests')
+  mkdirSync(requests, { recursive: true })
+  writeFileSync(path.join(requests, '20260101-000000-comments.ids.json'), JSON.stringify({ version: 1, comments: { 1: first.id } }))
+  await deleteComment(root, 'minimal', first.id)
+  const file = path.join(root, 'fishbone-design/minimal/comments.json')
+  const json = JSON.parse(readFileSync(file, 'utf8'))
+  json.comments.push({ id: 'c-replacement1', number: 1, body: 'Make it red', status: 'sent', createdAt: 2, anchor: pin })
+  writeFileSync(file, JSON.stringify(json))
+  writeFileSync(path.join(requests, '20260101-000100-comments.ids.json'), JSON.stringify({ version: 1, comments: { 1: 'c-replacement1' } }))
+  let out: any
+  try {
+    execFileSync(process.execPath, [path.resolve('assets/dc.mjs'), 'resolve', 'minimal', '1', 'Made it blue'], { cwd: root, encoding: 'utf8' })
+  } catch (error: any) {
+    assert.equal(error.status, 2)
+    out = JSON.parse(error.stdout)
+  }
+  assert.ok(out, 'the CLI refuses')
+  assert.match(out.error, /#1/)
+  assert.match(out.error, /\bid\b/)
+  assert.equal(commentsOf(root).find((c) => c.id === 'c-replacement1').status, 'sent')
 })
 
 test('a pin number from a request resolves the comment that request sent', async () => {
@@ -421,4 +489,137 @@ test('a pin number no request sent still resolves the comment with that number',
   const one = await addComment(root, 'minimal', 'Found by reading', pin, 1)
   assert.equal(cli(root, ['resolve', 'minimal', '1', 'Done']), 0)
   assert.equal(commentsOf(root).find((c) => c.id === one.id).status, 'resolved')
+})
+
+// ---- Typing into one terminal, one line at a time (live check finding A) ----
+
+test('two requests sent at once to one agent are typed one after the other, each with its own Enter', async () => {
+  const root = makeRoot(['minimal'])
+  // What Orca does with sendText, as the PTY sees it: the text, a moment later its Enter.
+  const pty: string[] = []
+  let typing = 0
+  let overlapped = false
+  const { worker } = await boot(root, {
+    'agents.list': listed([row({ terminalId: 'term-9' })]),
+    'terminal.sendText': async (params: any) => {
+      if (typing++ > 0) overlapped = true
+      pty.push(params.text)
+      await new Promise((resolve) => setTimeout(resolve, 40))
+      if (params.enter) pty.push('<Enter>')
+      typing--
+      return { accepted: true }
+    },
+  })
+  const [a, b] = await Promise.all([
+    worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'First' }),
+    worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'Second' }),
+  ])
+  assert.equal(overlapped, false, 'the second line is not typed while the first is')
+  assert.deepEqual(pty, [pointerLine(a.request), '<Enter>', pointerLine(b.request), '<Enter>'])
+  await worker.deactivate()
+})
+
+test('a line that Orca refuses does not hold up the next one for that terminal', async () => {
+  const root = makeRoot(['minimal'])
+  let calls = 0
+  const { worker } = await boot(root, {
+    'agents.list': listed([row({ terminalId: 'term-9' })]),
+    'terminal.sendText': () => (++calls === 1 ? { accepted: false } : { accepted: true }),
+  })
+  const outcomes = await Promise.allSettled([
+    worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'First' }),
+    worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'Second' }),
+  ])
+  assert.deepEqual(outcomes.map((outcome) => outcome.status).sort(), ['fulfilled', 'rejected'])
+  assert.equal(calls, 2)
+  await worker.deactivate()
+})
+
+// ---- Which agent created a design (review C8) ----
+
+const designJson = JSON.stringify({ title: 'Made', kind: 'other', artboards: [{ id: 'a', title: 'A', width: 390 }] })
+const recorded = (root: string) => {
+  try { return JSON.parse(readFileSync(path.join(root, 'fishbone-design/canvas.design.json'), 'utf8')).agents ?? {} } catch { return {} }
+}
+
+/** What an agent does with a new-design request: runs the create command it gives, with its own slug, by a shell. */
+function createAsAgent(root: string, request: string, slug: string, { dropFlags = false } = {}) {
+  const text = readFileSync(path.join(root, request), 'utf8')
+  const command = /`(node \S+ create <slug> '<json>'[^`]*)`/.exec(text)?.[1]
+  assert.ok(command, 'the request gives the create command')
+  let line = command!.replace('<slug>', slug).replace("'<json>'", `'${designJson}'`)
+  if (dropFlags) line = line.replace(/ --\S+ \S+/g, '')
+  execFileSync('sh', ['-c', line], { cwd: root, encoding: 'utf8' })
+}
+
+async function waitFor(check: () => boolean, ms = 8000) {
+  const end = Date.now() + ms
+  while (!check() && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 50))
+}
+
+const requestOf = (host: any, terminalId: string) => {
+  const typed = (host.callsOf('terminal.sendText') as any[]).find((call) => call.terminalId === terminalId)
+  return typed.text.slice(5, typed.text.indexOf(' and do'))
+}
+
+test('two agents started at once in one workspace each get the design they created (review C8)', async () => {
+  const root = makeRoot([])
+  const launched: string[] = []
+  const { host, worker } = await boot(root, {
+    'agents.list': () => listed(launched.map((t) => row({ terminalId: t, sessionId: `s-${t}` }))),
+    'agent.launch': () => { const t = launched.length ? 'tb' : 'ta'; launched.push(t); return { terminalId: t } },
+  })
+  await Promise.all([
+    worker.request('dc.start', { ws: 'w1', brief: 'A pricing page', agent: 'claude' }),
+    worker.request('dc.start', { ws: 'w1', brief: 'A login screen', agent: 'claude' }),
+  ])
+  // Both create their design after both starts, so each sees the other's new folder too.
+  createAsAgent(root, requestOf(host, 'tb'), 'login')
+  createAsAgent(root, requestOf(host, 'ta'), 'pricing')
+  await waitFor(() => Object.keys(recorded(root)).length === 2)
+  await new Promise((resolve) => setTimeout(resolve, 800))
+  assert.deepEqual(recorded(root), { pricing: 'claude:s-ta', login: 'claude:s-tb' })
+  await worker.deactivate()
+})
+
+test('a brief sent to an agent that is already running records the design it creates (review C8)', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  const { host, worker } = await boot(root, { 'agents.list': listed([row({ terminalId: 'term-9', sessionId: 's-run' })]) })
+  await worker.request('dc.send', { ws: 'w1', kind: 'new', text: newDesignPrompt('A landing page') })
+  createAsAgent(root, requestOf(host, 'term-9'), 'landing')
+  await waitFor(() => 'landing' in recorded(root))
+  assert.deepEqual(recorded(root), { landing: 'claude:s-run' })
+  await worker.deactivate()
+})
+
+test('a design made without the request’s mark is not claimed when two agents could have made it (review C8)', async () => {
+  const root = makeRoot([])
+  const launched: string[] = []
+  const { host, worker } = await boot(root, {
+    'agents.list': () => listed(launched.map((t) => row({ terminalId: t, sessionId: `s-${t}` }))),
+    'agent.launch': () => { const t = launched.length ? 'tb' : 'ta'; launched.push(t); return { terminalId: t } },
+  })
+  await Promise.all([
+    worker.request('dc.start', { ws: 'w1', brief: 'A pricing page', agent: 'claude' }),
+    worker.request('dc.start', { ws: 'w1', brief: 'A login screen', agent: 'claude' }),
+  ])
+  createAsAgent(root, requestOf(host, 'ta'), 'unmarked', { dropFlags: true })
+  await new Promise((resolve) => setTimeout(resolve, 1500))
+  assert.deepEqual(recorded(root), {})
+  await worker.deactivate()
+})
+
+test('with one agent started, a design it made without the mark is still recorded as its own', async () => {
+  const root = makeRoot([])
+  let launched = false
+  const { host, worker } = await boot(root, {
+    'agents.list': () => listed(launched ? [row({ terminalId: 'ta', sessionId: 's-ta' })] : []),
+    'agent.launch': () => { launched = true; return { terminalId: 'ta' } },
+  })
+  await worker.request('dc.start', { ws: 'w1', brief: 'A pricing page', agent: 'claude' })
+  createAsAgent(root, requestOf(host, 'ta'), 'pricing', { dropFlags: true })
+  await waitFor(() => 'pricing' in recorded(root))
+  assert.deepEqual(recorded(root), { pricing: 'claude:s-ta' })
+  await worker.deactivate()
 })

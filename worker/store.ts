@@ -1,6 +1,8 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
 import { randomBytes, createHash } from "node:crypto";
-import { link, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { link, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import path from "node:path";
 import {
   CANVAS_ENTRY,
@@ -38,6 +40,7 @@ import {
 } from "../shared/tweaks";
 import type { ArtboardView, DesignSummary, DesignView } from "../shared/views";
 import { DESIGN_GUIDE, GUIDE_START, LEGACY_GUIDE_STARTS } from "./guide";
+import { sentComments } from "../shared/prompts";
 import { fileURLToPath } from "node:url";
 import { findByDcId, replaceText, setInlineStyle } from "./html-patch";
 import { inlineHtml } from "./inline";
@@ -65,7 +68,14 @@ function formatZodError(error: { issues: ReadonlyArray<{ path: PropertyKey[]; me
 export async function writeFileAtomic(file: string, text: string): Promise<void> {
   const temporary = `${file}.${process.pid}-${randomBytes(4).toString("hex")}.tmp`;
   await writeFile(temporary, text, "utf8");
-  await rename(temporary, file);
+  try {
+    // Inside a locked change, only while the lock is still this change's own (see fence).
+    await fence();
+    await rename(temporary, file);
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw error;
+  }
 }
 
 /** <canvas>/<slug>[/<name>], once assertInsideDesign has found it inside the canvas folder. */
@@ -80,6 +90,27 @@ async function inCanvas(root: string, name: string): Promise<string> {
   const target = path.join(designRoot(root), name);
   await assertInsideDesign(root, target);
   return target;
+}
+
+/**
+ * Makes `dir` and any missing folder above it, but only inside the canvas folder: each folder is checked
+ * before anything is made in it, so nothing is ever created through a link that leads out (review N5).
+ */
+export async function mkdirInside(root: string, dir: string): Promise<void> {
+  await assertInsideDesign(root, dir);
+  const missing: string[] = [];
+  for (let at = path.resolve(dir); !(await exists(at)); at = path.dirname(at)) {
+    missing.unshift(at);
+    if (path.dirname(at) === at) break;
+  }
+  for (const folder of missing) {
+    await assertInsideDesign(root, path.dirname(folder));
+    await mkdir(folder).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    });
+    await assertInsideDesign(root, folder);
+  }
+  await assertInsideDesign(root, dir);
 }
 
 const locks = new Map<string, Promise<unknown>>();
@@ -100,10 +131,18 @@ function serialize<T>(key: string, task: () => Promise<T>): Promise<T> {
 // The worker and every run of the CLI (.canvas/dc.mjs, built from this file) change the same
 // comments.json, design.json and canvas.design.json. Each change takes a lock file in
 // <canvas>/.canvas/locks/ first, so two read-modify-writes never interleave and lose each other.
+//
+// A lock is a lease (review N3). Its holder renews it (the lock file's time) while it works, so a live
+// holder, however slow, is never taken over. It is taken over only when its process is gone, or when
+// it has not been renewed for leaseMs: its holder is stopped (a machine asleep, a process paused) or the
+// process number now belongs to someone else. A holder that lost its lock that way can't commit: every
+// write made while holding one checks, just before it replaces the file, that the lock is still its
+// own, and the change is then run again under a new lock, on the file as it is now.
 
-/** A lock held longer than this (its holder hung) is taken over; one whose process is gone is taken over at once. */
-const LOCK_STALE_MS = 30_000;
+/** How long an unrenewed lock lasts, how often a holder renews it, and how long a change waits for one. Tests shorten them. */
+export const lockTiming = { leaseMs: 30_000, renewMs: 1_000, waitMs: 120_000 };
 const LOCK_RETRY_MS = 10;
+const LOCK_ATTEMPTS = 3;
 
 function lockPathFor(root: string, file: string): string {
   const base = designRoot(root);
@@ -120,22 +159,44 @@ function alive(pid: unknown): boolean {
   }
 }
 
-/** Whether the lock's holder is gone or has held it too long; `text` is what the lock said. */
+/** Whether the lock may be taken over: its process is gone, or it went unrenewed for a whole lease. `text` is what it said. */
 async function stale(lock: string, text: string): Promise<boolean> {
+  const info = await stat(lock).catch(() => null);
+  if (info === null) return false;
+  if (Date.now() - info.mtimeMs > lockTiming.leaseMs) return true;
   try {
-    const { pid, at } = JSON.parse(text) as { pid?: unknown; at?: unknown };
-    return !alive(pid) || typeof at !== "number" || Date.now() - at > LOCK_STALE_MS;
+    const { pid, host } = JSON.parse(text) as { pid?: unknown; host?: unknown };
+    // A process number only says something on the machine that wrote it.
+    return (host === undefined || host === hostname()) && !alive(pid);
   } catch {
-    // Being written right now, or garbage: judge it by its age.
-    const info = await stat(lock).catch(() => null);
-    return info !== null && Date.now() - info.mtimeMs > LOCK_STALE_MS;
+    // Being written right now, or garbage: only its age counts.
+    return false;
   }
 }
 
+/** Thrown inside a change whose lock was taken over; the change runs again under a new lock. */
+class LostLock extends Error {}
+
+interface Lease {
+  lock: string;
+  mine: string;
+}
+
+const held = new AsyncLocalStorage<Lease>();
+
+/**
+ * Refuses to go on when the lock this change runs under is no longer its own. writeFileAtomic calls it
+ * just before replacing a file; other commits (a folder moved to the trash) call it themselves.
+ */
+async function fence(): Promise<void> {
+  const lease = held.getStore();
+  if (lease && (await readFile(lease.lock, "utf8").catch(() => null)) !== lease.mine) throw new LostLock("The lock was taken over.");
+}
+
 async function acquire(root: string, lock: string): Promise<string> {
-  await mkdir(path.dirname(lock), { recursive: true });
-  await assertInsideDesign(root, path.dirname(lock));
-  const mine = JSON.stringify({ pid: process.pid, at: Date.now(), id: randomBytes(4).toString("hex") });
+  await mkdirInside(root, path.dirname(lock));
+  const mine = JSON.stringify({ pid: process.pid, host: hostname(), at: Date.now(), id: randomBytes(4).toString("hex") });
+  const end = Date.now() + lockTiming.waitMs;
   for (;;) {
     try {
       await writeFile(lock, mine, { flag: "wx" });
@@ -143,30 +204,45 @@ async function acquire(root: string, lock: string): Promise<string> {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
-    const held = await readFile(lock, "utf8").catch(() => null);
-    if (held !== null && (await stale(lock, held))) {
-      // Moved aside rather than deleted, so a lock someone else just took over is put back.
+    const text = await readFile(lock, "utf8").catch(() => null);
+    if (text !== null && (await stale(lock, text))) {
+      // Moved aside rather than deleted, so a lock someone else just took over is put back. Should two
+      // take over at once anyway, the fence keeps the one that lost from writing.
       const aside = `${lock}.${randomBytes(4).toString("hex")}.stale`;
       if (await rename(lock, aside).then(() => true, () => false)) {
-        const moved = await readFile(aside, "utf8").catch(() => held);
-        if (moved !== held) await link(aside, lock).catch(() => {});
+        const moved = await readFile(aside, "utf8").catch(() => text);
+        if (moved !== text) await link(aside, lock).catch(() => {});
         await rm(aside, { force: true });
       }
       continue;
     }
+    if (Date.now() > end) throw new Error("The design's files are busy: another change has held them for a long time. Try again in a moment.");
     await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS + Math.random() * LOCK_RETRY_MS));
   }
 }
 
-/** Runs `task` holding the lock on `file` that the worker and the CLI share, after earlier tasks on it in this process. */
+/**
+ * Runs `task` holding the lock on `file` that the worker and the CLI share, after earlier tasks on it in
+ * this process. The lease is renewed while `task` runs; a task whose lock was taken over runs again.
+ */
 function withFileLock<T>(root: string, file: string, task: () => Promise<T>): Promise<T> {
   return serialize(file, async () => {
     const lock = lockPathFor(root, file);
-    const mine = await acquire(root, lock);
-    try {
-      return await task();
-    } finally {
-      if ((await readFile(lock, "utf8").catch(() => null)) === mine) await rm(lock, { force: true });
+    for (let attempt = 1; ; attempt++) {
+      const mine = await acquire(root, lock);
+      const renew = setInterval(() => {
+        const now = new Date();
+        void utimes(lock, now, now).catch(() => {});
+      }, lockTiming.renewMs);
+      renew.unref?.();
+      try {
+        return await held.run({ lock, mine }, task);
+      } catch (error) {
+        if (!(error instanceof LostLock) || attempt >= LOCK_ATTEMPTS) throw error;
+      } finally {
+        clearInterval(renew);
+        if ((await readFile(lock, "utf8").catch(() => null)) === mine) await rm(lock, { force: true });
+      }
     }
   });
 }
@@ -189,8 +265,7 @@ export async function isInitialized(root: string): Promise<boolean> {
  */
 export async function initCanvas(root: string): Promise<boolean> {
   const dir = designRoot(root);
-  await mkdir(dir, { recursive: true });
-  await assertInsideDesign(root, dir);
+  await mkdirInside(root, dir);
   await refreshGuide(root);
   const marker = path.join(dir, CANVAS_ENTRY);
   try {
@@ -232,7 +307,6 @@ async function readOrNull(file: string): Promise<string | null> {
 
 export async function writeIfChanged(file: string, text: string): Promise<void> {
   if ((await readOrNull(file)) === text) return;
-  await mkdir(path.dirname(file), { recursive: true });
   await writeFileAtomic(file, text);
 }
 
@@ -243,11 +317,9 @@ export async function writeIfChanged(file: string, text: string): Promise<void> 
  */
 export async function refreshGuide(root: string): Promise<void> {
   const base = designRoot(root);
-  await mkdir(base, { recursive: true });
-  await assertInsideDesign(root, base);
+  await mkdirInside(root, base);
   const canvas = path.join(base, ".canvas");
-  await mkdir(canvas, { recursive: true });
-  await assertInsideDesign(root, canvas);
+  await mkdirInside(root, canvas);
   const guide = DESIGN_GUIDE(path.basename(base));
   await writeIfChanged(path.join(canvas, "GUIDE.md"), guide);
   // Generated files stay out of git status: the CLI bundle is rewritten on every plugin update. A .gitignore
@@ -351,9 +423,8 @@ function newCommentId(): string {
 
 export function addComment(root: string, slug: string, body: string, anchor: Anchor, now: number): Promise<Comment> {
   return updateComments(root, slug, (file) => {
-    // The next number after the highest one still in the file, so the pins read 1, 2, 3 and a design
-    // with no comments left starts again at 1. A number in the middle of a deleted run is not reused.
-    const number = Math.max(0, ...file.comments.map((existing) => existing.number)) + 1;
+    // Numbers only go up, also past deleted comments, so a request's pin number never names a later comment (review N4).
+    const number = Math.max(file.nextNumber, ...file.comments.map((existing) => existing.number + 1));
     const comment: Comment = { id: newCommentId(), number, body, anchor, status: "pending", createdAt: now };
     return {
       file: { ...file, nextNumber: number + 1, comments: [...file.comments, comment] },
@@ -422,9 +493,10 @@ export function markSent(root: string, slug: string, ids: readonly string[], now
 }
 
 // ---- Which comment a request sent -------------------------------------------------------------
-// Pin numbers can come back (a design whose last comment was deleted starts again at 1), and an agent
-// resolves by the number it was sent. So each comments request keeps, next to it in .requests/, the id
-// each number had when it was sent (<request>.ids.json), and a number is resolved to that id.
+// A comments request names each comment by its id in the resolve command it gives the agent, so it
+// resolves exactly what it carried (review N4). Next to it in .requests/ it also keeps the pin number to
+// id of each comment it sent (<request>.ids.json, read from the prompt itself), for an agent that
+// resolves by number anyway and for requests from older versions, which named pins by number.
 
 const SENT_IDS_SUFFIX = ".ids.json";
 
@@ -434,42 +506,35 @@ export function sentIdsFile(requestFile: string): string {
 }
 
 /**
- * Records the id of each comment a comments request names ("#3 on …", as formatComment writes it).
- * Called after the request file is written and before the agent is pointed at it.
+ * Records the comments a comments request carries, as its prompt names them (see sentComments): the
+ * ids the batch had when the prompt was made, not whatever holds those numbers now. Called after the
+ * request file is written and before the agent is pointed at it.
  */
-export async function recordSentIds(root: string, slug: string, requestFile: string, text: string): Promise<void> {
-  const numbers = new Set([...text.matchAll(/^#(\d+) on /gm)].map((match) => Number(match[1])));
-  if (numbers.size === 0) return;
-  const comments = (await readComments(root, slug)).comments;
-  const ids = Object.fromEntries(comments.filter((comment) => numbers.has(comment.number)).map((comment) => [String(comment.number), comment.id]));
+export async function recordSentIds(root: string, requestFile: string, text: string): Promise<void> {
+  const ids = sentComments(text);
+  if (Object.keys(ids).length === 0) return;
   const file = sentIdsFile(requestFile);
   await assertInsideDesign(root, path.dirname(file));
   await writeFileAtomic(file, `${JSON.stringify({ version: 1, comments: ids }, null, 2)}\n`);
 }
 
-/** Each pin number to the id it had in the latest request that sent it. */
-async function sentIds(root: string, slug: string): Promise<Map<number, string>> {
+/** Each pin number to every id that requests sent it as; more than one only where an older version reused numbers. */
+async function sentIds(root: string, slug: string): Promise<Map<number, Set<string>>> {
   const dir = await inDesign(root, slug, REQUESTS_DIR);
   const names = (await readdir(dir).catch(() => [] as string[])).filter((name) => name.endsWith(SENT_IDS_SUFFIX));
-  // <stamp>-<kind>[-n].ids.json: by time, then by the -n a request in the same second got.
-  const order = (name: string): [string, number] => {
-    const stem = name.slice(0, -SENT_IDS_SUFFIX.length);
-    const n = /-(\d+)$/.exec(stem.slice(15));
-    return [stem.slice(0, 15), n ? Number(n[1]) : 1];
-  };
-  names.sort((a, b) => {
-    const [ta, na] = order(a);
-    const [tb, nb] = order(b);
-    return ta < tb ? -1 : ta > tb ? 1 : na - nb;
-  });
-  const ids = new Map<number, string>();
+  const ids = new Map<number, Set<string>>();
   for (const name of names) {
     try {
       await assertInsideDesign(root, path.join(dir, name));
       const parsed = JSON.parse(await readFile(path.join(dir, name), "utf8")) as { comments?: Record<string, unknown> };
-      for (const [number, id] of Object.entries(parsed.comments ?? {})) if (typeof id === "string" && /^\d+$/.test(number)) ids.set(Number(number), id);
+      for (const [number, id] of Object.entries(parsed.comments ?? {})) {
+        if (typeof id !== "string" || !/^\d+$/.test(number)) continue;
+        const known = ids.get(Number(number)) ?? new Set<string>();
+        known.add(id);
+        ids.set(Number(number), known);
+      }
     } catch {
-      // An unreadable record is skipped; its numbers resolve as numbers.
+      // An unreadable record is skipped.
     }
   }
   return ids;
@@ -478,19 +543,22 @@ async function sentIds(root: string, slug: string): Promise<Map<number, string>>
 export interface Resolution {
   resolved: number[];
   unknown: string[];
+  /** Pin numbers that requests sent as different comments: refused, to be resolved by id. */
+  ambiguous: number[];
 }
 
 export interface ResolveRequest {
-  /** The pin number (3, "#3") or the comment id. */
+  /** The comment id (as a request's resolve command names it), or a pin number (3, "#3"). */
   comment: string | number;
   /** What changed for this comment; the canvas shows it on the comment. */
   note?: string;
 }
 
 /**
- * Marks comments resolved, each with its own note. A pin number that a request sent resolves the comment
- * that request sent (by its id), and nothing when that comment is gone; a number no request sent resolves
- * the comment with that number now.
+ * Marks comments resolved, each with its own note. An id resolves that comment, and nothing when it is
+ * gone. A pin number that requests sent resolves the comment they sent it as, and is refused when they
+ * sent it as different comments (pins an older version numbered again); a number no request sent
+ * resolves the comment with that number now.
  */
 export async function resolveComments(
   root: string,
@@ -502,10 +570,16 @@ export async function resolveComments(
   return updateComments(root, slug, (file) => {
     const resolved: number[] = [];
     const unknown: string[] = [];
+    const ambiguous: number[] = [];
     const comments = [...file.comments];
     for (const { comment: ref, note } of requests) {
       const number = typeof ref === "number" ? ref : /^#\d+$/.test(ref) ? Number(ref.slice(1)) : null;
-      const id = number === null ? ref : sent.get(number);
+      const candidates = number === null ? null : sent.get(number);
+      if (number !== null && candidates && candidates.size > 1) {
+        ambiguous.push(number);
+        continue;
+      }
+      const id = number === null ? ref : candidates?.values().next().value;
       const index = comments.findIndex((comment) => (id !== undefined ? comment.id === id : comment.number === number));
       const current = comments[index];
       if (!current) {
@@ -515,7 +589,7 @@ export async function resolveComments(
       comments[index] = { ...current, status: "resolved", resolvedAt: now, ...(note ? { resolution: note } : {}) };
       resolved.push(current.number);
     }
-    return { file: { ...file, comments }, result: { resolved, unknown } };
+    return { file: { ...file, comments }, result: { resolved, unknown, ambiguous } };
   });
 }
 
@@ -575,6 +649,34 @@ async function readAgentsFrom(root: string, name: string): Promise<Record<string
   try {
     const parsed = canvasFileSchema.safeParse(JSON.parse(await readFile(await inCanvas(root, name), "utf8")));
     return parsed.success ? (parsed.data.agents ?? {}) : null;
+  } catch {
+    return null;
+  }
+}
+
+// ---- Which request created a design (review C8) -------------------------------------------------
+// A new-design request marks its create command with its id; the CLI writes that id into the new
+// design's .requests/created.json before its design.json, so the worker sees it as soon as the design.
+
+const CREATED_FILE = "created.json";
+
+/** A request id as the worker makes them. */
+export const REQUEST_ID = /^r-[0-9a-f]{12}$/;
+
+export async function markCreated(root: string, slug: string, requestId: string): Promise<void> {
+  const dir = path.join(designDir(root, slug), REQUESTS_DIR);
+  await mkdirInside(root, dir);
+  const ignore = path.join(dir, ".gitignore");
+  if ((await readOrNull(ignore)) === null) await writeFileAtomic(ignore, "*\n");
+  await writeFileAtomic(path.join(dir, CREATED_FILE), `${JSON.stringify({ version: 1, request: requestId }, null, 2)}\n`);
+}
+
+/** The id of the request whose agent created the design, or null when its creator left no mark. */
+export async function readCreatedBy(root: string, slug: string): Promise<string | null> {
+  try {
+    const file = await inDesign(root, slug, path.join(REQUESTS_DIR, CREATED_FILE));
+    const { request } = JSON.parse(await readFile(file, "utf8")) as { request?: unknown };
+    return typeof request === "string" && REQUEST_ID.test(request) ? request : null;
   } catch {
     return null;
   }
@@ -1042,12 +1144,12 @@ export function trashDesign(root: string, slug: string, now: number): Promise<{ 
     if (!info.isDirectory() && !info.isSymbolicLink()) throw new Error("That design no longer exists.");
     // The design folder moves as it is (a link moves as the link), but only into a .trash inside the canvas folder.
     const trash = await inCanvas(root, TRASH_DIR);
-    await mkdir(trash, { recursive: true });
-    await assertInsideDesign(root, trash);
+    await mkdirInside(root, trash);
     const stamp = new Date(now).toISOString().replace(/\.\d+Z$/, "Z").replace(/[:]/g, "-");
     let target = path.join(trash, `${slug}-${stamp}`);
     for (let n = 2; await exists(target); n++) target = path.join(trash, `${slug}-${stamp}-${n}`);
     // A symlinked design folder moves as the link; what it points at is left alone.
+    await fence();
     await rename(dir, target);
     return { trashedTo: path.relative(root, target) };
   });

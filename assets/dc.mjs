@@ -3,7 +3,7 @@
 
 // tools/dc.ts
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir as mkdir2, stat as stat3, writeFile as writeFile2 } from "node:fs/promises";
+import { stat as stat3, writeFile as writeFile2 } from "node:fs/promises";
 import path4 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
@@ -8950,6 +8950,7 @@ function formatComment(comment, manifest) {
   if (comment.status === "resolved" && comment.resolution) lines.push(`  Resolved: ${oneLine(comment.resolution, 200)}`);
   return lines.join("\n");
 }
+var CREATE_COMMAND = `${CLI} create <slug> '<json>'`;
 function formatTweaks(manifest, values) {
   const tweaks2 = manifest.tweaks ?? [];
   if (tweaks2.length === 0) return "No tweaks declared.";
@@ -8986,12 +8987,14 @@ drop the prefix and use \`node .canvas/dc.mjs\` instead. Each prints JSON and ex
 
 - \`${CLI2} create <slug> '<json>'\`: makes \`${folder}/<slug>/\` with design.json and a placeholder page per
   artboard, which you then overwrite. The JSON is \`{"title", "kind", "description"?, "artboards": [{"id",
-  "title", "width", "height"?, "group"?, "file"?}]}\`; \`file\` defaults to \`<id>.html\`.
+  "title", "width", "height"?, "group"?, "file"?}]}\`; \`file\` defaults to \`<id>.html\`. When your request's
+  create command ends in \`--request <id>\`, keep it: it records that you made the design.
 - \`${CLI2} list\`: the designs, with artboard and open-comment counts.
 - \`${CLI2} read <slug> [--all]\`: the manifest, open comments (each with the element it points at) and
   the tweak values the user set.
-- \`${CLI2} resolve <slug> <number> "<what you changed>" [<number> "<what you changed>" ...]\`: marks
-  comments resolved, one line each. The canvas shows each note on its comment.
+- \`${CLI2} resolve <slug> <id> "<what you changed>" [<id> "<what you changed>" ...]\`: marks
+  comments resolved, one line each. The canvas shows each note on its comment. Use the comment ids
+  your request's resolve command names (\`read\` lists them too), so you resolve exactly those.
 - \`${CLI2} tweaks <slug> '<json list>'\`: replaces the design's tweaks (below); \`@file.json\` reads a file.
 - \`${CLI2} validate [slug]\`: checks manifests, comments and pages. Run it when you finish.
 
@@ -9151,7 +9154,9 @@ async function assertInsideDesign(workspaceRoot, target) {
 
 // worker/store.ts
 import { randomBytes, createHash } from "node:crypto";
-import { link, lstat, mkdir, readdir as readdir2, readFile as readFile3, realpath as realpath2, rename as rename2, rm as rm2, stat as stat2, writeFile } from "node:fs/promises";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { link, lstat, mkdir, readdir as readdir2, readFile as readFile3, realpath as realpath2, rename as rename2, rm as rm2, stat as stat2, utimes, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import path3 from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -9337,12 +9342,34 @@ function formatZodError(error) {
 async function writeFileAtomic(file, text) {
   const temporary = `${file}.${process.pid}-${randomBytes(4).toString("hex")}.tmp`;
   await writeFile(temporary, text, "utf8");
-  await rename2(temporary, file);
+  try {
+    await fence();
+    await rename2(temporary, file);
+  } catch (error) {
+    await rm2(temporary, { force: true });
+    throw error;
+  }
 }
 async function inDesign(root, slug, name) {
   const target = name ? path3.join(designDir(root, slug), name) : designDir(root, slug);
   await assertInsideDesign(root, target);
   return target;
+}
+async function mkdirInside(root, dir) {
+  await assertInsideDesign(root, dir);
+  const missing = [];
+  for (let at2 = path3.resolve(dir); !await exists(at2); at2 = path3.dirname(at2)) {
+    missing.unshift(at2);
+    if (path3.dirname(at2) === at2) break;
+  }
+  for (const folder of missing) {
+    await assertInsideDesign(root, path3.dirname(folder));
+    await mkdir(folder).catch((error) => {
+      if (error.code !== "EEXIST") throw error;
+    });
+    await assertInsideDesign(root, folder);
+  }
+  await assertInsideDesign(root, dir);
 }
 var locks = /* @__PURE__ */ new Map();
 function serialize(key, task) {
@@ -9355,8 +9382,9 @@ function serialize(key, task) {
   next.then(release, release);
   return next;
 }
-var LOCK_STALE_MS = 3e4;
+var lockTiming = { leaseMs: 3e4, renewMs: 1e3, waitMs: 12e4 };
 var LOCK_RETRY_MS = 10;
+var LOCK_ATTEMPTS = 3;
 function lockPathFor(root, file) {
   const base2 = designRoot(root);
   return path3.join(base2, ".canvas", "locks", `${path3.relative(base2, file).split(path3.sep).join("__")}.lock`);
@@ -9371,18 +9399,27 @@ function alive(pid) {
   }
 }
 async function stale(lock, text) {
+  const info = await stat2(lock).catch(() => null);
+  if (info === null) return false;
+  if (Date.now() - info.mtimeMs > lockTiming.leaseMs) return true;
   try {
-    const { pid, at: at2 } = JSON.parse(text);
-    return !alive(pid) || typeof at2 !== "number" || Date.now() - at2 > LOCK_STALE_MS;
+    const { pid, host } = JSON.parse(text);
+    return (host === void 0 || host === hostname()) && !alive(pid);
   } catch {
-    const info = await stat2(lock).catch(() => null);
-    return info !== null && Date.now() - info.mtimeMs > LOCK_STALE_MS;
+    return false;
   }
 }
+var LostLock = class extends Error {
+};
+var held = new AsyncLocalStorage();
+async function fence() {
+  const lease = held.getStore();
+  if (lease && await readFile3(lease.lock, "utf8").catch(() => null) !== lease.mine) throw new LostLock("The lock was taken over.");
+}
 async function acquire(root, lock) {
-  await mkdir(path3.dirname(lock), { recursive: true });
-  await assertInsideDesign(root, path3.dirname(lock));
-  const mine = JSON.stringify({ pid: process.pid, at: Date.now(), id: randomBytes(4).toString("hex") });
+  await mkdirInside(root, path3.dirname(lock));
+  const mine = JSON.stringify({ pid: process.pid, host: hostname(), at: Date.now(), id: randomBytes(4).toString("hex") });
+  const end = Date.now() + lockTiming.waitMs;
   for (; ; ) {
     try {
       await writeFile(lock, mine, { flag: "wx" });
@@ -9390,35 +9427,46 @@ async function acquire(root, lock) {
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
     }
-    const held = await readFile3(lock, "utf8").catch(() => null);
-    if (held !== null && await stale(lock, held)) {
+    const text = await readFile3(lock, "utf8").catch(() => null);
+    if (text !== null && await stale(lock, text)) {
       const aside = `${lock}.${randomBytes(4).toString("hex")}.stale`;
       if (await rename2(lock, aside).then(() => true, () => false)) {
-        const moved = await readFile3(aside, "utf8").catch(() => held);
-        if (moved !== held) await link(aside, lock).catch(() => {
+        const moved = await readFile3(aside, "utf8").catch(() => text);
+        if (moved !== text) await link(aside, lock).catch(() => {
         });
         await rm2(aside, { force: true });
       }
       continue;
     }
+    if (Date.now() > end) throw new Error("The design's files are busy: another change has held them for a long time. Try again in a moment.");
     await new Promise((resolve2) => setTimeout(resolve2, LOCK_RETRY_MS + Math.random() * LOCK_RETRY_MS));
   }
 }
 function withFileLock(root, file, task) {
   return serialize(file, async () => {
     const lock = lockPathFor(root, file);
-    const mine = await acquire(root, lock);
-    try {
-      return await task();
-    } finally {
-      if (await readFile3(lock, "utf8").catch(() => null) === mine) await rm2(lock, { force: true });
+    for (let attempt = 1; ; attempt++) {
+      const mine = await acquire(root, lock);
+      const renew = setInterval(() => {
+        const now = /* @__PURE__ */ new Date();
+        void utimes(lock, now, now).catch(() => {
+        });
+      }, lockTiming.renewMs);
+      renew.unref?.();
+      try {
+        return await held.run({ lock, mine }, task);
+      } catch (error) {
+        if (!(error instanceof LostLock) || attempt >= LOCK_ATTEMPTS) throw error;
+      } finally {
+        clearInterval(renew);
+        if (await readFile3(lock, "utf8").catch(() => null) === mine) await rm2(lock, { force: true });
+      }
     }
   });
 }
 async function initCanvas(root) {
   const dir = designRoot(root);
-  await mkdir(dir, { recursive: true });
-  await assertInsideDesign(root, dir);
+  await mkdirInside(root, dir);
   await refreshGuide(root);
   const marker = path3.join(dir, CANVAS_ENTRY);
   try {
@@ -9448,16 +9496,13 @@ async function readOrNull(file) {
 }
 async function writeIfChanged(file, text) {
   if (await readOrNull(file) === text) return;
-  await mkdir(path3.dirname(file), { recursive: true });
   await writeFileAtomic(file, text);
 }
 async function refreshGuide(root) {
   const base2 = designRoot(root);
-  await mkdir(base2, { recursive: true });
-  await assertInsideDesign(root, base2);
+  await mkdirInside(root, base2);
   const canvas = path3.join(base2, ".canvas");
-  await mkdir(canvas, { recursive: true });
-  await assertInsideDesign(root, canvas);
+  await mkdirInside(root, canvas);
   const guide = DESIGN_GUIDE(path3.basename(base2));
   await writeIfChanged(path3.join(canvas, "GUIDE.md"), guide);
   const ignore = path3.join(canvas, ".gitignore");
@@ -9544,22 +9589,17 @@ var SENT_IDS_SUFFIX = ".ids.json";
 async function sentIds(root, slug) {
   const dir = await inDesign(root, slug, REQUESTS_DIR);
   const names = (await readdir2(dir).catch(() => [])).filter((name) => name.endsWith(SENT_IDS_SUFFIX));
-  const order = (name) => {
-    const stem = name.slice(0, -SENT_IDS_SUFFIX.length);
-    const n = /-(\d+)$/.exec(stem.slice(15));
-    return [stem.slice(0, 15), n ? Number(n[1]) : 1];
-  };
-  names.sort((a, b2) => {
-    const [ta2, na2] = order(a);
-    const [tb, nb] = order(b2);
-    return ta2 < tb ? -1 : ta2 > tb ? 1 : na2 - nb;
-  });
   const ids = /* @__PURE__ */ new Map();
   for (const name of names) {
     try {
       await assertInsideDesign(root, path3.join(dir, name));
       const parsed = JSON.parse(await readFile3(path3.join(dir, name), "utf8"));
-      for (const [number, id2] of Object.entries(parsed.comments ?? {})) if (typeof id2 === "string" && /^\d+$/.test(number)) ids.set(Number(number), id2);
+      for (const [number, id2] of Object.entries(parsed.comments ?? {})) {
+        if (typeof id2 !== "string" || !/^\d+$/.test(number)) continue;
+        const known = ids.get(Number(number)) ?? /* @__PURE__ */ new Set();
+        known.add(id2);
+        ids.set(Number(number), known);
+      }
     } catch {
     }
   }
@@ -9570,10 +9610,16 @@ async function resolveComments(root, slug, requests, now) {
   return updateComments(root, slug, (file) => {
     const resolved = [];
     const unknown = [];
+    const ambiguous = [];
     const comments = [...file.comments];
     for (const { comment: ref, note } of requests) {
       const number = typeof ref === "number" ? ref : /^#\d+$/.test(ref) ? Number(ref.slice(1)) : null;
-      const id2 = number === null ? ref : sent.get(number);
+      const candidates = number === null ? null : sent.get(number);
+      if (number !== null && candidates && candidates.size > 1) {
+        ambiguous.push(number);
+        continue;
+      }
+      const id2 = number === null ? ref : candidates?.values().next().value;
       const index = comments.findIndex((comment) => id2 !== void 0 ? comment.id === id2 : comment.number === number);
       const current = comments[index];
       if (!current) {
@@ -9583,7 +9629,7 @@ async function resolveComments(root, slug, requests, now) {
       comments[index] = { ...current, status: "resolved", resolvedAt: now, ...note ? { resolution: note } : {} };
       resolved.push(current.number);
     }
-    return { file: { ...file, comments }, result: { resolved, unknown } };
+    return { file: { ...file, comments }, result: { resolved, unknown, ambiguous } };
   });
 }
 async function statKey(file) {
@@ -9596,6 +9642,16 @@ async function statKey(file) {
 }
 function hash(parts) {
   return createHash("sha1").update(parts.join("\n")).digest("hex").slice(0, 16);
+}
+var CREATED_FILE = "created.json";
+var REQUEST_ID = /^r-[0-9a-f]{12}$/;
+async function markCreated(root, slug, requestId) {
+  const dir = path3.join(designDir(root, slug), REQUESTS_DIR);
+  await mkdirInside(root, dir);
+  const ignore = path3.join(dir, ".gitignore");
+  if (await readOrNull(ignore) === null) await writeFileAtomic(ignore, "*\n");
+  await writeFileAtomic(path3.join(dir, CREATED_FILE), `${JSON.stringify({ version: 1, request: requestId }, null, 2)}
+`);
 }
 var MAX_EXPORT_BYTES = 20 * 1024 * 1024;
 var MAX_IMPORT_BYTES = 50 * 1024 * 1024;
@@ -9667,13 +9723,22 @@ async function unusedVariables(root, slug, manifest) {
   const views = await Promise.all(manifest.artboards.map((artboard) => renderArtboard(root, slug, artboard)));
   return manifest.tweaks.map((tweak) => tweak.var).filter((name) => !views.some((view) => usesVariable(view.html ?? "", name)));
 }
+async function exists(file) {
+  try {
+    await lstat(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 // tools/dc.ts
 var USAGE = `node ${DESIGN_DIR}/${CLI_FILE} <command>
-  create <slug> '<json>'            {"title","kind","description"?,"artboards":[{"id","title","width","height"?,"group"?,"file"?}]}
+  create <slug> '<json>' [--request <id>]
+                                    {"title","kind","description"?,"artboards":[{"id","title","width","height"?,"group"?,"file"?}]}
   list                              designs with artboard and open-comment counts
   read <slug> [--all]               manifest, open comments (--all: resolved too) and tweak values
-  resolve <slug> <n|id> <note> ...  mark comments resolved, one note each
+  resolve <slug> <id|n> <note> ...  mark comments resolved, one note each (by the ids your request names)
   tweaks <slug> '<json>'            replace the design's tweaks (a JSON list, or @file.json)
   validate [slug]                   check manifests, comments and pages`;
 var Exit = class extends Error {
@@ -9742,6 +9807,9 @@ var createInput = kp.object({
 });
 async function create(root, args) {
   const slug = slugArg(args[0]);
+  const flag = args.indexOf("--request");
+  const requestId = flag >= 2 ? args[flag + 1] : void 0;
+  if (flag >= 0 && (flag < 2 || !requestId || !REQUEST_ID.test(requestId))) throw usage("--request takes the id your request gives, after the slug and the JSON");
   const input = createInput.safeParse(parseJson(args[1], "the design JSON"));
   if (!input.success) throw invalid(`Invalid design: ${issues(input.error)}`);
   const dir = designDir(root, slug);
@@ -9757,7 +9825,8 @@ async function create(root, args) {
   const checked = manifestSchema.safeParse(manifest);
   if (!checked.success) throw invalid(`Invalid design: ${issues(checked.error)}`);
   await initCanvas(root);
-  await mkdir2(dir, { recursive: true });
+  await mkdirInside(root, dir);
+  if (requestId) await markCreated(root, slug, requestId);
   await writeManifest(root, slug, checked.data);
   for (const artboard of checked.data.artboards) {
     await writeFile2(path4.join(dir, artboard.file), placeholderPage(checked.data.title, artboard.title), "utf8");
@@ -9796,7 +9865,14 @@ async function resolve(root, args) {
     resolutions.push({ comment: /^\d+$/.test(ref) ? Number(ref) : ref, note: pairs[i + 1] });
   }
   const result = await resolveComments(root, slug, resolutions, Date.now());
-  if (result.resolved.length === 0) throw invalid(`No such comments: ${result.unknown.join(", ")}`, { result });
+  const problems = [];
+  if (result.ambiguous.length) {
+    problems.push(
+      `${result.ambiguous.map((n) => `#${n}`).join(", ")} ${result.ambiguous.length === 1 ? "was" : "were"} sent as different comments in earlier requests, so the number alone could resolve the wrong one. Resolve by the comment's id instead: run \`read ${slug}\` to see each open comment's id, then \`resolve ${slug} <id> "<what you changed>"\`.`
+    );
+  }
+  if (result.unknown.length) problems.push(`No such comments: ${result.unknown.join(", ")}. A comment that was deleted can't be resolved.`);
+  if (problems.length) throw invalid(problems.join(" "), { result });
   return { ok: true, ...result };
 }
 async function tweaks(root, args) {
