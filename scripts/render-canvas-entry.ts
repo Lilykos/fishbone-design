@@ -93,7 +93,7 @@ fake.api.sendAgents = async () => ({
 });
 
 const handle = mountCanvas({
-  host: document.body, t, api: fake.api, theme: colors, initialSlug: "quiet-leaf", onSlugChange: () => {}, initialSide: true, pollMs: 3_600_000,
+  host: document.body, t, api: fake.api, theme: colors, initialSlug: "quiet-leaf", onSlugChange: () => {}, initialSide: !scene.includes("noside"), pollMs: 3_600_000,
 });
 handle.setWorkspaceStatus({
   ws: "w", agent: { state: "idle", agent: "claude", name: "Claude", terminalId: "t1", since: at(30) }, drawing: null,
@@ -108,6 +108,8 @@ if (revising) {
   } as never);
 }
 
+// "late": the stage settles at a smaller size a moment after the canvas opened, as Orca lays the editor out in steps.
+if (scene.includes("late")) setTimeout(() => (document.body.style.width = "72%"), 250);
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const root = () => document.querySelector(".dc-root") as HTMLElement;
 const click = (selector: string) => (document.querySelector(selector) as HTMLElement | null)?.click();
