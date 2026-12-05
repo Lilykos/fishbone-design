@@ -73,8 +73,12 @@ async function focusTerminal(host: HostCaller, terminalId: string, wait: FocusWa
   } catch {
     return false;
   }
-  for (let waited = 0; waited < wait.maxMs && (await isFocused(host, terminalId)) === false; waited += wait.stepMs) await pause(wait.stepMs);
-  return true;
+  // Done when Orca reports it focused (or will not say); when the wait runs out first, it is not.
+  for (let waited = 0; ; waited += wait.stepMs) {
+    if ((await isFocused(host, terminalId)) !== false) return true;
+    if (waited >= wait.maxMs) return false;
+    await pause(wait.stepMs);
+  }
 }
 
 /**
