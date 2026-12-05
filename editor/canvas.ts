@@ -271,6 +271,8 @@ const BOARD_OPEN_SHARE = 0.4;
 const BADGE_SPACE = 25;
 /** The "Changed" tag and the gap before it, in a label. */
 const CHANGED_SPACE = 78;
+/** The room a tagged board's name gets at least (px) when nothing follows it: about four letters and an ellipsis. */
+const TAGGED_NAME_PX = 48;
 /** The "Changed" tags and the "Claude resolved" pill go away by themselves this long after the design was opened. */
 const CHANGED_MS = 10 * 60_000;
 /** `dc.opened` waits this long after the last change of the design. */
@@ -1149,7 +1151,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const tagged = changedBoards.has(artboard.id);
     const reserved = (board.tweakCounts ? BADGE_SPACE : 0) + (mode === "move" ? GRIP_SPACE : 0) + (tagged ? CHANGED_SPACE : 0);
     // Orca: a label takes at least LABEL_MIN_PX, overflowing into the gap, but stops short of the next label in its row.
-    const room = Math.max(0, labelRoom(onScreen, nextLabelPx(placedNow(), artboard.id, view.zoom)) - reserved - LABEL_PAD);
+    const nextPx = nextLabelPx(placedNow(), artboard.id, view.zoom);
+    // A tagged board with no label after it (the last in its row) may run on into the empty space, so a few letters of its name still show beside the tag.
+    const room = Math.max(tagged && nextPx === undefined ? TAGGED_NAME_PX : 0, labelRoom(onScreen, nextPx) - reserved - LABEL_PAD);
     const statusShape = stuck ? (numberOnly || fullStatus > room ? "icon" : "full") : null;
     let nameText: string;
     let showSize = false;
