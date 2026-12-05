@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+**The panel in the family look** (shared with fishbone Progress and API Usage).
+
+- **Header and headline:** the lockup and gear, the workspace as a quiet context line, then one headline pill that says what is going on ("1 design waiting for your review, 3 comments to send", "Claude is drawing, 3 of 5", "3 designs, Claude finished 12m ago", "3 designs, not refreshed for 12m"). At 220 px the pill truncates and the facts wrap below it.
+- **Cards:** Needs you is a warning callout whose rows carry the sentence and the actions (Review changes, Later, Send, Open). Working is a card only while the agent draws: the sentence, stat tiles, a segmented bar and the checklist, with Watch on canvas and Stop. Designs is a raised card with + New as its one control; each row has a state column, a state pill and its facts. Other workspaces, Show all and the filter (from 8 designs) are rows inside it. The old Working list is gone: a design that is drawing shows "Drawing 3 of 5" on its row.
+- **New design, first run and settings:** New design is a card with Cancel, option cards for how finished, "Drawn by" and Import a .zip. The first run is the explanation with three steps, then that card. The settings menu has fact-label headings; Pin colour is a row that opens the four colours.
+- **States and motion:** a failed read is a notice with Try again (warning when the old list stays, danger before anything loaded), the footer says when the designs last changed, and sections enter with a short rise (reduced motion keeps only a fade). At 220 px the thumbnails, ages and stat tiles give way to the words.
+
 ## 1.0.0
 
 **Renamed to fishbone Design**, part of the fishbone family of Orca plugins. The plugin id is now
