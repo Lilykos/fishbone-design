@@ -185,7 +185,12 @@ test('the new-comment popover keeps the draft while stepping to the parent and b
   ;(frame.contentWindow as unknown as { postMessage: (message: { type: string }) => void }).postMessage = (message) => void posts.push(message)
   const popover = pick(c, ['main', 'h1'])
   // Friendly names, not tags or data-dc-id values: the picked heading is named by its text.
-  assert.equal(popover.querySelector('.dc-crumb-path')!.textContent, '‎Main › Welcome‎')
+  // One label leads, as in the mockup: the artboard, then the element; the arrows sit at its end in the same row.
+  const where = popover.querySelector('.dc-popover-where') as HTMLElement
+  assert.match(where.textContent!, /^.+ › Welcome$/)
+  assert.equal(where.title, `${where.textContent!.split(' › ')[0]} › Main › Welcome`, 'the tooltip has the whole path')
+  assert.deepEqual([...where.parentElement!.children].map((node) => node.tagName + (node.className.includes('dc-mini') ? '.mini' : '')).slice(-3), ['SPAN', 'BUTTON.mini', 'BUTTON.mini'], 'label, then ↑ and ↓, in one row')
+  assert.equal(popover.querySelector('.dc-crumbs'), null, 'no second line for the path')
   assert.ok(!/data-dc-id|main ›|\bh1\b/.test(popover.textContent!), popover.textContent!)
   typeInto(c, popover.querySelector('textarea')!, 'Make this bolder')
   // ↑ asks the page for the parent; the page answers with a new pick.
@@ -193,7 +198,8 @@ test('the new-comment popover keeps the draft while stepping to the parent and b
   assert.deepEqual(posts.filter((p) => p.type === 'pick-step').map((p) => p.dir), ['parent'])
   fromPage(c, 'home', { type: 'pick', picked: { ...picked, tag: 'main', text: '', dcId: undefined }, viewport, crumbs: ['main'] })
   const again = popoverNode(c)!
-  assert.equal(again.querySelector('.dc-crumb-path')!.textContent, '‎Main‎')
+  assert.match(again.querySelector('.dc-popover-where')!.textContent!, /^.+ › .+$/)
+  assert.ok(!/Welcome/.test(again.querySelector('.dc-popover-where')!.textContent!), 'the parent is named now')
   assert.equal((again.querySelector('textarea') as HTMLTextAreaElement).value, 'Make this bolder')
   // ↓, and Alt+↓ while typing, step back to the child.
   click(c.byName('Back to the child element (Alt+↓)'))

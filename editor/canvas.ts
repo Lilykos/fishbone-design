@@ -2012,18 +2012,17 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       const head = el("div", "dc-popover-head");
       const target = elementName(t, state.picked);
       const boardTitle = design?.artboards.find((candidate) => candidate.id === state.boardId)?.title ?? state.boardId;
-      const where = el("span", "dc-popover-where", boardTitle);
-      where.title = boardTitle;
-      head.append(el("b", "", t("newComment")), where);
+      // The place leads as one label, as in the family mockup: the artboard, then the element ("DESKTOP, PRICING VARIANT › HEADING"). The ↑ ↓ that step to the parent or the child sit at its end, so nothing overlaps.
+      const where = el("span", "dc-popover-where", `${boardTitle} › ${target}`);
+      where.title = [boardTitle, ...(state.crumbs.length ? crumbNames(t, state.crumbs, state.picked) : [target])].join(" › ");
       // Orca: step to the parent (↑) or back to the child (↓), also with Alt+↑/↓ while typing.
       const board = boards.get(state.boardId);
       const step = (dir: "parent" | "child") => {
         if (board) post(board, { type: "pick-step", dir });
       };
-      const crumbs = el("div", "dc-crumbs");
-      crumbs.append(
-        // LTR marks keep the reading order under the right-to-left ellipsis trick in the CSS.
-        el("span", "dc-crumb-path", `\u200e${state.crumbs.length ? crumbNames(t, state.crumbs, state.picked).join(" › ") : target}\u200e`),
+      head.append(
+        el("b", "", t("newComment")),
+        where,
         button(t("pickParent"), "arrowUp", () => step("parent"), "dc-btn dc-icon dc-mini"),
         button(t("pickChild"), "arrowDown", () => step("child"), "dc-btn dc-icon dc-mini"),
       );
@@ -2054,7 +2053,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         event.preventDefault();
         step(event.key === "ArrowUp" ? "parent" : "child");
       });
-      node.append(head, crumbs, box);
+      node.append(head, box);
       area?.focus();
     } else {
       const comment = comments.find((candidate) => candidate.id === state.id);

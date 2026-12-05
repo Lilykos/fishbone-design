@@ -330,7 +330,9 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 /* The new-comment popover leads with its place as a fact label; its name stays for screen readers. */
 .dc-popover-head > b:first-child:has(+ .dc-popover-where) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* A new comment's place reads as a fact label: the artboard, in capitals. */
-.dc-popover-where { font-size: 9.5px; line-height: 14px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; }
+.dc-popover-where { flex: 1; font-size: 9.5px; line-height: 14px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; }
+.dc-popover-head > .dc-mini { flex: none; margin: -4px 0; }
+.dc-popover-head > .dc-mini:first-of-type { margin-left: auto; }
 .dc-popover-body { white-space: pre-wrap; margin: 4px 0 8px; }
 .dc-resolution { margin: 0 0 8px; padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--dc-fg) 6%, var(--dc-bg));
   font-size: 12px; }
@@ -500,9 +502,6 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-side-empty { padding: 10px; color: var(--dc-muted); }
 
 /* Orca additions */
-.dc-crumbs { display: flex; align-items: center; gap: 4px; margin: -2px 0 8px; color: var(--dc-muted); font-size: 12px; min-width: 0; }
-/* Cut from the left: the picked element (last) matters most. */
-.dc-crumb-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; font-family: var(--dc-mono); }
 .dc-btn.dc-mini { width: 22px; height: 22px; padding: 0; }
 /* The send sheet is a family dialog (guide 5.10): radius 12, padding 24, gap 16, at most 560 wide, over a 45% black backdrop. */
 .dc-sheet-veil { position: absolute; inset: 0; z-index: 50; display: grid; place-items: center; background: var(--dc-backdrop);
