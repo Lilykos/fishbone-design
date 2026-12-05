@@ -303,6 +303,19 @@ test('Send opens the sheet with the request text, and Cancel closes it without m
   assert.equal(sendButton(c).disabled, false)
 })
 
+test('D11: Escape on the send sheet puts focus back on the Send button that opened it', async () => {
+  const c = await mount()
+  withSheet(c)
+  sendButton(c).focus()
+  click(sendButton(c))
+  await c.settle()
+  assert.ok(c.$('.dc-sheet'))
+  c.$('.dc-sheet')!.dispatchEvent(new c.dom.win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }) as unknown as Event)
+  await c.settle()
+  assert.equal(c.$('.dc-sheet'), null)
+  assert.equal(c.dom.document.activeElement, sendButton(c), 'focus is on the Send button, not the page')
+})
+
 test('while a send is in flight both Send buttons are disabled, and a finished send marks the comments sent', async () => {
   const c = await mount()
   let finish!: () => void
@@ -950,19 +963,6 @@ test('Send is a split button: the caret lists the agents and the pick goes to th
   assert.equal(c.fake.called('sendToAgent')[0]!.args[3], 't2', 'the sheet opens with that agent chosen')
 })
 
-test('the Send menu closes on Escape and the More menu offers the design actions, New design and guides', async () => {
-  const c = await mount()
-  click(c.$('[data-testid="design-canvas-send-menu"]')!)
-  await c.settle(20)
-  assert.ok(c.$('.dc-popup'))
-  press(c, c.$('.dc-popup')!, 'Escape')
-  assert.equal(c.$('.dc-popup'), null)
-  click(c.byName('More'))
-  assert.deepEqual(c.$$('.dc-popup .dc-menu-pick').map((b) => b.textContent!.trim()), ['Rename', 'Export', 'Import design…', 'New design', 'Layout guides (Shift+G)', 'Delete'])
-  click(c.$$('.dc-popup .dc-menu-pick')[4]!)
-  assert.equal(c.byName('Layout guides (Shift+G)').getAttribute('aria-pressed'), 'true')
-})
-
 test('D7: the Send menu\'s check sits on the running agent that drew the design; "Choose in the next step" only when none qualifies, or when picked', async () => {
   const c = await mount()
   const caret = c.$('[data-testid="design-canvas-send-menu"]') as HTMLButtonElement
@@ -987,6 +987,19 @@ test('D7: the Send menu\'s check sits on the running agent that drew the design;
   click(c.$$('.dc-popup .dc-menu-pick').find((b) => b.textContent!.trim() === 'Choose in the next step')!)
   await open()
   assert.deepEqual(checked(), ['Choose in the next step'])
+})
+
+test('the Send menu closes on Escape and the More menu offers the design actions, New design and guides', async () => {
+  const c = await mount()
+  click(c.$('[data-testid="design-canvas-send-menu"]')!)
+  await c.settle(20)
+  assert.ok(c.$('.dc-popup'))
+  press(c, c.$('.dc-popup')!, 'Escape')
+  assert.equal(c.$('.dc-popup'), null)
+  click(c.byName('More'))
+  assert.deepEqual(c.$$('.dc-popup .dc-menu-pick').map((b) => b.textContent!.trim()), ['Rename', 'Export', 'Import design…', 'New design', 'Layout guides (Shift+G)', 'Delete'])
+  click(c.$$('.dc-popup .dc-menu-pick')[4]!)
+  assert.equal(c.byName('Layout guides (Shift+G)').getAttribute('aria-pressed'), 'true')
 })
 
 test('with no designs the empty canvas shows the three steps and both ways in, with the dock dimmed', async () => {
@@ -1278,6 +1291,24 @@ test('M2: opening a floating panel at the last Fit fits the design to what is le
   assert.ok(parseInt(zoom(c)!) < full, `${full}% → ${zoom(c)}`)
 })
 
+test('D6: the first fit waits for the stage\'s final size, and is the same fit as pressing Fit; later resizes keep the zoom', async () => {
+  const c = await mount(twenty())
+  const first = zoom(c)
+  // The stage is still being laid out (Orca does it in steps): it ends up smaller than it first reported.
+  c.dom.resize(700, 480)
+  await c.settle(60)
+  const opened = zoom(c)
+  assert.notEqual(opened, first, 'the fit follows the stage while it settles')
+  press(c, c.root, '0')
+  await c.settle(400)
+  assert.equal(zoom(c), opened, 'pressing Fit gives the zoom the first fit already had')
+  // Once the stage has been still for a moment, a resize keeps the zoom, as before.
+  await c.settle(700)
+  c.dom.resize(1400, 900)
+  await c.settle(60)
+  assert.equal(zoom(c), opened, 'a later resize does not refit')
+})
+
 // ---- Only the artboards near the screen run their page ----------------------------------------
 
 /** 20 desktop artboards, 1440 × 900 each, ids b0 … b19. */
@@ -1317,24 +1348,6 @@ async function loadAll(c: Mounted) {
   for (let round = 0; round < 12; round++) {
     const fresh = aliveIds(c).filter((id) => !told.has(id))
     if (!fresh.length) return
-test('D6: the first fit waits for the stage\'s final size, and is the same fit as pressing Fit; later resizes keep the zoom', async () => {
-  const c = await mount(twenty())
-  const first = zoom(c)
-  // The stage is still being laid out (Orca does it in steps): it ends up smaller than it first reported.
-  c.dom.resize(700, 480)
-  await c.settle(60)
-  const opened = zoom(c)
-  assert.notEqual(opened, first, 'the fit follows the stage while it settles')
-  press(c, c.root, '0')
-  await c.settle(400)
-  assert.equal(zoom(c), opened, 'pressing Fit gives the zoom the first fit already had')
-  // Once the stage has been still for a moment, a resize keeps the zoom, as before.
-  await c.settle(700)
-  c.dom.resize(1400, 900)
-  await c.settle(60)
-  assert.equal(zoom(c), opened, 'a later resize does not refit')
-})
-
     for (const id of fresh) {
       told.add(id)
       fromPage(c, id, { type: 'ready', height: 900 })

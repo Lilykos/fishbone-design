@@ -1157,6 +1157,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         statusShape === "full" ? room - fullStatus : room,
         measure,
         String(index + 1),
+        tagged ? LABEL_MIN_CHARS_TAGGED : LABEL_MIN_CHARS,
       );
       // Too little room for the title: only the board's number; too little for that: nothing, but the label stays focusable.
       board.fit = fitted;
@@ -1168,7 +1169,6 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       hideName = mode === "hidden";
     }
     nodes.name.textContent = nameText;
-        tagged ? LABEL_MIN_CHARS_TAGGED : LABEL_MIN_CHARS,
     nodes.name.setAttribute("aria-label", artboard.title);
     nodes.name.classList.toggle("dc-sr", statusShape === "icon" || hideName);
     board.label.classList.toggle("dc-label-off", hideName && !stuck);
@@ -2200,6 +2200,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       sending = false;
       refreshComments();
       renderStatus();
+      // The side panel was drawn again while the sheet was open, so focus fell to the page: it goes back to the Send button that opened the sheet.
+      const active = doc.activeElement;
+      if (!active || active === doc.body || active === root) root.querySelector<HTMLElement>('[data-testid="design-canvas-send"]')?.focus();
     }
   }
 
@@ -3447,11 +3450,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   /** The agent picked beside the Send button (null: the send sheet asks), with its name for the label. */
   let chosenAgent: string | null = null;
   let chosenName: string | null = null;
+  /** The person picked "Choose in the next step" on purpose: the menu then keeps its check there instead of on the agent that would be preselected. */
+  let askFirst = false;
   /** Orca's native agent picker is offered, and the send sheet has no agent chosen yet (so Send asks first). */
   let pickFirst = false;
   /** The send sheet's own pick, read when the list is refreshed: a running agent or a single one counts as chosen. */
-  /** The person picked "Choose in the next step" on purpose: the menu then keeps its check there instead of on the agent that would be preselected. */
-  let askFirst = false;
   let sheetPicks = false;
 
   interface PopupEntry {
@@ -3591,10 +3594,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (!chosenAgent || !model || model.options.some((option) => option.terminalId === chosenAgent)) return;
     chosenAgent = null;
     chosenName = null;
+    askFirst = false;
     renderSide();
   }
 
-    askFirst = false;
   /** The agents the send sheet would list, so the person can pick one before pressing Send. */
   async function toggleSendMenu(): Promise<void> {
     if (popup?.anchor === sendCaret) return closePopup();
@@ -3618,20 +3621,20 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       checked: current === option.terminalId,
       onPick() {
         chosenAgent = option.terminalId;
+        askFirst = false;
         chosenName = found ? pickedName(model!, found.rows, option.terminalId) : null;
         renderSide();
       },
-        askFirst = false;
     });
     entries.push(null, {
       label: t("sendMenuSheet"),
       checked: current === null,
       onPick() {
         chosenAgent = null;
+        askFirst = true;
         chosenName = null;
         renderSide();
       },
-        askFirst = true;
     });
     openPopup(sendCaret, entries, true);
   }
@@ -4060,10 +4063,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     design = null;
     chosenAgent = null;
     chosenName = null;
+    askFirst = false;
     comments = [];
     unseen.clear();
     resetNews();
-    askFirst = false;
     rounds = null;
     roundsFailed = false;
     roundsKey = "";
@@ -4699,6 +4702,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       resizeObserver.disconnect();
       for (const board of boards.values()) stopStall(board);
       if (unmountTimer) clearTimeout(unmountTimer);
+      if (openFitTimer) clearTimeout(openFitTimer);
       win.removeEventListener("message", onMessage);
       doc.removeEventListener("pointerdown", closeMenuOutside, true);
       win.removeEventListener("blur", closeMenu);
@@ -4707,4 +4711,3 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     },
   };
 }
-      if (openFitTimer) clearTimeout(openFitTimer);
