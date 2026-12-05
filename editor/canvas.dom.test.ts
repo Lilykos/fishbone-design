@@ -2,7 +2,8 @@
 // The artboard pages themselves (the iframes) do not run here; messages from them are posted by hand.
 import { Window } from 'happy-dom'
 import { assert, afterEach, test } from 'orca/testing'
-import { cancelled } from './api.ts'
+import { cancelled, createApi } from './api.ts'
+import { saveZip } from './files.ts'
 import { newDesignTarget, openSendSheet } from './send-sheet.ts'
 import { workspaceLabel } from '../shared/workspace-label.ts'
 import { paintSkeleton } from './skeleton.ts'
@@ -1071,6 +1072,25 @@ test('the Send menu closes on Escape and the More menu offers the design actions
   assert.deepEqual(c.$$('.dc-popup .dc-menu-pick').map((b) => b.textContent!.trim()), ['Rename', 'Export', 'Import design…', 'New design', 'Layout guides (Shift+G)', 'Delete'])
   click(c.$$('.dc-popup .dc-menu-pick')[4]!)
   assert.equal(c.byName('Layout guides (Shift+G)').getAttribute('aria-pressed'), 'true')
+})
+
+test('Export: a Save As the person cancels says nothing, one that saved says Exported (review U4)', async () => {
+  const c = await mount()
+  let answer: 'saved' | 'cancelled' = 'cancelled'
+  const files = { async saveAs() { return { status: answer } } }
+  // The real api and the real save step; only the worker's answer and Orca's dialog are stand-ins.
+  const request = async (name: string) => (name === 'dc.export' ? { chunk: btoa('zip'), offset: 3, done: true, fileName: 'landing.zip' } : {})
+  c.fake.api.exportDesign = createApi('w1', request as never, { currentSlug: () => 'landing', saveFile: (name, bytes) => saveZip(files, name, bytes) }).exportDesign
+  const exportIt = async () => {
+    click(c.byName('More'))
+    click(c.$$('.dc-popup .dc-menu-pick').find((b) => b.textContent!.trim() === 'Export')!)
+    await c.settle(40)
+  }
+  await exportIt()
+  assert.equal(c.$('.dc-toast'), null, 'cancelled: no toast, neither Exported nor an error')
+  answer = 'saved'
+  await exportIt()
+  assert.equal(c.$('.dc-toast')!.textContent!.trim(), 'Exported landing.zip')
 })
 
 test('with no designs the empty canvas shows the three steps and both ways in, with the dock dimmed', async () => {

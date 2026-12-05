@@ -8,7 +8,7 @@ import { sendIntentSlug } from "./handoff";
 import { newDesignTarget, openSendSheet, RESUME, sheetModel } from "./send-sheet";
 import { pinColor, readSettings } from "../shared/settings";
 import { type AgentStatus, mountCanvas } from "./canvas";
-import { pickZip } from "./files";
+import { pickZip, saveZip } from "./files";
 import { paintSkeleton } from "./skeleton";
 import { t } from "./i18n";
 import type { ThemeColors } from "./styles";
@@ -169,9 +169,8 @@ async function boot(): Promise<void> {
         } : {}),
       });
     },
-    async saveFile(fileName, bytes) {
-      await orca.files?.saveAs({ suggestedName: fileName, mimeType: "application/zip", data: bytes.slice().buffer });
-    },
+    // A Save As the person cancels throws cancelled(): no "Exported", and no error either.
+    saveFile: (fileName, bytes) => saveZip(orca.files, fileName, bytes),
     pickZip,
   });
 
