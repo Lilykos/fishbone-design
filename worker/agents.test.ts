@@ -2,6 +2,9 @@ import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { makeRoot, workspaces } from '../tests/helpers.ts'
+import { execFileSync } from 'node:child_process'
+import { commentsPrompt } from '../shared/prompts.ts'
+import { addComment, deleteComment, initCanvas } from './store.ts'
 import * as main from './index.ts'
 import { launch, pickTarget, pointerLine, start, typing, writeRequest } from './agents.ts'
 import { resetWorkspaceCache } from './workspace.ts'
@@ -364,4 +367,58 @@ test('two requests written in the same moment get their own files and keep their
   assert.deepEqual(rels.map((rel) => readFileSync(path.join(root, rel), 'utf8')).sort(), ['first\n', 'second\n', 'third\n'])
   assert.ok(rels.includes('fishbone-design/minimal/.requests/20261125-090807-fix.md'))
   for (const rel of rels) assert.match(path.basename(rel), /^20261125-090807-fix(-\d+)?\.md$/)
+})
+
+// ---- A request resolves the comments it sent, not whichever comment has that number now (review C7) ----
+
+const pin = { artboardId: 'a', dcId: 'title', path: 'h1', tag: 'h1', text: 'T', html: '<h1>', rect: { x: 0, y: 0, width: 1, height: 1 } }
+const cli = (root: string, args: string[]) => {
+  try {
+    execFileSync(process.execPath, [path.resolve('assets/dc.mjs'), ...args], { cwd: root, encoding: 'utf8' })
+    return 0
+  } catch (error: any) {
+    return error.status as number
+  }
+}
+const commentsOf = (root: string) => JSON.parse(readFileSync(path.join(root, 'fishbone-design/minimal/comments.json'), 'utf8')).comments as any[]
+
+async function sendComments(root: string, numbers: number[]) {
+  const manifest = JSON.parse(readFileSync(path.join(root, 'fishbone-design/minimal/design.json'), 'utf8'))
+  const sent = commentsOf(root).filter((c) => numbers.includes(c.number))
+  const { worker } = await boot(root, { 'agents.list': listed([row({ terminalId: 'term-9' })]) })
+  await worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: commentsPrompt('minimal', manifest, sent) })
+  await worker.deactivate()
+}
+
+test('resolving a pin number from an old request never resolves a newer comment that took the number', async () => {
+  const root = makeRoot(['minimal'])
+  await initCanvas(root)
+  const old = await addComment(root, 'minimal', 'Make it blue', pin, 1)
+  assert.equal(old.number, 1)
+  await sendComments(root, [1])
+  await deleteComment(root, 'minimal', old.id)
+  const fresh = await addComment(root, 'minimal', 'Not sent yet', pin, 2)
+  assert.equal(fresh.number, 1, 'the pin number is reused, as the canvas numbers pins')
+  assert.equal(cli(root, ['resolve', 'minimal', '1', 'Made it blue']), 2)
+  assert.equal(commentsOf(root).find((c) => c.id === fresh.id).status, 'pending')
+})
+
+test('a pin number from a request resolves the comment that request sent', async () => {
+  const root = makeRoot(['minimal'])
+  await initCanvas(root)
+  const one = await addComment(root, 'minimal', 'First', pin, 1)
+  const two = await addComment(root, 'minimal', 'Second', pin, 2)
+  await sendComments(root, [1, 2])
+  assert.equal(cli(root, ['resolve', 'minimal', '2', 'Done two', '#1', 'Done one']), 0)
+  const after = commentsOf(root)
+  assert.equal(after.find((c) => c.id === one.id).resolution, 'Done one')
+  assert.equal(after.find((c) => c.id === two.id).resolution, 'Done two')
+})
+
+test('a pin number no request sent still resolves the comment with that number', async () => {
+  const root = makeRoot(['minimal'])
+  await initCanvas(root)
+  const one = await addComment(root, 'minimal', 'Found by reading', pin, 1)
+  assert.equal(cli(root, ['resolve', 'minimal', '1', 'Done']), 0)
+  assert.equal(commentsOf(root).find((c) => c.id === one.id).status, 'resolved')
 })

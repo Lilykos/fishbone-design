@@ -21,6 +21,7 @@ import {
   manifestSchema,
   type MoveStyle,
   README_FILE,
+  REQUESTS_DIR,
   slugSchema,
   type TextTarget,
   TRASH_DIR,
@@ -420,6 +421,60 @@ export function markSent(root: string, slug: string, ids: readonly string[], now
   }));
 }
 
+// ---- Which comment a request sent -------------------------------------------------------------
+// Pin numbers can come back (a design whose last comment was deleted starts again at 1), and an agent
+// resolves by the number it was sent. So each comments request keeps, next to it in .requests/, the id
+// each number had when it was sent (<request>.ids.json), and a number is resolved to that id.
+
+const SENT_IDS_SUFFIX = ".ids.json";
+
+/** The record kept beside a request file (`requestFile` is its path) of the comment ids it sent. */
+export function sentIdsFile(requestFile: string): string {
+  return requestFile.replace(/\.md$/, SENT_IDS_SUFFIX);
+}
+
+/**
+ * Records the id of each comment a comments request names ("#3 on …", as formatComment writes it).
+ * Called after the request file is written and before the agent is pointed at it.
+ */
+export async function recordSentIds(root: string, slug: string, requestFile: string, text: string): Promise<void> {
+  const numbers = new Set([...text.matchAll(/^#(\d+) on /gm)].map((match) => Number(match[1])));
+  if (numbers.size === 0) return;
+  const comments = (await readComments(root, slug)).comments;
+  const ids = Object.fromEntries(comments.filter((comment) => numbers.has(comment.number)).map((comment) => [String(comment.number), comment.id]));
+  const file = sentIdsFile(requestFile);
+  await assertInsideDesign(root, path.dirname(file));
+  await writeFileAtomic(file, `${JSON.stringify({ version: 1, comments: ids }, null, 2)}\n`);
+}
+
+/** Each pin number to the id it had in the latest request that sent it. */
+async function sentIds(root: string, slug: string): Promise<Map<number, string>> {
+  const dir = await inDesign(root, slug, REQUESTS_DIR);
+  const names = (await readdir(dir).catch(() => [] as string[])).filter((name) => name.endsWith(SENT_IDS_SUFFIX));
+  // <stamp>-<kind>[-n].ids.json: by time, then by the -n a request in the same second got.
+  const order = (name: string): [string, number] => {
+    const stem = name.slice(0, -SENT_IDS_SUFFIX.length);
+    const n = /-(\d+)$/.exec(stem.slice(15));
+    return [stem.slice(0, 15), n ? Number(n[1]) : 1];
+  };
+  names.sort((a, b) => {
+    const [ta, na] = order(a);
+    const [tb, nb] = order(b);
+    return ta < tb ? -1 : ta > tb ? 1 : na - nb;
+  });
+  const ids = new Map<number, string>();
+  for (const name of names) {
+    try {
+      await assertInsideDesign(root, path.join(dir, name));
+      const parsed = JSON.parse(await readFile(path.join(dir, name), "utf8")) as { comments?: Record<string, unknown> };
+      for (const [number, id] of Object.entries(parsed.comments ?? {})) if (typeof id === "string" && /^\d+$/.test(number)) ids.set(Number(number), id);
+    } catch {
+      // An unreadable record is skipped; its numbers resolve as numbers.
+    }
+  }
+  return ids;
+}
+
 export interface Resolution {
   resolved: number[];
   unknown: string[];
@@ -432,21 +487,26 @@ export interface ResolveRequest {
   note?: string;
 }
 
-/** Marks comments resolved, each with its own note. */
-export function resolveComments(
+/**
+ * Marks comments resolved, each with its own note. A pin number that a request sent resolves the comment
+ * that request sent (by its id), and nothing when that comment is gone; a number no request sent resolves
+ * the comment with that number now.
+ */
+export async function resolveComments(
   root: string,
   slug: string,
   requests: readonly ResolveRequest[],
   now: number,
 ): Promise<Resolution> {
+  const sent = await sentIds(root, slug);
   return updateComments(root, slug, (file) => {
     const resolved: number[] = [];
     const unknown: string[] = [];
     const comments = [...file.comments];
     for (const { comment: ref, note } of requests) {
-      const index = comments.findIndex((comment) =>
-        typeof ref === "number" ? comment.number === ref : comment.id === ref || `#${comment.number}` === ref,
-      );
+      const number = typeof ref === "number" ? ref : /^#\d+$/.test(ref) ? Number(ref.slice(1)) : null;
+      const id = number === null ? ref : sent.get(number);
+      const index = comments.findIndex((comment) => (id !== undefined ? comment.id === id : comment.number === number));
       const current = comments[index];
       if (!current) {
         unknown.push(String(ref));

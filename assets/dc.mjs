@@ -8926,6 +8926,7 @@ function isOpen(comment) {
   return comment.status !== "resolved";
 }
 var CANVAS_ENTRY = "canvas.design.json";
+var REQUESTS_DIR = ".requests";
 var CLI_FILE = ".canvas/dc.mjs";
 
 // shared/prompts.ts
@@ -9531,15 +9532,41 @@ function updateComments(root, slug, change) {
     return result;
   });
 }
-function resolveComments(root, slug, requests, now) {
+var SENT_IDS_SUFFIX = ".ids.json";
+async function sentIds(root, slug) {
+  const dir = await inDesign(root, slug, REQUESTS_DIR);
+  const names = (await readdir(dir).catch(() => [])).filter((name) => name.endsWith(SENT_IDS_SUFFIX));
+  const order = (name) => {
+    const stem = name.slice(0, -SENT_IDS_SUFFIX.length);
+    const n = /-(\d+)$/.exec(stem.slice(15));
+    return [stem.slice(0, 15), n ? Number(n[1]) : 1];
+  };
+  names.sort((a, b2) => {
+    const [ta2, na2] = order(a);
+    const [tb, nb] = order(b2);
+    return ta2 < tb ? -1 : ta2 > tb ? 1 : na2 - nb;
+  });
+  const ids = /* @__PURE__ */ new Map();
+  for (const name of names) {
+    try {
+      await assertInsideDesign(root, path3.join(dir, name));
+      const parsed = JSON.parse(await readFile2(path3.join(dir, name), "utf8"));
+      for (const [number, id2] of Object.entries(parsed.comments ?? {})) if (typeof id2 === "string" && /^\d+$/.test(number)) ids.set(Number(number), id2);
+    } catch {
+    }
+  }
+  return ids;
+}
+async function resolveComments(root, slug, requests, now) {
+  const sent = await sentIds(root, slug);
   return updateComments(root, slug, (file) => {
     const resolved = [];
     const unknown = [];
     const comments = [...file.comments];
     for (const { comment: ref, note } of requests) {
-      const index = comments.findIndex(
-        (comment) => typeof ref === "number" ? comment.number === ref : comment.id === ref || `#${comment.number}` === ref
-      );
+      const number = typeof ref === "number" ? ref : /^#\d+$/.test(ref) ? Number(ref.slice(1)) : null;
+      const id2 = number === null ? ref : sent.get(number);
+      const index = comments.findIndex((comment) => id2 !== void 0 ? comment.id === id2 : comment.number === number);
       const current = comments[index];
       if (!current) {
         unknown.push(String(ref));

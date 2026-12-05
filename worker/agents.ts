@@ -120,8 +120,10 @@ export interface Pointer {
 
 async function prepare(place: Place, slug: string | null, kind: RequestKind, text: string, now: number): Promise<Pointer> {
   const request = await writeRequest(place.root, slug, kind, localize(place, text), now);
-  const path = forAgent(place, request);
-  return { request, path, line: pointerLine(path) };
+  // The comment ids it sends, so the agent's "resolve <slug> 3" resolves the #3 it was sent.
+  if (slug && kind === "comments") await store.recordSentIds(place.root, slug, path.join(place.root, request), text);
+  const shown = forAgent(place, request);
+  return { request, path: shown, line: pointerLine(shown) };
 }
 
 const RECORD_WAIT_MS = 30_000;
