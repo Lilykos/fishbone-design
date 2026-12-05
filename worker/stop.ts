@@ -4,8 +4,10 @@
 // reaches the focused workspace's terminals, so when the agent is in another workspace that one is focused first
 // (terminal.focus) and the Escape goes once Orca reports it focused. Never Ctrl+C: in Claude Code it
 // clears the input and a second one quits. Only terminals this worker started (owned.ts) and agents whose key is known.
-import { summarizeAgents } from "../shared/inbox";
+import { agentStateOf, summarizeAgents } from "../shared/inbox";
 import type { AgentRow } from "../shared/protocol";
+import { parseRecorded } from "./agents";
+import type { Run } from "./focus";
 import { isOwned, ownedReady } from "./owned";
 import type { HostCaller } from "./workspace";
 
@@ -18,6 +20,28 @@ const ESCAPE_AGENTS = new Set(["claude", "codex"]);
 export function canStop(host: HostCaller, terminalId: string | null, agent: string | null): boolean {
   if (!isOwned(terminalId)) return false;
   return host.has?.(INTERRUPT_METHOD) === true || (!!agent && ESCAPE_AGENTS.has(agent));
+}
+
+/**
+ * The agent Stop is for: the one on the design being drawn, or on the last request when nothing is drawn yet.
+ * Known from the terminal the worker last sent a request to (`run`), else from the session recorded as the
+ * design's author. null when neither names an agent that is working now, so Stop is not offered.
+ */
+export function stopTarget(
+  rows: readonly AgentRow[],
+  now: number,
+  drawing: { slug: string; mode: "creating" | "revising" } | null,
+  run: Run | null,
+  recorded: Readonly<Record<string, string>>,
+): AgentRow | null {
+  const working = (match: (row: AgentRow) => boolean) =>
+    rows.find((row) => row.agent !== null && row.terminalId !== null && match(row) && agentStateOf(row, now) === "working") ?? null;
+  const byRun = run ? working((row) => row.terminalId === run.terminalId) : null;
+  if (!drawing) return byRun;
+  // A brief's agent is the one making a new design.
+  if (byRun && (run!.slug === drawing.slug || (run!.slug === null && drawing.mode === "creating"))) return byRun;
+  const author = parseRecorded(recorded[drawing.slug] ?? null);
+  return author ? working((row) => row.sessionId === author.sessionId) : null;
 }
 
 /** Whether the focused workspace lists `terminalId` among its terminals; null when Orca will not say. */

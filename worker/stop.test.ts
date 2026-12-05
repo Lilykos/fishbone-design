@@ -1,5 +1,7 @@
 // Stop: only offered when Orca has agent.interrupt and the agent runs in a terminal this worker started.
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
+import { writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { initCanvas } from './store.ts'
 import { makeRoot, workspaces } from '../tests/helpers.ts'
 import * as main from './index.ts'
@@ -104,9 +106,12 @@ test('the status the worker pushes says canStop is true for an owned Claude on a
       'agents.list': { agents: [{ terminalId: 'ours', title: 'Claude', agent: 'claude', state: 'working', stateStartedAt: Date.now() - 1000, sessionId: 's1', task: null }] },
       'notifications.show': { shown: true },
       'statusBar.update': {},
+      'terminal.sendText': { accepted: true },
     },
   })
   const worker = await mountWorker(main, { host })
+  // Stop is for the agent the design was sent to.
+  await worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'Fix it', terminalId: 'ours' })
   await worker.emit('agent.status.changed', { workspaceId: 'w1', workspaceListId: 'w1', paneKey: 'p1', state: 'working', receivedAt: Date.now(), terminalId: 'ours' })
   const pushed = worker.posts.filter((p) => p.event === 'dc.status')
   assert.equal((pushed.at(-1)!.payload as any).status.canStop, true)
@@ -205,10 +210,88 @@ test('dc.stop names the workspace to open when Stop is blocked', async () => {
     },
   })
   const worker = await mountWorker(main, { host })
+  await worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'Fix it', terminalId: 'ours' })
   const answer = await worker.request('dc.stop', { ws: 'w1' })
   assert.equal(answer.stopped, false)
   assert.equal(answer.blocked, true)
   assert.equal(typeof answer.workspace, 'string')
-  assert.equal(host.callsOf('terminal.sendText').length, 0)
+  assert.equal((host.callsOf('terminal.sendText') as any[]).filter((call) => call.text === '\u001b').length, 0)
+  await worker.deactivate()
+})
+
+// ---- Stop is for the agent on the design, not the workspace's most urgent one (review U2) ----
+
+/** A worker whose workspace lists `rows` (each owned), with terminal.sendText recorded. */
+async function stopWorker(rows: Array<{ terminalId: string; agent: string; state: string; sessionId: string }>) {
+  resetWorkspaceCache()
+  const root = makeRoot(['minimal'])
+  await initCanvas(root)
+  let listed = rows.map((r) => ({ ...r, title: r.agent, stateStartedAt: Date.now() - 1000, task: null }))
+  const owned = Object.fromEntries(rows.map((r) => [r.terminalId, { ws: 'w1', at: Date.now() }]))
+  const host = mockHost({
+    storage: { owned } as never,
+    results: {
+      ...workspaces({ w1: root }),
+      'workspace.readContext': { workspaceId: 'w1', branch: 'main', displayName: 'x', terminals: rows.map((r) => ({ id: r.terminalId })) },
+      'agents.list': () => ({ agents: listed }),
+      'terminal.sendText': { accepted: true },
+      'notifications.show': { shown: true },
+      'statusBar.update': {},
+    },
+  })
+  const worker = await mountWorker(main, { host })
+  const setState = (terminalId: string, state: string) => { listed = listed.map((r) => (r.terminalId === terminalId ? { ...r, state } : r)) }
+  return { root, host, worker, setState }
+}
+
+const escapes = (host: any) => (host.callsOf('terminal.sendText') as any[]).filter((call) => call.text === '\u001b').map((call) => call.terminalId)
+
+test('Stop goes to the agent the design was sent to, even when another agent waits for an answer', async () => {
+  const { host, worker, setState } = await stopWorker([
+    { terminalId: 'codex', agent: 'codex', state: 'waiting', sessionId: 'sx' },
+    { terminalId: 'claude', agent: 'claude', state: 'done', sessionId: 'sc' },
+  ])
+  await worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'Fix it', terminalId: 'claude' })
+  setState('claude', 'working')
+  const status = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(status.canStop, true)
+  assert.deepEqual(await worker.request('dc.stop', { ws: 'w1' }), { stopped: true })
+  assert.deepEqual(escapes(host), ['claude'])
+  await worker.deactivate()
+})
+
+test('with two agents working, Stop goes to the one the design was sent to', async () => {
+  const { host, worker, setState } = await stopWorker([
+    { terminalId: 'a', agent: 'claude', state: 'working', sessionId: 'sa' },
+    { terminalId: 'b', agent: 'claude', state: 'done', sessionId: 'sb' },
+  ])
+  await worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'Fix it', terminalId: 'b' })
+  setState('b', 'working')
+  assert.deepEqual(await worker.request('dc.stop', { ws: 'w1' }), { stopped: true })
+  assert.deepEqual(escapes(host), ['b'])
+  await worker.deactivate()
+})
+
+test('Stop is for the session recorded as the design\'s author when the worker sent it nothing', async () => {
+  const { root, host, worker } = await stopWorker([
+    { terminalId: 'a', agent: 'claude', state: 'working', sessionId: 'sa' },
+    { terminalId: 'b', agent: 'claude', state: 'working', sessionId: 'sb' },
+  ])
+  writeFileSync(path.join(root, 'fishbone-design/canvas.design.json'), JSON.stringify({ version: 1, id: 'x', agents: { minimal: 'claude:sb' } }))
+  writeFileSync(path.join(root, 'fishbone-design/minimal/a.html'), '<h1 data-dc-id="title">Changed by the agent</h1>')
+  const status = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(status.drawing?.slug, 'minimal')
+  assert.equal(status.canStop, true)
+  assert.deepEqual(await worker.request('dc.stop', { ws: 'w1' }), { stopped: true })
+  assert.deepEqual(escapes(host), ['b'])
+  await worker.deactivate()
+})
+
+test('when the agent on the design is not known, Stop is not offered and sends nothing', async () => {
+  const { host, worker } = await stopWorker([{ terminalId: 'a', agent: 'claude', state: 'working', sessionId: 'sa' }])
+  const status = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(status.canStop, false)
+  await assert.rejects(worker.request('dc.stop', { ws: 'w1' }), (e: any) => /\[agent_stop\]/.test(e.message))
+  assert.deepEqual(escapes(host), [])
   await worker.deactivate()
 })

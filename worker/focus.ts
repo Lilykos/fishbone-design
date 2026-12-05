@@ -17,6 +17,7 @@ export function bindFocus(storage: OwnedStorage | null): void {
   memory.clear();
   createdMemory.clear();
   briefMemory.clear();
+  runMemory.clear();
 }
 
 export function noteWork(ws: string, slug: string, now = Date.now()): void {
@@ -117,11 +118,41 @@ async function addBriefKnown(ws: string, slug: string): Promise<void> {
   void store?.set(`brief:${ws}`, brief as never).catch(() => {});
 }
 
+// The terminal the worker last handed a request to in a workspace, and the design it was about (null for a brief):
+// Stop is for that agent while it works, not for whichever agent of the workspace needs the person most. Kept in
+// storage (key `run:<ws>`) so a restart doesn't forget it.
+export interface Run {
+  terminalId: string;
+  slug: string | null;
+  at: number;
+}
+const runMemory = new Map<string, Run | null>();
+
+export function noteRun(ws: string, terminalId: string, slug: string | null, now = Date.now()): void {
+  const run = { terminalId, slug, at: now };
+  runMemory.set(ws, run);
+  void store?.set(`run:${ws}`, run as never).catch(() => {});
+}
+
+export async function lastRun(ws: string): Promise<Run | null> {
+  let run = runMemory.get(ws);
+  if (run === undefined) {
+    const stored = (await store?.get(`run:${ws}`).catch(() => null)) as Partial<Run> | null | undefined;
+    run = stored && typeof stored.terminalId === "string" && typeof stored.at === "number" && (stored.slug === null || typeof stored.slug === "string")
+      ? { terminalId: stored.terminalId, slug: stored.slug, at: stored.at }
+      : null;
+    runMemory.set(ws, run);
+  }
+  return run;
+}
+
 /** A workspace that no longer exists keeps nothing. */
 export function forgetWorkspace(ws: string): void {
   memory.delete(ws);
   createdMemory.delete(ws);
   briefMemory.delete(ws);
+  runMemory.delete(ws);
+  void store?.set(`run:${ws}`, null as never).catch(() => {});
   void store?.set(`focus:${ws}`, null as never).catch(() => {});
   void store?.set(`created:${ws}`, null as never).catch(() => {});
   void store?.set(`brief:${ws}`, null as never).catch(() => {});

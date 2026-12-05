@@ -10,7 +10,7 @@ import * as store from "./store";
 import { watchRoot } from "./watch";
 import { assertInsideDesign, designRoot } from "./paths";
 import type { HostCaller } from "./workspace";
-import { clearWork, dropCreated, noteBrief, noteWork } from "./focus";
+import { clearWork, dropCreated, noteBrief, noteRun, noteWork } from "./focus";
 import { isOwned, markOwned, ownedReady } from "./owned";
 
 export type Target = { kind: "one"; row: AgentRow } | { kind: "choose"; rows: AgentRow[] } | { kind: "none" };
@@ -314,6 +314,7 @@ export async function send(host: HostCaller, input: SendInput, now = Date.now())
     await noteBrief(input.workspaceId, await store.listSlugs(input.root), now);
   }
   await deliver(host, terminalId!, pointer, resumed);
+  noteRun(input.workspaceId, terminalId!, input.slug, now);
   return { terminalId: terminalId!, request: pointer.request };
 }
 
@@ -332,6 +333,7 @@ export async function launch(
     prepare({ root: input.root, cwd: input.cwd ?? input.root }, input.slug, input.kind, input.text, now),
   );
   if (!result.cancelled) {
+    noteRun(input.workspaceId, result.terminalId, input.slug, now);
     noteWork(input.workspaceId, input.slug, now);
     await dropCreated(input.workspaceId, input.slug);
   }
@@ -357,6 +359,7 @@ export async function start(
   });
   if (result.cancelled) return result;
   const { terminalId } = result;
+  noteRun(input.workspaceId, terminalId, null, now);
   const stop = watchRoot(input.root, () => {
     void (async () => {
       const fresh = (await store.listSlugs(input.root)).filter((slug) => !known.has(slug));
