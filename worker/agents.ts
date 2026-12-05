@@ -1,7 +1,8 @@
 // Talks to the agents in a workspace. A prompt is written to a request file and the agent gets one
 // line pointing at it: multi-line text typed into an agent's terminal is unreliable, and the file
 // keeps a record of what was asked.
-import { mkdir } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { link, mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { CLI_FILE, DESIGN_DIR, REQUESTS_DIR } from "../shared/design";
 import type { AgentRow, LaunchChoice, LaunchResult, RequestKind } from "../shared/protocol";
@@ -57,10 +58,22 @@ export async function writeRequest(root: string, slug: string | null, kind: Requ
   // The request history is a record, not something to commit by default. A .gitignore the person edited stays.
   const ignore = path.join(folder, ".gitignore");
   if (!(await exists(ignore))) await store.writeFileAtomic(ignore, "*\n");
-  let rel = path.join(dir, `${stamp(now)}-${kind}.md`);
-  for (let n = 2; await exists(path.join(root, rel)); n++) rel = path.join(dir, `${stamp(now)}-${kind}-${n}.md`);
-  await store.writeFileAtomic(path.join(root, rel), text.endsWith("\n") ? text : `${text}\n`);
-  return rel.split(path.sep).join("/");
+  // The name is claimed with an exclusive link, so two requests in the same second never share a file.
+  const temporary = path.join(folder, `.${randomBytes(6).toString("hex")}.tmp`);
+  await writeFile(temporary, text.endsWith("\n") ? text : `${text}\n`, "utf8");
+  try {
+    for (let n = 1; ; n++) {
+      const rel = path.join(dir, `${stamp(now)}-${kind}${n === 1 ? "" : `-${n}`}.md`);
+      try {
+        await link(temporary, path.join(root, rel));
+        return rel.split(path.sep).join("/");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+    }
+  } finally {
+    await rm(temporary, { force: true });
+  }
 }
 
 async function exists(file: string): Promise<boolean> {

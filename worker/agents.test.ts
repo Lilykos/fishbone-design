@@ -355,3 +355,13 @@ test('a brief the started agent never accepts fails the start and keeps the requ
     await worker.deactivate()
   } finally { restoreTyping() }
 })
+
+test('two requests written in the same moment get their own files and keep their own text (review C5)', async () => {
+  const root = makeRoot(['minimal'])
+  const at = Date.UTC(2026, 10, 25, 9, 8, 7, 500)
+  const rels = await Promise.all(['first', 'second', 'third'].map((text) => writeRequest(root, 'minimal', 'fix', text, at)))
+  assert.equal(new Set(rels).size, 3)
+  assert.deepEqual(rels.map((rel) => readFileSync(path.join(root, rel), 'utf8')).sort(), ['first\n', 'second\n', 'third\n'])
+  assert.ok(rels.includes('fishbone-design/minimal/.requests/20261125-090807-fix.md'))
+  for (const rel of rels) assert.match(path.basename(rel), /^20261125-090807-fix(-\d+)?\.md$/)
+})
