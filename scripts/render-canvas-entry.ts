@@ -1,0 +1,128 @@
+// A browser render of the real canvas over a fake design, for looking at the family look (scripts/render-canvas.mjs bundles
+// this and screenshots it in headless Chrome). Not shipped: the plugin's editor entry is editor/main.ts.
+import { mountCanvas } from "../editor/canvas";
+import { t } from "../editor/i18n";
+import { openSendSheet } from "../editor/send-sheet";
+import { makeFake, makeComment } from "../editor/test-dom";
+import type { ThemeColors } from "../editor/styles";
+
+// Orca 1.4.287's default light theme, and the owner's coloured dark theme (see panel/contrast.test.ts).
+const PALETTES = {
+  light: { bg: "#ffffff", card: "#ffffff", muted: "#f5f5f5", fg: "#0a0a0a", mutedFg: "#696969", border: "#e5e5e5", primary: "#171717", primaryFg: "#fafafa", ring: "#a1a1a1", destructive: "#e40014" },
+  dark: { bg: "#282a36", card: "#343746", muted: "#343746", fg: "#f8f8f2", mutedFg: "#a9abc0", border: "#44475a", primary: "#bd93f9", primaryFg: "#282a36", ring: "#6272a4", destructive: "#e5484d" },
+} as const;
+
+const params = new URLSearchParams(location.hash.slice(1));
+const theme = (params.get("theme") ?? "dark") as keyof typeof PALETTES;
+const scene = params.get("scene") ?? "wide";
+const p = PALETTES[theme];
+const rootStyle = document.documentElement.style;
+for (const [name, value] of Object.entries({
+  "--orca-background": p.bg, "--orca-card": p.card, "--orca-muted": p.muted, "--orca-foreground": p.fg, "--orca-muted-foreground": p.mutedFg,
+  "--orca-border": p.border, "--orca-primary": p.primary, "--orca-primary-foreground": p.primaryFg, "--orca-ring": p.ring, "--orca-destructive": p.destructive,
+})) rootStyle.setProperty(name, value);
+if (theme === "dark") document.documentElement.classList.add("dark");
+document.body.style.cssText = `margin:0;height:100vh;position:relative;overflow:hidden;background:${p.bg};font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif`;
+const colors: ThemeColors = {
+  surface0: p.bg, surface1: p.card, surface2: p.muted, border: p.border, foreground: p.fg, foregroundMuted: p.mutedFg, accent: p.primary, accentForeground: p.primaryFg,
+  statusSuccess: "#30a46c", statusWarning: "#e2a336", statusInfo: theme === "dark" ? "#60a5fa" : "#3b82f6", statusDanger: p.destructive,
+};
+
+// The Quiet Leaf pages: flat shapes in the mockups' colours.
+const box = (l: number, tp: number, w: number, h: number, c: string, r = 0) => `<i style="position:absolute;left:${l}%;top:${tp}%;width:${w}%;height:${h}%;background:${c};border-radius:${r}px"></i>`;
+const page = (body: string, bg = "#f3ede1") => `<body style="margin:0;background:${bg};height:100vh;position:relative;overflow:hidden">${body}</body>`;
+const GREEN = "#2f4a37", INK = "#2b2b26";
+const desktop = page(box(5, 5, 12, 3, GREEN, 1) + box(76, 4, 18, 5, GREEN, 3) + box(6, 16, 42, 6, INK, 1) + box(6, 24, 34, 6, INK, 1) + box(6, 33, 38, 2, "#8a857a", 1) + box(6, 40, 14, 5, GREEN, 3) + box(60, 12, 30, 30, "#9fbf9a", 999) + box(0, 52, 100, 26, GREEN) + box(8, 60, 26, 3, "#f3ede1", 1) + box(10, 84, 80, 8, "#fbf8f1", 3));
+const pricing = page(box(30, 6, 40, 6, INK, 1) + box(36, 15, 28, 2, "#8a857a", 1) + box(8, 26, 26, 54, "#fbf8f1", 3) + box(37, 22, 26, 62, GREEN, 3) + box(66, 26, 26, 54, "#fbf8f1", 3));
+const tablet = page(box(6, 2, 20, 2, GREEN, 1) + box(8, 8, 60, 3, INK, 1) + box(8, 13, 48, 3, INK, 1) + box(8, 40, 84, 7, "#fbf8f1", 3) + box(0, 63, 100, 14, GREEN) + box(8, 82, 84, 6, GREEN, 3));
+const mobile = page(box(8, 4, 60, 4, INK, 1) + box(8, 14, 84, 14, "#9fbf9a", 6) + box(8, 40, 84, 9, "#fbf8f1", 3) + box(0, 70, 100, 18, GREEN));
+const board = (id: string, title: string, width: number, height: number, html: string) => ({ id, title, file: `${id}.html`, width, height, html, error: null, version: `v-${id}`, source: `s-${id}` });
+
+const at = (minutesAgo: number) => Date.now() - minutesAgo * 60_000;
+const anchor = (artboardId: string, text: string) => ({ artboardId, dcId: "x", path: "body > h1", tag: "h1", text, html: `<h1>${text}</h1>`, rect: { x: 40, y: 60, width: 200, height: 60 } });
+const sent = { ...makeComment(1, "resolved", "Make the headline a little larger and add a short line about free shipping under the buttons.", "home"), anchor: anchor("home", "Slow down. The kettle is on."), sentAt: at(34), resolvedAt: at(30), resolution: "Desktop headline enlarged from 72px to 84px, and added “Free shipping on every order” under the buttons." };
+const unsent = { ...makeComment(2, "pending", "Add a short line under each plan name saying who it is for.", "pricing"), anchor: anchor("pricing", "Choose your ritual") };
+const inflight = { ...makeComment(2, "sent", unsent.body, "pricing"), anchor: unsent.anchor, sentAt: at(5) };
+
+const revising = scene.includes("revising");
+const fake = makeFake({
+  slug: "quiet-leaf",
+  title: "Quiet Leaf landing page",
+  kind: "prototype",
+  artboards: [board("home", "Desktop", 1280, 1700, desktop), board("pricing", "Desktop, pricing variant", 1280, 1100, pricing), board("tablet", "Tablet", 768, 1500, tablet), board("mobile", "Mobile", 390, 1300, mobile)],
+  comments: [sent, revising ? inflight : unsent],
+  designs: [
+    { slug: "quiet-leaf", title: "Quiet Leaf landing page", kind: "prototype", artboards: 4, openComments: 1, error: null },
+    { slug: "savor", title: "Savor", kind: "prototype", artboards: 3, openComments: 0, error: null },
+    { slug: "emails", title: "Quiet Leaf emails", kind: "wireframe", artboards: 5, openComments: 0, error: null },
+  ],
+  rounds: {
+    notSent: revising ? [] : [unsent],
+    rounds: revising
+      ? [{ n: 1, sentAt: at(34), request: null, comments: [sent] }, { n: 2, sentAt: at(5), request: null, comments: [inflight] }]
+      : [{ n: 1, sentAt: at(34), request: null, comments: [sent] }],
+  },
+  openedState: { unsent: 0, resolved: 0, changedArtboards: scene.includes("changed") ? ["home", "mobile"] : [], isNew: false },
+});
+
+// Sends go through the real send sheet, as main.ts does, with a Claude session that drew the design and a Codex one.
+fake.api.sendToAgent = async (text, kind, onConfirm, summary, _terminalId, facts) => {
+  await openSendSheet({
+    host: document.querySelector(".dc-root") as HTMLElement, text, kind, ...(onConfirm ? { onConfirm } : {}), ...(summary ? { summary } : {}), ...(facts ? { facts } : {}),
+    rows: [{ terminalId: "t0330", title: "Claude", agent: "claude", state: "waiting", sessionId: "s1" }], preferred: "claude:s1", onSend: async () => {}, onLaunch: async () => {},
+  });
+};
+fake.api.sendAgents = async () => ({
+  rows: [
+    { terminalId: "t0330", title: "Claude", agent: "claude", state: "waiting", sessionId: "s1" },
+    { terminalId: "t0412", title: "Codex", agent: "codex", state: "waiting", sessionId: "s2" },
+  ],
+  preferred: "claude:s1", nativePicker: false,
+});
+
+const handle = mountCanvas({
+  host: document.body, t, api: fake.api, theme: colors, initialSlug: "quiet-leaf", onSlugChange: () => {}, initialSide: true, pollMs: 3_600_000,
+});
+handle.setWorkspaceStatus({
+  ws: "w", agent: { state: "idle", agent: "claude", name: "Claude", terminalId: "t1", since: at(30) }, drawing: null,
+  counts: { designs: 3, toSend: 1, needsYou: 1, working: 0 }, banner: { kind: "idle" } as never, designs: [],
+} as never);
+if (revising) {
+  handle.setAgentStatus("running", "Claude");
+  handle.setWorkspaceStatus({
+    ws: "w", agent: { state: "working", agent: "claude", name: "Claude", terminalId: "t1", since: at(5) },
+    drawing: { slug: "quiet-leaf", title: "Quiet Leaf landing page", mode: "revising", artboards: [], position: 2, total: 4, comments: { done: 2, total: 4 } },
+    counts: { designs: 3, toSend: 0, needsYou: 0, working: 1 }, banner: { kind: "working" } as never, designs: [],
+  } as never);
+}
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const root = () => document.querySelector(".dc-root") as HTMLElement;
+const click = (selector: string) => (document.querySelector(selector) as HTMLElement | null)?.click();
+const byLabel = (label: string) => [...document.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === label || b.textContent?.trim() === label) as HTMLElement | undefined;
+
+(async () => {
+  await wait(600);
+  for (const step of scene.split("+")) {
+    if (step === "more") byLabel("More")?.click();
+    else if (step === "picker") click(".dc-picker");
+    else if (step === "sendmenu") click('[data-testid="design-canvas-send-menu"]');
+    else if (step === "sheet") click('[data-testid="design-canvas-send"]');
+    else if (step === "zoommenu") click(".dc-zoom");
+    else if (step === "popover") {
+      // A new comment on the pricing page's heading, as a press in Comment mode would open it.
+      const frame = document.querySelector('[data-board="pricing"] iframe') as HTMLIFrameElement | null;
+      (document.querySelector('[data-tool="comment"]') as HTMLElement).click();
+      const picked = { dcId: "h", path: "body > h1", tag: "h1", text: "Heading", html: "<h1>Heading</h1>", rect: { x: 360, y: 40, width: 400, height: 60 } };
+      window.dispatchEvent(new MessageEvent("message", { data: { mark: "design-canvas/1", type: "pick", picked, viewport: picked.rect, crumbs: ["body", "h1"] }, source: frame?.contentWindow }));
+    } else if (step === "sendall") {
+      // Send for real through the sheet: the toast that follows says so.
+      click('[data-testid="design-canvas-send"]');
+      await wait(300);
+      click(".dc-sheet .dc-btn.dc-primary");
+    }
+    await wait(250);
+  }
+  void root();
+  document.title = "ready";
+})();

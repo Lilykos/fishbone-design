@@ -4,8 +4,8 @@ const en = {
   "loadingCanvas": "Opening canvas…",
   "commentMode": "Comment: click an element to leave a note",
   "sidePanel": "Side panel",
-  "zoomReset": "Zoom {{percent}}%, reset to 100%",
-  "zoom100": "Zoom to 100% (1)",
+  "zoomReset": "Zoom {{percent}}%, options",
+  "zoom100": "Zoom to 100%",
   "tweaksReset_one": "Reset {{count}} tweak",
   "tweaksReset_other": "Reset {{count}} tweaks",
   "tweakResetTo": "Reset to {{default}}",
@@ -394,6 +394,25 @@ const en = {
   "errTerminalNotAgent": "That terminal isn't running an agent. Pick another one.",
   "errLaunch": "{{reason}}Try another agent from the list.",
   "errTooLong": "That's too long: {{max}} characters at most.",
-  "errGeneric": "That didn't work. Try again."
+  "errGeneric": "That didn't work. Try again.",
+  // ---- The family look for the canvas (T04, T05): added together so they merge cleanly. ----
+  "designsHeading": "Designs",
+  "zoomMenuTip": "Zoom",
+  "zoomMenuIn": "Zoom in",
+  "zoomMenuOut": "Zoom out",
+  "zoomMenuFit": "Fit to window",
+  "sendMenuHeading": "Choose who gets this",
+  "factComments": "Comments",
+  "factDesign": "Design",
+  "factArtboard": "Artboard",
+  "factArtboards": "Artboards",
+  "factSent": "Sent",
+  "factDone": "Done",
+  "factResolved": "Resolved",
+  "factAgent": "Agent",
+  "factOf": "{{done}} of {{total}}",
+  "sentComments_one": "1 comment",
+  "sentComments_other": "{{count}} comments",
+  "roundRevising": "{{agent}} is revising"
 } as const;
 export default en;

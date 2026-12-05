@@ -149,6 +149,7 @@ async function boot(): Promise<void> {
         kind: req.kind,
         ...(onConfirm ? { onConfirm } : {}),
         ...(req.summary ? { summary: req.summary } : {}),
+        ...(req.facts ? { facts: req.facts } : {}),
         rows,
         preferred,
         defaultAgent: preferences.defaultAgent,
