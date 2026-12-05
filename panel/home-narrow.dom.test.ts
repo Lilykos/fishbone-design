@@ -17,6 +17,11 @@ test("a Needs-you row's button keeps its words and its name, and a narrow panel 
   assert.ok(/\.tiles/.test(narrow), 'no stat tiles')
 })
 
+test('a narrow panel stacks the option cards of the composer', () => {
+  assert.match(css, /@media \(max-width: 259px\) \{ \.kinds \{ grid-template-columns: 1fr; \} \}/)
+  assert.ok(css.indexOf('@media (max-width: 259px) { .kinds') > css.indexOf('.kinds { display: grid'), 'after the rule it overrides')
+})
+
 test('the canvas keeps Send on one line and lets the review line wrap', () => {
   assert.ok(/\.dc-split \.dc-btn:first-child > span \{[^}]*white-space: nowrap/.test(CANVAS_CSS))
   assert.ok(/\.dc-review > span \{[^}]*min-width: 0/.test(CANVAS_CSS), 'the sentence can shrink and wrap')

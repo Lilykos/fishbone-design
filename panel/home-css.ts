@@ -204,7 +204,6 @@ html.dark .bar i:not(.done):not(.work) { background: color-mix(in srgb, var(--fb
   .design.mini .thumb, .design.item .thumb, .tl .bthumb, .tiles { display: none; }
   .design .w { display: none; }
   .design.item { --lead: 0px; }
-  .kinds { grid-template-columns: 1fr; }
 }
 
 /* A failed read: danger before anything loaded, warning (stale) after; the designs stay on screen (UI guide §6). */
@@ -266,11 +265,14 @@ html.dark .steps i { background: color-mix(in srgb, var(--fb-fg) 10%, var(--fb-b
 .keys { color: var(--fb-fg-muted); font-size: 11px; line-height: 16px; }
 .hint-ws { margin: 0; }
 .alt { width: auto; }
-.alt .ell { flex: 1 1 auto; white-space: normal; }
+.alt { flex-wrap: wrap; }
+.alt .ell { flex: 1 1 auto; }
 .alt .link { margin-left: auto; flex: none; border: 0; padding: 0; background: none; color: var(--fb-fg); text-decoration: underline; text-decoration-color: var(--fb-divider); text-underline-offset: 3px; font: inherit; cursor: pointer; }
 .alt .link:disabled { opacity: .5; cursor: default; }
 .alt .link:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
 .form .error { margin: 0; }
+/* A panel this narrow stacks the option cards. */
+@media (max-width: 259px) { .kinds { grid-template-columns: 1fr; } }
 .form .hint { margin: 0; }
 
 /* The settings menu under the gear (UI guide §5.10): radius 8, opaque, fact-label headings; Escape closes and focus returns to the gear. */
