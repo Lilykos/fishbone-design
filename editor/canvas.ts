@@ -3450,6 +3450,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   /** Orca's native agent picker is offered, and the send sheet has no agent chosen yet (so Send asks first). */
   let pickFirst = false;
   /** The send sheet's own pick, read when the list is refreshed: a running agent or a single one counts as chosen. */
+  /** The person picked "Choose in the next step" on purpose: the menu then keeps its check there instead of on the agent that would be preselected. */
+  let askFirst = false;
   let sheetPicks = false;
 
   interface PopupEntry {
@@ -3592,6 +3594,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     renderSide();
   }
 
+    askFirst = false;
   /** The agents the send sheet would list, so the person can pick one before pressing Send. */
   async function toggleSendMenu(): Promise<void> {
     if (popup?.anchor === sendCaret) return closePopup();
@@ -3604,7 +3607,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (destroyed || popup?.anchor === sendCaret) return;
     const model = found ? sheetModel(found.rows, found.preferred) : null;
     dropGoneAgent(model);
-    const current = chosenAgent ?? null;
+    // Nothing picked by hand: the check sits where the sheet would start, the agent that drew the design (or the only one), and on "Choose in the next step" when no agent qualifies.
+    const current = chosenAgent ?? (askFirst ? null : model?.selected ?? null);
     const kindOf = (terminalId: string) => found?.rows.find((row) => row.terminalId === terminalId)?.agent ?? null;
     const entries: PopupItem[] = [{ head: t("sendMenuHeading") }];
     for (const option of model?.options ?? []) entries.push({
@@ -3617,6 +3621,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         chosenName = found ? pickedName(model!, found.rows, option.terminalId) : null;
         renderSide();
       },
+        askFirst = false;
     });
     entries.push(null, {
       label: t("sendMenuSheet"),
@@ -3626,6 +3631,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         chosenName = null;
         renderSide();
       },
+        askFirst = true;
     });
     openPopup(sendCaret, entries, true);
   }
@@ -4057,6 +4063,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     comments = [];
     unseen.clear();
     resetNews();
+    askFirst = false;
     rounds = null;
     roundsFailed = false;
     roundsKey = "";

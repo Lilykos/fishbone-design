@@ -963,6 +963,32 @@ test('the Send menu closes on Escape and the More menu offers the design actions
   assert.equal(c.byName('Layout guides (Shift+G)').getAttribute('aria-pressed'), 'true')
 })
 
+test('D7: the Send menu\'s check sits on the running agent that drew the design; "Choose in the next step" only when none qualifies, or when picked', async () => {
+  const c = await mount()
+  const caret = c.$('[data-testid="design-canvas-send-menu"]') as HTMLButtonElement
+  const checked = () => c.$$('.dc-popup .dc-menu-pick').filter((b) => b.getAttribute('aria-checked') === 'true').map((b) => b.textContent!.trim())
+  const open = async () => { click(caret); await c.settle(20) }
+  // No agent drew this design and two are running: nothing qualifies.
+  await open()
+  assert.deepEqual(checked(), ['Choose in the next step'])
+  press(c, c.$('.dc-popup')!, 'Escape')
+  // The first agent drew it (its session is recorded): it is the default, as the sheet would preselect it.
+  c.fake.api.sendAgents = async () => ({
+    rows: [
+      { terminalId: 't1', title: 'Claude', agent: 'claude', state: 'waiting', sessionId: 's1' },
+      { terminalId: 't2', title: 'Reviewer', agent: 'claude', state: 'working', sessionId: 's2' },
+    ],
+    preferred: 'claude:s1', nativePicker: false,
+  })
+  await open()
+  assert.equal(checked().length, 1)
+  assert.ok(checked()[0]!.startsWith('Claude'), checked().join('|'))
+  // Picking "Choose in the next step" on purpose moves the check there.
+  click(c.$$('.dc-popup .dc-menu-pick').find((b) => b.textContent!.trim() === 'Choose in the next step')!)
+  await open()
+  assert.deepEqual(checked(), ['Choose in the next step'])
+})
+
 test('with no designs the empty canvas shows the three steps and both ways in, with the dock dimmed', async () => {
   const c = await mount()
   c.fake.api.listDesigns = async () => ({ initialized: true, designs: [], version: 'empty' })
