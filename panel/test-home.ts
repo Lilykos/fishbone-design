@@ -4,6 +4,9 @@
 import { installDom, type TestDom, type WindowClass } from '../editor/test-dom.ts'
 import type { AgentRow, AgentState, DesignState, DrawingProgress, HomeDesign, HomeWorkspace, WorkspaceStatus } from '../shared/protocol.ts'
 
+/** The cover page every design has here (dc.cover). */
+export const COVER = '<!doctype html><html><head><title>Cover</title></head><body><script>parent.postMessage("ran", "*")</script><h1>Cover</h1></body></html>'
+
 /** A design nothing is waiting on. */
 export const calm = (): DesignState => ({ state: 'all', reasons: { unsent: 0, resolved: 0, changedArtboards: [], isNew: false }, lastOpenedAt: null })
 /** A design in Needs you (or, with `working`, in Working). */
@@ -127,6 +130,8 @@ export async function loadHome(WindowCtor: WindowClass, initial: Partial<HomeSta
         if (name === 'dc.agents') return { rows: state.agents }
         // An artboard's page: one chunk, its own id as the markup, so a test can tell the pages apart.
         if (name === 'dc.artboard') return { chunk: `<!doctype html><html><head></head><body><p>${(input as { artboardId: string }).artboardId}</p></body></html>`, offset: 0, total: 0, done: true, version: 'v1', source: '', error: null }
+        // A design's cover: a page with a script of its own, so a test can tell whether a thumbnail would run it.
+        if (name === 'dc.cover') return { chunk: COVER, offset: 0, total: 0, done: true, version: 'v1', width: 800, height: 600, error: null }
         if (name === 'dc.stop') return state.blocked === undefined ? { stopped: state.stopped } : { stopped: false, blocked: true, workspace: state.blocked || null }
         return {}
       },

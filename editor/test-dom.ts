@@ -38,22 +38,47 @@ class Observer {
   constructor(readonly callback?: () => void) {
     Observer.resizing.push(this)
   }
-  observe() {}
-  unobserve() {}
+  observe(_node?: Element) {}
+  unobserve(_node?: Element) {}
   disconnect() {}
+}
+
+/** An IntersectionObserver that remembers what it watches, so a test can bring it all into view (see `intersectAll`). */
+class Intersection extends Observer {
+  static all: Intersection[] = []
+  readonly targets = new Set<Element>()
+  constructor(readonly onEntries?: (entries: Array<{ target: Element; isIntersecting: boolean }>) => void) {
+    super()
+    Intersection.all.push(this)
+  }
+  override observe(node: Element) {
+    this.targets.add(node)
+  }
+  override unobserve(node: Element) {
+    this.targets.delete(node)
+  }
+  override disconnect() {
+    this.targets.clear()
+  }
+}
+
+/** Reports everything the page's IntersectionObservers watch as in view, as scrolling it into the window would. */
+export function intersectAll(): void {
+  for (const observer of Intersection.all) observer.onEntries?.([...observer.targets].map((target) => ({ target, isIntersecting: true })))
 }
 
 /** Installs a fresh window as globals. Call `close()` (in `afterEach`) to tear it down. */
 export function installDom(WindowCtor: WindowClass, sizeIn = { width: 1200, height: 800 }): TestDom {
   const size = { ...sizeIn }
   Observer.resizing = []
+  Intersection.all = []
   const win = new WindowCtor({ width: size.width, height: size.height, settings: { disableIframePageLoading: true, disableJavaScriptEvaluation: true } })
   const w = win as unknown as Record<string, unknown>
   // happy-dom has no layout: every element reports the window's size, so the canvas has room to lay boards out.
   for (const prop of ['clientWidth', 'offsetWidth']) Object.defineProperty(win.HTMLElement.prototype, prop, { configurable: true, get: () => size.width })
   for (const prop of ['clientHeight', 'offsetHeight']) Object.defineProperty(win.HTMLElement.prototype, prop, { configurable: true, get: () => size.height })
   w.ResizeObserver = Observer
-  w.IntersectionObserver = Observer
+  w.IntersectionObserver = Intersection
   // happy-dom has no Option constructor; this returns the same kind of element.
   w.Option = function (text = '', value = '', _default = false, selected = false) {
     const option = win.document.createElement('option')

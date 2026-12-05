@@ -6,7 +6,8 @@ import { cancelled } from './api.ts'
 import { newDesignTarget, openSendSheet } from './send-sheet.ts'
 import { workspaceLabel } from '../shared/workspace-label.ts'
 import { paintSkeleton } from './skeleton.ts'
-import { fromPage, installDom, makeFake, makeComment, mountFake, press, THEME, TWEAKS, type FakeState, type Mounted, type as typeInto, unmount } from './test-dom.ts'
+import { fromPage, installDom, intersectAll, makeFake, makeComment, mountFake, press, THEME, TWEAKS, type FakeState, type Mounted, type as typeInto, unmount } from './test-dom.ts'
+import { PREVIEW_CSP } from './runtime.ts'
 
 let m: Mounted | undefined
 afterEach(() => {
@@ -1564,4 +1565,24 @@ test('a board the person works in jumps the queue', async () => {
   await c.settle(400)
   assert.ok(popoverNode(c))
   assert.ok(alive(c, 'b19'), 'the board with the open comment started at once')
+})
+
+test('S3: the design picker draws each thumbnail without running it, and an artboard may not open browser dialogs', async () => {
+  const c = await mount({ designs: [{ slug: 'landing', title: 'Landing page', kind: 'prototype' as const, artboards: 2, openComments: 0, error: null }] })
+  const calm = { state: 'all', reasons: { unsent: 0, resolved: 0, changedArtboards: [], isNew: false }, lastOpenedAt: null }
+  c.fake.api.homeDesigns = async () => ({ label: 'tea-shop · main', designs: [{ ws: 'w', workspaceName: 'main', project: 'tea-shop', slug: 'landing', title: 'Landing page', kind: 'prototype', artboards: 2, openComments: 0, updatedAt: Date.now(), error: null, state: calm }] as never })
+  c.fake.api.cover = async () => ({ text: '<html><head></head><body><script>alert(1)</script><h1>Cover</h1></body></html>', width: 800 })
+  click(c.$('.dc-picker')!)
+  await c.settle(20)
+  intersectAll()
+  await c.settle(20)
+  const frame = c.$('.dc-menu-thumb iframe')
+  assert.ok(frame, 'the thumbnail is drawn')
+  assert.equal(frame.getAttribute('sandbox'), '', 'an empty sandbox: nothing in the page runs')
+  const doc = frame.getAttribute('srcdoc') ?? ''
+  assert.ok(doc.includes(PREVIEW_CSP) && !doc.includes('design-canvas/1'), 'the preview policy and no canvas runtime')
+  press(c, c.$('.dc-menu')!, 'Escape')
+  // The artboards themselves run their scripts, but alert and confirm can't interrupt the editor.
+  const board = c.$('[data-board="home"] iframe')!
+  assert.equal(board.getAttribute('sandbox'), 'allow-scripts')
 })

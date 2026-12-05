@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Fixes from the independent review (canvas and panel):**
+  - Work started on a design stays with that design: a move, text edit, artboard drag, tweak change, Undo, send or comment made just before you open another design is written to the design it was made in, never to the new one. Undo and Redo are kept per design.
+  - Thumbnails in the panel and the canvas design picker are drawn without running the design's scripts. Artboards can no longer open alert or confirm dialogs over the editor.
+  - An artboard's security policy and the canvas runtime now come before any of the page's own markup, so a script before `<head>`, or a `<head>` inside a comment, can't load or run before the policy.
+  - All designs and search include every design; an older workspace's designs are no longer cut off by the newest 24 elsewhere.
+  - With reduced motion on, nothing on the canvas spins or scales when pressed, and overlays fade in 120 ms.
 - **Fixes from the live check of the family look:**
   - Panel: the settings menu is opaque whatever the theme's surface colour is. A stale list under a minute says "not refreshed for under a minute", and while it is stale the footer says when the list was read, so the footer and the headline agree. At 220 px the comma after the headline pill is hidden when the facts wrap below it.
   - Canvas: the design picker heads with the workspace and lists designs newest first, each with a thumbnail and its "1 to send" or "To review" tag, or else how long ago it changed. A board with a Changed tag keeps its name, cut with an ellipsis, before it falls back to its number. The first fit of a design waits for the stage's final size, so opening a design gives the same view as pressing Fit. Send ▾ checks the agent that drew the design. The new-comment popover leads with one label, "Artboard › Element", with the up and down steps at its end. Escape on the send sheet puts focus back on the Send button.
