@@ -72,6 +72,18 @@ fake.api.sendToAgent = async (text, kind, onConfirm, summary, _terminalId, facts
     rows: [{ terminalId: "t0330", title: "Claude", agent: "claude", state: "waiting", sessionId: "s1" }], preferred: "claude:s1", onSend: async () => {}, onLaunch: async () => {},
   });
 };
+// What the panel knows of the workspace's designs (the picker's tags and ages) and their first pages.
+const calm = { state: "all", reasons: { unsent: 0, resolved: 0, changedArtboards: [], isNew: false }, lastOpenedAt: null };
+const homeRow = (slug: string, title: string, boards: number, ago: number, reasons: Record<string, unknown> = {}) => ({
+  ws: "w", workspaceName: "main", project: "tea-shop", slug, title, kind: "prototype", artboards: boards, openComments: 0, updatedAt: at(ago), error: null,
+  state: Object.keys(reasons).length ? { state: "needs-you", reasons: { ...calm.reasons, ...reasons }, lastOpenedAt: null } : calm,
+}) as never;
+fake.api.homeDesigns = async () => ({
+  label: "tea-shop · main",
+  designs: [homeRow("quiet-leaf", "Quiet Leaf landing page", 4, 1, { unsent: 1 }), homeRow("savor", "Savor", 3, 29), homeRow("emails", "Quiet Leaf emails", 5, 38)],
+});
+const covers: Record<string, [string, number]> = { "quiet-leaf": [desktop, 1280], savor: [pricing, 1280], emails: [tablet, 768] };
+fake.api.cover = async (slug) => ({ text: covers[slug]![0], width: covers[slug]![1] });
 fake.api.sendAgents = async () => ({
   rows: [
     { terminalId: "t0330", title: "Claude", agent: "claude", state: "waiting", sessionId: "s1" },

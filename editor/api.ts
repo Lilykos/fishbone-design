@@ -1,7 +1,8 @@
 // CanvasApi (UP canvas.ts) over the worker's dc.* requests. Pages and exports arrive in chunks
 // because one answer is capped at 1 MiB.
+import { workspaceLabel } from "../shared/workspace-label";
 import type { Anchor, CommentStatus, DesignKind, MoveStyle, TextTarget } from "../shared/design";
-import { CHUNK, type AgentRow, type RequestKind } from "../shared/protocol";
+import { CHUNK, type AgentRow, type HomeDesign, type RequestKind } from "../shared/protocol";
 import type { CommentRounds, DesignState } from "../shared/inbox";
 import type { TweakValues } from "../shared/tweaks";
 import type { ArtboardView, DesignView } from "../shared/views";
@@ -120,6 +121,16 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = { cu
 
   return {
     listDesigns: () => call("dc.list"),
+    // The panel's own requests: dc.home has every workspace's designs with their state and age, dc.cover a design's first page.
+    async homeDesigns() {
+      const home = (await request("dc.home", {})) as { workspaces: Array<{ ws: string; name: string; project: string | null }>; designs: HomeDesign[] };
+      const row = home.workspaces.find((candidate) => candidate.ws === ws);
+      return { label: row ? workspaceLabel(row.project, row.name) : null, designs: home.designs.filter((design) => design.ws === ws) };
+    },
+    async cover(slug) {
+      const { text, last } = await readChunks((offset) => call("dc.cover", { slug, offset }));
+      return text && last.width ? { text, width: last.width } : null;
+    },
     async getDesign(slug) {
       const meta: DesignView = await call("dc.design", { slug });
       const artboards = await inBatches(meta.artboards, PARALLEL_PAGES, async (board): Promise<ArtboardView> => {

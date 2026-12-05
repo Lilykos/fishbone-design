@@ -112,6 +112,42 @@ test('zoom in, zoom out and fit change the zoom readout, and the side panel keep
   assert.equal(zoom(c), '100%')
 })
 
+test('D4: the design picker heads with the workspace, lists newest first with a thumbnail, the state tag or the age', async () => {
+  const designs = [
+    { slug: 'landing', title: 'Landing page', kind: 'prototype' as const, artboards: 2, openComments: 1, error: null },
+    { slug: 'savor', title: 'Savor', kind: 'prototype' as const, artboards: 3, openComments: 0, error: null },
+    { slug: 'emails', title: 'Emails', kind: 'wireframe' as const, artboards: 5, openComments: 0, error: null },
+  ]
+  const c = await mount({ designs })
+  const now = Date.now()
+  const calm = { state: 'all', reasons: { unsent: 0, resolved: 0, changedArtboards: [], isNew: false }, lastOpenedAt: null }
+  const row = (slug: string, title: string, minutes: number, state: unknown = calm) => ({ ws: 'w', workspaceName: 'main', project: 'tea-shop', slug, title, kind: 'prototype', artboards: 2, openComments: 0, updatedAt: now - minutes * 60_000, error: null, state }) as never
+  c.fake.api.homeDesigns = async () => ({
+    label: 'tea-shop · main',
+    designs: [row('emails', 'Emails', 38), row('landing', 'Landing page', 1, { state: 'needs-you', reasons: { unsent: 1, resolved: 0, changedArtboards: [], isNew: false }, lastOpenedAt: null }), row('savor', 'Savor', 29)],
+  })
+  click(c.$('.dc-picker')!)
+  await c.settle(20)
+  assert.equal(c.$('.dc-menu-head')!.textContent, 'tea-shop · main', 'the heading is the workspace, not "Designs"')
+  assert.deepEqual(c.$$('.dc-menu-item[data-design]').map((r) => r.dataset.design), ['landing', 'savor', 'emails'], 'newest first')
+  const rows = c.$$('.dc-menu-item[data-design]')
+  assert.ok(rows.every((r) => r.querySelector('.dc-menu-thumb')), 'every row has a thumbnail box')
+  assert.equal(rows[0]!.querySelector('.dc-menu-tag')!.textContent, '1 to send')
+  assert.equal(rows[0]!.querySelector('.dc-menu-age'), null, 'a tagged row shows the tag, not the age')
+  assert.equal(rows[1]!.querySelector('.dc-menu-age')!.textContent, '29m')
+  assert.equal(rows[2]!.querySelector('.dc-menu-age')!.textContent, '38m')
+  press(c, c.$('.dc-menu')!, 'Escape')
+})
+
+test('the design picker still works, by name under "Designs", where the host has no panel data', async () => {
+  const c = await mount({ designs: [{ slug: 'b', title: 'Bravo', kind: 'prototype' as const, artboards: 1, openComments: 0, error: null }, { slug: 'a', title: 'Alpha', kind: 'prototype' as const, artboards: 1, openComments: 0, error: null }] })
+  click(c.$('.dc-picker')!)
+  assert.equal(c.$('.dc-menu-head')!.textContent, 'Designs')
+  assert.deepEqual(c.$$('.dc-menu-item[data-design]').map((r) => r.dataset.design), ['a', 'b'])
+  assert.equal(c.$('.dc-menu-thumb'), null)
+  press(c, c.$('.dc-menu')!, 'Escape')
+})
+
 test('the design menu opens, filters its rows and closes on Escape', async () => {
   const designs = Array.from({ length: 12 }, (_, i) => ({
     slug: i === 0 ? 'landing' : `design-${i}`,
