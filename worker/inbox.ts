@@ -33,7 +33,7 @@ import { canStop } from "./stop";
 import { STATUS_ITEM } from "./commands";
 import { focusedWorkspace } from "./home";
 import { TWEAKS_FILE } from "../shared/tweaks";
-import { designDir } from "./paths";
+import { designDir, PathError } from "./paths";
 import * as store from "./store";
 import { summarizePaths, watchRoot } from "./watch";
 import { resolveWorkspace, workspaceDisplayName, listWorkspaceRows, type HostCaller } from "./workspace";
@@ -271,12 +271,20 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     return agent.state === "working" ? findDrawing(root, listed, seen, agent.since ?? now - UNKNOWN_START_MS) : null;
   }
 
+  /** A canvas folder that links out of its workspace lists nothing here, so one such workspace doesn't empty the home panel for the rest. */
+  async function listedSlugs(root: string): Promise<string[]> {
+    return store.listSlugs(root).catch((error: unknown) => {
+      if (error instanceof PathError) return [];
+      throw error;
+    });
+  }
+
   /** The design the workspace's agent is drawing right now, or null. A new one is noted as created in this run. */
   async function drawingNow(ws: string, root: string, seen: Seen): Promise<DrawingProgress | null> {
     const now = deps.now();
     const agent = summarizeAgents(await listAgents(host, ws).catch(() => []), now);
     if (agent.state !== "working") return null;
-    const slugs = await store.listSlugs(root);
+    const slugs = await listedSlugs(root);
     await adoptBriefed(ws, root, slugs, now);
     const listed = await Promise.all(slugs.map(async (slug) => ({ slug, summary: await store.summarize(root, slug), updatedAt: await store.designUpdatedAt(root, slug) })));
     const found = await drawingOf(root, listed, seen, agent, now);
@@ -291,7 +299,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     const initialized = await store.isInitialized(root).catch(() => false);
     let listedOk = false;
     const [slugs, seen, rows] = await Promise.all([
-      store.listSlugs(root),
+      listedSlugs(root),
       loadSeen(ws, initialized),
       initialized ? listAgents(host, ws).then((list) => ((listedOk = true), list), () => []) : Promise.resolve([]),
       ownedReady(),

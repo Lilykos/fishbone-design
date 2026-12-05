@@ -9000,13 +9000,33 @@ async function resolveInside(allowedRoot, fromDir, reference) {
   if (!within(realRoot, realTarget)) throw new PathError(`${reference} links outside ${allowedRoot}`);
   return realTarget;
 }
-async function assertInsideDesign(workspaceRoot, folder) {
-  const base2 = designRoot(workspaceRoot);
-  const [realWorkspace, realBase, realFolder] = await Promise.all([realpath(workspaceRoot), realpath(base2), realpath(folder)]);
-  if (realBase !== path.join(realWorkspace, path.basename(base2))) {
-    throw new PathError(`${base2} links outside its own folder`);
+async function realOrNull(target) {
+  try {
+    return await realpath(target);
+  } catch (error) {
+    const code = error?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
+    throw error;
   }
-  if (!within(realBase, realFolder)) throw new PathError(`${folder} links outside ${designRoot(workspaceRoot)}`);
+}
+async function assertInsideDesign(workspaceRoot, target) {
+  const base2 = designRoot(workspaceRoot);
+  const resolved = path.resolve(target);
+  if (!within(base2, resolved)) throw new PathError(`${target} is outside ${base2}`);
+  const realBase = await realOrNull(base2);
+  if (realBase === null) {
+    if (lstatSync(base2, { throwIfNoEntry: false })) throw new PathError(`${base2} links to a folder that does not exist`);
+    return;
+  }
+  if (!within(await realpath(workspaceRoot), realBase)) throw new PathError(`${base2} links outside its workspace`);
+  for (let at2 = resolved; ; at2 = path.dirname(at2)) {
+    const real = await realOrNull(at2);
+    if (real !== null) {
+      if (!within(realBase, real)) throw new PathError(`${target} links outside ${base2}`);
+      return;
+    }
+    if (at2 === base2) return;
+  }
 }
 
 // worker/store.ts
@@ -9310,6 +9330,11 @@ async function writeFileAtomic(file, text) {
   await writeFile(temporary, text, "utf8");
   await rename(temporary, file);
 }
+async function inDesign(root, slug, name) {
+  const target = name ? path3.join(designDir(root, slug), name) : designDir(root, slug);
+  await assertInsideDesign(root, target);
+  return target;
+}
 var locks = /* @__PURE__ */ new Map();
 function serialize(key, task) {
   const previous = locks.get(key) ?? Promise.resolve();
@@ -9378,10 +9403,9 @@ async function refreshGuide(root) {
   await writeFileAtomic(readme, guide);
 }
 async function readManifest(root, slug) {
-  const file = path3.join(designDir(root, slug), MANIFEST_FILE);
   let text;
   try {
-    text = await readFile2(file, "utf8");
+    text = await readFile2(await inDesign(root, slug, MANIFEST_FILE), "utf8");
   } catch (error) {
     return { manifest: null, error: isMissing(error) ? `${slug}/${MANIFEST_FILE} is missing` : describe(error) };
   }
@@ -9397,12 +9421,13 @@ async function readManifest(root, slug) {
 }
 async function writeManifest(root, slug, manifest) {
   const checked = manifestSchema.parse(manifest);
-  await writeFileAtomic(path3.join(designDir(root, slug), MANIFEST_FILE), `${JSON.stringify(checked, null, 2)}
+  await writeFileAtomic(await inDesign(root, slug, MANIFEST_FILE), `${JSON.stringify(checked, null, 2)}
 `);
 }
 async function listSlugs(root) {
   let entries;
   try {
+    await assertInsideDesign(root, designRoot(root));
     entries = await readdir(designRoot(root), { withFileTypes: true });
   } catch (error) {
     if (isMissing(error)) return [];
@@ -9420,7 +9445,7 @@ async function listSlugs(root) {
   return slugs.sort();
 }
 async function readComments(root, slug) {
-  const file = path3.join(designDir(root, slug), COMMENTS_FILE);
+  const file = await inDesign(root, slug, COMMENTS_FILE);
   let text;
   try {
     text = await readFile2(file, "utf8");
@@ -9441,7 +9466,7 @@ function updateComments(root, slug, change) {
       throw isMissing(error) ? new Error("That design no longer exists.") : error;
     }
     const { file, result } = change(await readComments(root, slug));
-    await writeFileAtomic(path3.join(dir, COMMENTS_FILE), `${JSON.stringify(commentsFileSchema.parse(file), null, 2)}
+    await writeFileAtomic(await inDesign(root, slug, COMMENTS_FILE), `${JSON.stringify(commentsFileSchema.parse(file), null, 2)}
 `);
     return result;
   });
@@ -9501,6 +9526,7 @@ function contentHash(text) {
 async function renderArtboard(root, slug, artboard) {
   const dir = designDir(root, slug);
   try {
+    await assertInsideDesign(root, dir);
     const file = await resolveInside(dir, dir, artboard.file);
     const source = await readFile2(file, "utf8");
     const { html, files } = await inlineHtml(source, file, designRoot(root));
@@ -9514,7 +9540,7 @@ async function renderArtboard(root, slug, artboard) {
 async function readTweakValues(root, slug) {
   let text;
   try {
-    text = await readFile2(path3.join(designDir(root, slug), TWEAKS_FILE), "utf8");
+    text = await readFile2(await inDesign(root, slug, TWEAKS_FILE), "utf8");
   } catch (error) {
     if (isMissing(error)) return {};
     throw error;
@@ -9524,7 +9550,7 @@ async function readTweakValues(root, slug) {
   return parsed.data.values;
 }
 async function writeTweakFiles(root, slug, tweaks2, values) {
-  const dir = designDir(root, slug);
+  const dir = await inDesign(root, slug);
   const pruned = prune(tweaks2, values);
   await writeFileAtomic(path3.join(dir, TWEAKS_FILE), `${JSON.stringify(tweaksFileSchema.parse({ version: 1, values: pruned }), null, 2)}
 `);
@@ -9702,11 +9728,12 @@ async function validate(root, args) {
       problems.push(`${slug}/comments.json: ${error.message}`);
     }
     for (const artboard of manifest.manifest.artboards) {
-      const file = path4.join(designDir(root, slug), artboard.file);
+      let file;
       try {
+        file = await resolveInside(designDir(root, slug), designDir(root, slug), artboard.file);
         await stat3(file);
-      } catch {
-        problems.push(`${slug}/${artboard.file} is missing (artboard ${artboard.id})`);
+      } catch (error) {
+        problems.push(error instanceof PathError ? `${slug}/${artboard.file}: ${error.message}` : `${slug}/${artboard.file} is missing (artboard ${artboard.id})`);
         continue;
       }
       if (!/data-dc-id\s*=/.test(readFileSync(file, "utf8"))) problems.push(`${slug}/${artboard.file} has no data-dc-id, so comments can only point at positions`);

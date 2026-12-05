@@ -67,6 +67,20 @@ export async function writeFileAtomic(file: string, text: string): Promise<void>
   await rename(temporary, file);
 }
 
+/** <canvas>/<slug>[/<name>], once assertInsideDesign has found it inside the canvas folder. */
+async function inDesign(root: string, slug: string, name?: string): Promise<string> {
+  const target = name ? path.join(designDir(root, slug), name) : designDir(root, slug);
+  await assertInsideDesign(root, target);
+  return target;
+}
+
+/** A file directly in the canvas folder, once it is known not to lead out. */
+async function inCanvas(root: string, name: string): Promise<string> {
+  const target = path.join(designRoot(root), name);
+  await assertInsideDesign(root, target);
+  return target;
+}
+
 const locks = new Map<string, Promise<unknown>>();
 
 /** Runs `task` after every earlier task on the same key. */
@@ -85,7 +99,7 @@ function serialize<T>(key: string, task: () => Promise<T>): Promise<T> {
 export async function isInitialized(root: string): Promise<boolean> {
   for (const name of [CANVAS_ENTRY, CANVAS_FILE]) {
     try {
-      if ((await stat(path.join(designRoot(root), name))).isFile()) return true;
+      if ((await stat(await inCanvas(root, name))).isFile()) return true;
     } catch {
       // Try the next one.
     }
@@ -116,7 +130,7 @@ export async function initCanvas(root: string): Promise<boolean> {
 /** The canvas entry's text, or null when the workspace has none. */
 export async function readCanvasEntry(root: string): Promise<string | null> {
   try {
-    return await readFile(path.join(designRoot(root), CANVAS_ENTRY), "utf8");
+    return await readFile(await inCanvas(root, CANVAS_ENTRY), "utf8");
   } catch {
     return null;
   }
@@ -177,10 +191,9 @@ export async function refreshGuide(root: string): Promise<void> {
 export type ManifestRead = { manifest: Manifest; error: null } | { manifest: null; error: string };
 
 export async function readManifest(root: string, slug: string): Promise<ManifestRead> {
-  const file = path.join(designDir(root, slug), MANIFEST_FILE);
   let text: string;
   try {
-    text = await readFile(file, "utf8");
+    text = await readFile(await inDesign(root, slug, MANIFEST_FILE), "utf8");
   } catch (error) {
     return { manifest: null, error: isMissing(error) ? `${slug}/${MANIFEST_FILE} is missing` : describe(error) };
   }
@@ -197,13 +210,14 @@ export async function readManifest(root: string, slug: string): Promise<Manifest
 
 export async function writeManifest(root: string, slug: string, manifest: Manifest): Promise<void> {
   const checked = manifestSchema.parse(manifest);
-  await writeFileAtomic(path.join(designDir(root, slug), MANIFEST_FILE), `${JSON.stringify(checked, null, 2)}\n`);
+  await writeFileAtomic(await inDesign(root, slug, MANIFEST_FILE), `${JSON.stringify(checked, null, 2)}\n`);
 }
 
 /** The design folders: every direct child of design/ that has a design.json. */
 export async function listSlugs(root: string): Promise<string[]> {
   let entries;
   try {
+    await assertInsideDesign(root, designRoot(root));
     entries = await readdir(designRoot(root), { withFileTypes: true });
   } catch (error) {
     if (isMissing(error)) return [];
@@ -223,7 +237,7 @@ export async function listSlugs(root: string): Promise<string[]> {
 }
 
 export async function readComments(root: string, slug: string): Promise<CommentsFile> {
-  const file = path.join(designDir(root, slug), COMMENTS_FILE);
+  const file = await inDesign(root, slug, COMMENTS_FILE);
   let text: string;
   try {
     text = await readFile(file, "utf8");
@@ -250,7 +264,7 @@ export function updateComments<T>(
       throw isMissing(error) ? new Error("That design no longer exists.") : error;
     }
     const { file, result } = change(await readComments(root, slug));
-    await writeFileAtomic(path.join(dir, COMMENTS_FILE), `${JSON.stringify(commentsFileSchema.parse(file), null, 2)}\n`);
+    await writeFileAtomic(await inDesign(root, slug, COMMENTS_FILE), `${JSON.stringify(commentsFileSchema.parse(file), null, 2)}\n`);
     return result;
   });
 }
@@ -401,8 +415,8 @@ async function walk(dir: string, out: string[]): Promise<void> {
 /** Changes when any file of the design, or of a design system it may use, changes. */
 export async function designVersion(root: string, slug: string): Promise<string> {
   const files: string[] = [];
-  await walk(designDir(root, slug), files);
-  await walk(path.join(designRoot(root), "systems"), files);
+  await walk(await inDesign(root, slug), files);
+  await walk(await inCanvas(root, "systems"), files);
   files.sort();
   return hash(await Promise.all(files.map(statKey)));
 }
@@ -410,7 +424,7 @@ export async function designVersion(root: string, slug: string): Promise<string>
 /** When a file of the design last changed, in ms since the epoch; 0 when none could be read. */
 export async function designUpdatedAt(root: string, slug: string): Promise<number> {
   const files: string[] = [];
-  await walk(designDir(root, slug), files);
+  await walk(await inDesign(root, slug), files);
   const times = await Promise.all(
     files.map((file) =>
       stat(file).then(
@@ -422,9 +436,9 @@ export async function designUpdatedAt(root: string, slug: string): Promise<numbe
   return Math.round(Math.max(0, ...times));
 }
 
-async function readAgentsFrom(file: string): Promise<Record<string, string> | null> {
+async function readAgentsFrom(root: string, name: string): Promise<Record<string, string> | null> {
   try {
-    const parsed = canvasFileSchema.safeParse(JSON.parse(await readFile(file, "utf8")));
+    const parsed = canvasFileSchema.safeParse(JSON.parse(await readFile(await inCanvas(root, name), "utf8")));
     return parsed.success ? (parsed.data.agents ?? {}) : null;
   } catch {
     return null;
@@ -434,8 +448,8 @@ async function readAgentsFrom(file: string): Promise<Record<string, string> | nu
 /** The agent session that created each design, by slug: from canvas.design.json, else Paseo's canvas.json. */
 export async function readDesignAgents(root: string): Promise<Record<string, string>> {
   return (
-    (await readAgentsFrom(path.join(designRoot(root), CANVAS_ENTRY))) ??
-    (await readAgentsFrom(path.join(designRoot(root), CANVAS_FILE))) ??
+    (await readAgentsFrom(root, CANVAS_ENTRY)) ??
+    (await readAgentsFrom(root, CANVAS_FILE)) ??
     {}
   );
 }
@@ -444,6 +458,7 @@ export async function readDesignAgents(root: string): Promise<Record<string, str
 export function rememberDesignAgent(root: string, slug: string, agentId: string): Promise<void> {
   const file = path.join(designRoot(root), CANVAS_ENTRY);
   return serialize(file, async () => {
+    await assertInsideDesign(root, file);
     let current: Record<string, unknown> = { version: 1 };
     try {
       const parsed = canvasFileSchema.safeParse(JSON.parse(await readFile(file, "utf8")));
@@ -468,7 +483,7 @@ export async function exportDesign(root: string, slug: string): Promise<{ fileNa
   const read = await readManifest(root, slug);
   if (!read.manifest) throw new Error(read.error);
   const base = designRoot(root);
-  const dir = designDir(root, slug);
+  const dir = await inDesign(root, slug);
   const files: string[] = [];
   await walk(dir, files);
   for (const artboard of read.manifest.artboards) {
@@ -717,6 +732,8 @@ function contentHash(text: string): string {
 async function renderArtboard(root: string, slug: string, artboard: Artboard): Promise<ArtboardView> {
   const dir = designDir(root, slug);
   try {
+    // The page is checked against its design folder, which is first checked against the canvas folder.
+    await assertInsideDesign(root, dir);
     const file = await resolveInside(dir, dir, artboard.file);
     const source = await readFile(file, "utf8");
     const { html, files } = await inlineHtml(source, file, designRoot(root));
@@ -815,7 +832,7 @@ export function moveArtboard(
 export async function readTweakValues(root: string, slug: string): Promise<TweakValues> {
   let text: string;
   try {
-    text = await readFile(path.join(designDir(root, slug), TWEAKS_FILE), "utf8");
+    text = await readFile(await inDesign(root, slug, TWEAKS_FILE), "utf8");
   } catch (error) {
     if (isMissing(error)) return {};
     throw error;
@@ -826,7 +843,7 @@ export async function readTweakValues(root: string, slug: string): Promise<Tweak
 }
 
 async function writeTweakFiles(root: string, slug: string, tweaks: readonly Tweak[], values: TweakValues): Promise<void> {
-  const dir = designDir(root, slug);
+  const dir = await inDesign(root, slug);
   const pruned = prune(tweaks, values);
   await writeFileAtomic(path.join(dir, TWEAKS_FILE), `${JSON.stringify(tweaksFileSchema.parse({ version: 1, values: pruned }), null, 2)}\n`);
   await writeFileAtomic(path.join(dir, TWEAKS_CSS), renderTweaksCss(tweaks, pruned));
@@ -888,8 +905,10 @@ export function trashDesign(root: string, slug: string, now: number): Promise<{ 
       throw isMissing(error) ? new Error("That design no longer exists.") : error;
     }
     if (!info.isDirectory() && !info.isSymbolicLink()) throw new Error("That design no longer exists.");
-    const trash = path.join(designRoot(root), TRASH_DIR);
+    // The design folder moves as it is (a link moves as the link), but only into a .trash inside the canvas folder.
+    const trash = await inCanvas(root, TRASH_DIR);
     await mkdir(trash, { recursive: true });
+    await assertInsideDesign(root, trash);
     const stamp = new Date(now).toISOString().replace(/\.\d+Z$/, "Z").replace(/[:]/g, "-");
     let target = path.join(trash, `${slug}-${stamp}`);
     for (let n = 2; await exists(target); n++) target = path.join(trash, `${slug}-${stamp}-${n}`);

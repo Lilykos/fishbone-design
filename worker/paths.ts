@@ -54,15 +54,39 @@ export async function resolveInside(allowedRoot: string, fromDir: string, refere
   return realTarget;
 }
 
-/**
- * Refuses a folder that is not inside design/ once symlinks are followed, so the worker never
- * writes through a link out of the workspace's design/. Call it after the folder exists.
- */
-export async function assertInsideDesign(workspaceRoot: string, folder: string): Promise<void> {
-  const base = designRoot(workspaceRoot);
-  const [realWorkspace, realBase, realFolder] = await Promise.all([realpath(workspaceRoot), realpath(base), realpath(folder)]);
-  if (realBase !== path.join(realWorkspace, path.basename(base))) {
-    throw new PathError(`${base} links outside its own folder`);
+async function realOrNull(target: string): Promise<string | null> {
+  try {
+    return await realpath(target);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
+    throw error;
   }
-  if (!within(realBase, realFolder)) throw new PathError(`${folder} links outside ${designRoot(workspaceRoot)}`);
+}
+
+/**
+ * The filesystem boundary every store operation goes through. Refuses `target` (a design folder,
+ * a file in one, or a folder about to be made) unless, once links are followed, it is inside the
+ * canvas folder, and the canvas folder itself is inside the workspace. A target that does not exist
+ * yet is judged by the nearest folder above it that does. Call it before reading or writing.
+ */
+export async function assertInsideDesign(workspaceRoot: string, target: string): Promise<void> {
+  const base = designRoot(workspaceRoot);
+  const resolved = path.resolve(target);
+  if (!within(base, resolved)) throw new PathError(`${target} is outside ${base}`);
+  const realBase = await realOrNull(base);
+  if (realBase === null) {
+    // Nothing is there yet, so nothing can lead out; a link to nowhere is refused.
+    if (lstatSync(base, { throwIfNoEntry: false })) throw new PathError(`${base} links to a folder that does not exist`);
+    return;
+  }
+  if (!within(await realpath(workspaceRoot), realBase)) throw new PathError(`${base} links outside its workspace`);
+  for (let at = resolved; ; at = path.dirname(at)) {
+    const real = await realOrNull(at);
+    if (real !== null) {
+      if (!within(realBase, real)) throw new PathError(`${target} links outside ${base}`);
+      return;
+    }
+    if (at === base) return;
+  }
 }

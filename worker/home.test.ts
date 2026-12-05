@@ -1,5 +1,5 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { utimesSync, writeFileSync } from 'node:fs'
+import { rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { makeRoot, workspaces } from '../tests/helpers.ts'
 import * as main from './index.ts'
@@ -85,4 +85,18 @@ test('the worker says it is ready when it starts, and names its run in dc.home a
   assert.equal((await first.worker.request('dc.ping', {})).worker, run)
   assert.equal((await first.worker.request('dc.home', {})).worker, run)
   await first.worker.deactivate()
+})
+
+test('a workspace whose canvas folder links out lists no designs, and the others still list theirs', async () => {
+  const a = makeRoot(['minimal'])
+  await initCanvas(a)
+  const away = makeRoot(['sample-alternatives'])
+  const hostile = makeRoot([])
+  rmSync(path.join(hostile, 'fishbone-design'), { recursive: true })
+  symlinkSync(path.join(away, 'fishbone-design'), path.join(hostile, 'fishbone-design'))
+  const { worker } = await boot({ wa: a, wh: hostile })
+  const home = await worker.request('dc.home', {})
+  assert.deepEqual(home.designs.map((d) => `${d.ws}/${d.slug}`), ['wa/minimal'])
+  await assert.rejects(worker.request('dc.list', { ws: 'wh' }), (e: any) => e.code === 'invalid_params' && /links outside/.test(e.message))
+  await worker.deactivate()
 })
