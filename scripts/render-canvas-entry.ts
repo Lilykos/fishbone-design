@@ -2,6 +2,7 @@
 // this and screenshots it in headless Chrome). Not shipped: the plugin's editor entry is editor/main.ts.
 import { mountCanvas } from "../editor/canvas";
 import { t } from "../editor/i18n";
+import { cancelled } from "../editor/api";
 import { openSendSheet } from "../editor/send-sheet";
 import { makeFake, makeComment } from "../editor/test-dom";
 import type { ThemeColors } from "../editor/styles";
@@ -67,10 +68,12 @@ const fake = makeFake({
 
 // Sends go through the real send sheet, as main.ts does, with a Claude session that drew the design and a Codex one.
 fake.api.sendToAgent = async (text, kind, onConfirm, summary, _terminalId, facts) => {
-  await openSendSheet({
+  const done = await openSendSheet({
     host: document.querySelector(".dc-root") as HTMLElement, text, kind, ...(onConfirm ? { onConfirm } : {}), ...(summary ? { summary } : {}), ...(facts ? { facts } : {}),
     rows: [{ terminalId: "t0330", title: "Claude", agent: "claude", state: "waiting", sessionId: "s1" }], preferred: "claude:s1", onSend: async () => {}, onLaunch: async () => {},
   });
+  // Cancel or Escape sends nothing, as in the real send.
+  if (!done) throw cancelled();
 };
 // What the panel knows of the workspace's designs (the picker's tags and ages) and their first pages.
 const calm = { state: "all", reasons: { unsent: 0, resolved: 0, changedArtboards: [], isNew: false }, lastOpenedAt: null };
@@ -123,6 +126,9 @@ const byLabel = (label: string) => [...document.querySelectorAll("button")].find
     else if (step === "sendmenu") click('[data-testid="design-canvas-send-menu"]');
     else if (step === "sheet") click('[data-testid="design-canvas-send"]');
     else if (step === "zoommenu") click(".dc-zoom");
+    else if (step === "fit") (document.querySelector(".dc-btn.dc-icon:not(.dc-head-zoom)[aria-label^='Fit'], .dc-btn.dc-icon:not(.dc-head-zoom)[data-tip^='Fit']") as HTMLElement | null)?.click();
+    else if (step === "focussend") (document.querySelector('[data-testid="design-canvas-send"]') as HTMLElement | null)?.focus();
+    else if (step === "escape") document.querySelector(".dc-sheet")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     else if (step === "popover") {
       // A new comment on the pricing page's heading, as a press in Comment mode would open it.
       const frame = document.querySelector('[data-board="pricing"] iframe') as HTMLIFrameElement | null;
