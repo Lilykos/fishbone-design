@@ -39,10 +39,21 @@ export function commentsPrompt(slug: string, manifest: Manifest | null, comments
     "",
     comments.map((comment) => formatComment(comment, manifest)).join("\n\n"),
     "",
-    `Keep existing data-dc-id attributes. When done, mark each comment you handled resolved, with one line on what you changed for it:`,
+    `Keep existing data-dc-id attributes. When done, mark each comment you handled resolved, with one line on what you changed for it. The command names each comment by its id, so it resolves exactly the comments listed here:`,
     "",
-    `${CLI} resolve ${slug} ${comments.map((comment) => `${comment.number} "<what you changed>"`).join(" ")}`,
+    `${CLI} resolve ${slug} ${comments.map((comment) => `${comment.id} "<what you changed for #${comment.number}>"`).join(" ")}`,
   ].join("\n");
+}
+
+/**
+ * The comments a comments prompt carries, pin number to id, read back from its resolve command. The
+ * worker records them beside the request, so they are the ones the prompt was made with, whatever
+ * happened to the pins since. Empty for a prompt that names comments by number only (an older one).
+ */
+export function sentComments(text: string): Record<number, string> {
+  const ids: Record<number, string> = {};
+  for (const match of text.matchAll(/ (c-[0-9a-z]+) "<what you changed for #(\d+)>"/g)) ids[Number(match[2])] = match[1]!;
+  return ids;
 }
 
 const KIND_NAMES: Record<DesignKind, string> = {

@@ -40,6 +40,7 @@ import {
 } from "../shared/tweaks";
 import type { ArtboardView, DesignSummary, DesignView } from "../shared/views";
 import { DESIGN_GUIDE, GUIDE_START, LEGACY_GUIDE_STARTS } from "./guide";
+import { sentComments } from "../shared/prompts";
 import { fileURLToPath } from "node:url";
 import { findByDcId, replaceText, setInlineStyle } from "./html-patch";
 import { inlineHtml } from "./inline";
@@ -422,9 +423,8 @@ function newCommentId(): string {
 
 export function addComment(root: string, slug: string, body: string, anchor: Anchor, now: number): Promise<Comment> {
   return updateComments(root, slug, (file) => {
-    // The next number after the highest one still in the file, so the pins read 1, 2, 3 and a design
-    // with no comments left starts again at 1. A number in the middle of a deleted run is not reused.
-    const number = Math.max(0, ...file.comments.map((existing) => existing.number)) + 1;
+    // Numbers only go up, also past deleted comments, so a request's pin number never names a later comment (review N4).
+    const number = Math.max(file.nextNumber, ...file.comments.map((existing) => existing.number + 1));
     const comment: Comment = { id: newCommentId(), number, body, anchor, status: "pending", createdAt: now };
     return {
       file: { ...file, nextNumber: number + 1, comments: [...file.comments, comment] },
@@ -493,9 +493,10 @@ export function markSent(root: string, slug: string, ids: readonly string[], now
 }
 
 // ---- Which comment a request sent -------------------------------------------------------------
-// Pin numbers can come back (a design whose last comment was deleted starts again at 1), and an agent
-// resolves by the number it was sent. So each comments request keeps, next to it in .requests/, the id
-// each number had when it was sent (<request>.ids.json), and a number is resolved to that id.
+// A comments request names each comment by its id in the resolve command it gives the agent, so it
+// resolves exactly what it carried (review N4). Next to it in .requests/ it also keeps the pin number to
+// id of each comment it sent (<request>.ids.json, read from the prompt itself), for an agent that
+// resolves by number anyway and for requests from older versions, which named pins by number.
 
 const SENT_IDS_SUFFIX = ".ids.json";
 
@@ -505,42 +506,35 @@ export function sentIdsFile(requestFile: string): string {
 }
 
 /**
- * Records the id of each comment a comments request names ("#3 on …", as formatComment writes it).
- * Called after the request file is written and before the agent is pointed at it.
+ * Records the comments a comments request carries, as its prompt names them (see sentComments): the
+ * ids the batch had when the prompt was made, not whatever holds those numbers now. Called after the
+ * request file is written and before the agent is pointed at it.
  */
-export async function recordSentIds(root: string, slug: string, requestFile: string, text: string): Promise<void> {
-  const numbers = new Set([...text.matchAll(/^#(\d+) on /gm)].map((match) => Number(match[1])));
-  if (numbers.size === 0) return;
-  const comments = (await readComments(root, slug)).comments;
-  const ids = Object.fromEntries(comments.filter((comment) => numbers.has(comment.number)).map((comment) => [String(comment.number), comment.id]));
+export async function recordSentIds(root: string, requestFile: string, text: string): Promise<void> {
+  const ids = sentComments(text);
+  if (Object.keys(ids).length === 0) return;
   const file = sentIdsFile(requestFile);
   await assertInsideDesign(root, path.dirname(file));
   await writeFileAtomic(file, `${JSON.stringify({ version: 1, comments: ids }, null, 2)}\n`);
 }
 
-/** Each pin number to the id it had in the latest request that sent it. */
-async function sentIds(root: string, slug: string): Promise<Map<number, string>> {
+/** Each pin number to every id that requests sent it as; more than one only where an older version reused numbers. */
+async function sentIds(root: string, slug: string): Promise<Map<number, Set<string>>> {
   const dir = await inDesign(root, slug, REQUESTS_DIR);
   const names = (await readdir(dir).catch(() => [] as string[])).filter((name) => name.endsWith(SENT_IDS_SUFFIX));
-  // <stamp>-<kind>[-n].ids.json: by time, then by the -n a request in the same second got.
-  const order = (name: string): [string, number] => {
-    const stem = name.slice(0, -SENT_IDS_SUFFIX.length);
-    const n = /-(\d+)$/.exec(stem.slice(15));
-    return [stem.slice(0, 15), n ? Number(n[1]) : 1];
-  };
-  names.sort((a, b) => {
-    const [ta, na] = order(a);
-    const [tb, nb] = order(b);
-    return ta < tb ? -1 : ta > tb ? 1 : na - nb;
-  });
-  const ids = new Map<number, string>();
+  const ids = new Map<number, Set<string>>();
   for (const name of names) {
     try {
       await assertInsideDesign(root, path.join(dir, name));
       const parsed = JSON.parse(await readFile(path.join(dir, name), "utf8")) as { comments?: Record<string, unknown> };
-      for (const [number, id] of Object.entries(parsed.comments ?? {})) if (typeof id === "string" && /^\d+$/.test(number)) ids.set(Number(number), id);
+      for (const [number, id] of Object.entries(parsed.comments ?? {})) {
+        if (typeof id !== "string" || !/^\d+$/.test(number)) continue;
+        const known = ids.get(Number(number)) ?? new Set<string>();
+        known.add(id);
+        ids.set(Number(number), known);
+      }
     } catch {
-      // An unreadable record is skipped; its numbers resolve as numbers.
+      // An unreadable record is skipped.
     }
   }
   return ids;
@@ -549,19 +543,22 @@ async function sentIds(root: string, slug: string): Promise<Map<number, string>>
 export interface Resolution {
   resolved: number[];
   unknown: string[];
+  /** Pin numbers that requests sent as different comments: refused, to be resolved by id. */
+  ambiguous: number[];
 }
 
 export interface ResolveRequest {
-  /** The pin number (3, "#3") or the comment id. */
+  /** The comment id (as a request's resolve command names it), or a pin number (3, "#3"). */
   comment: string | number;
   /** What changed for this comment; the canvas shows it on the comment. */
   note?: string;
 }
 
 /**
- * Marks comments resolved, each with its own note. A pin number that a request sent resolves the comment
- * that request sent (by its id), and nothing when that comment is gone; a number no request sent resolves
- * the comment with that number now.
+ * Marks comments resolved, each with its own note. An id resolves that comment, and nothing when it is
+ * gone. A pin number that requests sent resolves the comment they sent it as, and is refused when they
+ * sent it as different comments (pins an older version numbered again); a number no request sent
+ * resolves the comment with that number now.
  */
 export async function resolveComments(
   root: string,
@@ -573,10 +570,16 @@ export async function resolveComments(
   return updateComments(root, slug, (file) => {
     const resolved: number[] = [];
     const unknown: string[] = [];
+    const ambiguous: number[] = [];
     const comments = [...file.comments];
     for (const { comment: ref, note } of requests) {
       const number = typeof ref === "number" ? ref : /^#\d+$/.test(ref) ? Number(ref.slice(1)) : null;
-      const id = number === null ? ref : sent.get(number);
+      const candidates = number === null ? null : sent.get(number);
+      if (number !== null && candidates && candidates.size > 1) {
+        ambiguous.push(number);
+        continue;
+      }
+      const id = number === null ? ref : candidates?.values().next().value;
       const index = comments.findIndex((comment) => (id !== undefined ? comment.id === id : comment.number === number));
       const current = comments[index];
       if (!current) {
@@ -586,7 +589,7 @@ export async function resolveComments(
       comments[index] = { ...current, status: "resolved", resolvedAt: now, ...(note ? { resolution: note } : {}) };
       resolved.push(current.number);
     }
-    return { file: { ...file, comments }, result: { resolved, unknown } };
+    return { file: { ...file, comments }, result: { resolved, unknown, ambiguous } };
   });
 }
 

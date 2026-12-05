@@ -8990,8 +8990,9 @@ drop the prefix and use \`node .canvas/dc.mjs\` instead. Each prints JSON and ex
 - \`${CLI2} list\`: the designs, with artboard and open-comment counts.
 - \`${CLI2} read <slug> [--all]\`: the manifest, open comments (each with the element it points at) and
   the tweak values the user set.
-- \`${CLI2} resolve <slug> <number> "<what you changed>" [<number> "<what you changed>" ...]\`: marks
-  comments resolved, one line each. The canvas shows each note on its comment.
+- \`${CLI2} resolve <slug> <id> "<what you changed>" [<id> "<what you changed>" ...]\`: marks
+  comments resolved, one line each. The canvas shows each note on its comment. Use the comment ids
+  your request's resolve command names (\`read\` lists them too), so you resolve exactly those.
 - \`${CLI2} tweaks <slug> '<json list>'\`: replaces the design's tweaks (below); \`@file.json\` reads a file.
 - \`${CLI2} validate [slug]\`: checks manifests, comments and pages. Run it when you finish.
 
@@ -9586,22 +9587,17 @@ var SENT_IDS_SUFFIX = ".ids.json";
 async function sentIds(root, slug) {
   const dir = await inDesign(root, slug, REQUESTS_DIR);
   const names = (await readdir2(dir).catch(() => [])).filter((name) => name.endsWith(SENT_IDS_SUFFIX));
-  const order = (name) => {
-    const stem = name.slice(0, -SENT_IDS_SUFFIX.length);
-    const n = /-(\d+)$/.exec(stem.slice(15));
-    return [stem.slice(0, 15), n ? Number(n[1]) : 1];
-  };
-  names.sort((a, b2) => {
-    const [ta2, na2] = order(a);
-    const [tb, nb] = order(b2);
-    return ta2 < tb ? -1 : ta2 > tb ? 1 : na2 - nb;
-  });
   const ids = /* @__PURE__ */ new Map();
   for (const name of names) {
     try {
       await assertInsideDesign(root, path3.join(dir, name));
       const parsed = JSON.parse(await readFile3(path3.join(dir, name), "utf8"));
-      for (const [number, id2] of Object.entries(parsed.comments ?? {})) if (typeof id2 === "string" && /^\d+$/.test(number)) ids.set(Number(number), id2);
+      for (const [number, id2] of Object.entries(parsed.comments ?? {})) {
+        if (typeof id2 !== "string" || !/^\d+$/.test(number)) continue;
+        const known = ids.get(Number(number)) ?? /* @__PURE__ */ new Set();
+        known.add(id2);
+        ids.set(Number(number), known);
+      }
     } catch {
     }
   }
@@ -9612,10 +9608,16 @@ async function resolveComments(root, slug, requests, now) {
   return updateComments(root, slug, (file) => {
     const resolved = [];
     const unknown = [];
+    const ambiguous = [];
     const comments = [...file.comments];
     for (const { comment: ref, note } of requests) {
       const number = typeof ref === "number" ? ref : /^#\d+$/.test(ref) ? Number(ref.slice(1)) : null;
-      const id2 = number === null ? ref : sent.get(number);
+      const candidates = number === null ? null : sent.get(number);
+      if (number !== null && candidates && candidates.size > 1) {
+        ambiguous.push(number);
+        continue;
+      }
+      const id2 = number === null ? ref : candidates?.values().next().value;
       const index = comments.findIndex((comment) => id2 !== void 0 ? comment.id === id2 : comment.number === number);
       const current = comments[index];
       if (!current) {
@@ -9625,7 +9627,7 @@ async function resolveComments(root, slug, requests, now) {
       comments[index] = { ...current, status: "resolved", resolvedAt: now, ...note ? { resolution: note } : {} };
       resolved.push(current.number);
     }
-    return { file: { ...file, comments }, result: { resolved, unknown } };
+    return { file: { ...file, comments }, result: { resolved, unknown, ambiguous } };
   });
 }
 async function statKey(file) {
@@ -9723,7 +9725,7 @@ var USAGE = `node ${DESIGN_DIR}/${CLI_FILE} <command>
   create <slug> '<json>'            {"title","kind","description"?,"artboards":[{"id","title","width","height"?,"group"?,"file"?}]}
   list                              designs with artboard and open-comment counts
   read <slug> [--all]               manifest, open comments (--all: resolved too) and tweak values
-  resolve <slug> <n|id> <note> ...  mark comments resolved, one note each
+  resolve <slug> <id|n> <note> ...  mark comments resolved, one note each (by the ids your request names)
   tweaks <slug> '<json>'            replace the design's tweaks (a JSON list, or @file.json)
   validate [slug]                   check manifests, comments and pages`;
 var Exit = class extends Error {
@@ -9846,7 +9848,14 @@ async function resolve(root, args) {
     resolutions.push({ comment: /^\d+$/.test(ref) ? Number(ref) : ref, note: pairs[i + 1] });
   }
   const result = await resolveComments(root, slug, resolutions, Date.now());
-  if (result.resolved.length === 0) throw invalid(`No such comments: ${result.unknown.join(", ")}`, { result });
+  const problems = [];
+  if (result.ambiguous.length) {
+    problems.push(
+      `${result.ambiguous.map((n) => `#${n}`).join(", ")} ${result.ambiguous.length === 1 ? "was" : "were"} sent as different comments in earlier requests, so the number alone could resolve the wrong one. Resolve by the comment's id instead: run \`read ${slug}\` to see each open comment's id, then \`resolve ${slug} <id> "<what you changed>"\`.`
+    );
+  }
+  if (result.unknown.length) problems.push(`No such comments: ${result.unknown.join(", ")}. A comment that was deleted can't be resolved.`);
+  if (problems.length) throw invalid(problems.join(" "), { result });
   return { ok: true, ...result };
 }
 async function tweaks(root, args) {

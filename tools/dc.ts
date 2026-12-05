@@ -17,7 +17,7 @@ const USAGE = `node ${DESIGN_DIR}/${CLI_FILE} <command>
   create <slug> '<json>'            {"title","kind","description"?,"artboards":[{"id","title","width","height"?,"group"?,"file"?}]}
   list                              designs with artboard and open-comment counts
   read <slug> [--all]               manifest, open comments (--all: resolved too) and tweak values
-  resolve <slug> <n|id> <note> ...  mark comments resolved, one note each
+  resolve <slug> <id|n> <note> ...  mark comments resolved, one note each (by the ids your request names)
   tweaks <slug> '<json>'            replace the design's tweaks (a JSON list, or @file.json)
   validate [slug]                   check manifests, comments and pages`;
 
@@ -155,7 +155,14 @@ async function resolve(root: string, args: string[]) {
     resolutions.push({ comment: /^\d+$/.test(ref) ? Number(ref) : ref, note: pairs[i + 1]! });
   }
   const result = await store.resolveComments(root, slug, resolutions, Date.now());
-  if (result.resolved.length === 0) throw invalid(`No such comments: ${result.unknown.join(", ")}`, { result });
+  const problems: string[] = [];
+  if (result.ambiguous.length) {
+    problems.push(
+      `${result.ambiguous.map((n) => `#${n}`).join(", ")} ${result.ambiguous.length === 1 ? "was" : "were"} sent as different comments in earlier requests, so the number alone could resolve the wrong one. Resolve by the comment's id instead: run \`read ${slug}\` to see each open comment's id, then \`resolve ${slug} <id> "<what you changed>"\`.`,
+    );
+  }
+  if (result.unknown.length) problems.push(`No such comments: ${result.unknown.join(", ")}. A comment that was deleted can't be resolved.`);
+  if (problems.length) throw invalid(problems.join(" "), { result });
   return { ok: true, ...result };
 }
 
