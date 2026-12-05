@@ -43,7 +43,7 @@ test('a check writes its setting, and the menu shows the new value', async () =>
   assert.equal(named(home, 'Open the canvas on create').getAttribute('aria-checked'), 'false')
   named(home, 'Show designs as a grid').click()
   assert.deepEqual(home.settingWrites.at(-1), ['designsList', 'grid'])
-  assert.equal(home.$$('section[aria-label="All designs"] .grid').length, 1, 'the list follows')
+  assert.equal(home.$$('section[aria-label="Designs"] .grid').length, 1, 'the list follows')
   named(home, 'Show designs as a grid').click()
   named(home, 'Open the canvas on create').click()
 })
@@ -66,14 +66,18 @@ test('Drawn by and Start as open their choices in place', async () => {
   named(home, 'Start as').click()
 })
 
-test('the pin colours are four swatches, one checked', async () => {
+test('the pin colour is a row with its value that opens four choices, one checked', async () => {
   const home = await panel()
-  const swatches = home.$$('.menu .sw')
-  assert.deepEqual(swatches.map((s) => s.getAttribute('aria-label')), ['Terracotta', 'Magenta', 'Violet', 'Teal'])
-  assert.deepEqual(swatches.map((s) => s.getAttribute('aria-checked')), ['true', 'false', 'false', 'false'])
-  swatches[2]!.click()
+  assert.equal(named(home, 'Pin colour').querySelector('.r')!.textContent, 'Terracotta')
+  named(home, 'Pin colour').click()
+  const options = () => home.$$('.menu .opt').filter((o) => o.querySelector('.dot'))
+  assert.deepEqual(options().map((o) => o.textContent), ['Terracotta', 'Magenta', 'Violet', 'Teal'])
+  assert.deepEqual(options().map((o) => o.getAttribute('aria-checked')), ['true', 'false', 'false', 'false'])
+  options()[2]!.click()
   assert.deepEqual(home.settingWrites.at(-1), ['pinColor', 'violet'])
-  assert.deepEqual(home.$$('.menu .sw').map((s) => s.getAttribute('aria-checked')), ['false', 'false', 'true', 'false'])
+  assert.deepEqual(options().map((o) => o.getAttribute('aria-checked')), ['false', 'false', 'true', 'false'])
+  assert.equal(named(home, 'Pin colour').querySelector('.r')!.textContent, 'Violet')
+  named(home, 'Pin colour').click()
 })
 
 test('Escape closes the menu and puts focus back on the gear; so does a click outside', async () => {
@@ -120,8 +124,8 @@ test('opened with the mouse, the menu still takes focus and the keys work wherev
   assert.equal(home.dom.document.activeElement, gear(home))
 })
 
-test('a focused row shows a ring, whether or not the browser calls the focus "visible"', async () => {
+test('a focused row shows a ring, whether or not the browser calls the focus "visible"; the menu is opaque with radius 8', async () => {
   const { css: homeCss } = await import('./home-css.ts')
   assert.ok(/\.mi:focus \{[^}]*outline: 2px solid Highlight/.test(homeCss), 'row ring')
-  assert.ok(/\.sw:focus \{[^}]*outline: 2px solid Highlight/.test(homeCss), 'swatch ring')
+  assert.ok(/\.menu \{[^}]*border-radius: 8px; background: linear-gradient\(var\(--fb-surface-1\), var\(--fb-surface-1\)\), var\(--fb-bg\)/.test(homeCss), 'radius 8 and no see-through')
 })

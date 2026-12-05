@@ -11,7 +11,7 @@ import { el } from "./home-dom";
 const request = (name: string, input: unknown) => orca.plugin.request(name as never, input as never) as Promise<any>;
 
 /** The box every preview fits in: an artboard keeps its aspect ratio inside it. */
-export const PREVIEW_BOX = { width: 48, height: 32 } as const;
+export const PREVIEW_BOX = { width: 32, height: 22 } as const;
 
 /**
  * How an artboard's page is drawn in the box: the scale that fits its width and, for a page of fixed height, its height too,

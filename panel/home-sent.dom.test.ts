@@ -12,10 +12,10 @@ const send = async (home: Home, brief: string) => {
   const box = home.$('textarea') as HTMLTextAreaElement
   box.value = brief
   box.dispatchEvent(new home.dom.win.Event('input', { bubbles: true }) as unknown as Event)
-  ;(home.$('.gorow .btn.pri') as HTMLButtonElement).click()
+  ;(home.$('.cta .btn.pri') as HTMLButtonElement).click()
   await home.dom.settle(20)
 }
-const card = (home: Home) => home.$('.drawing')
+const card = (home: Home) => home.$('.sent')
 
 test('the card says what is true for a new design and for a revision of an existing one', async () => {
   const home = await panel()
@@ -36,7 +36,7 @@ test('it stays while the agent has not finished or shown anything', async () => 
 test('it goes when the agent\'s turn ends, though no new design appeared', async () => {
   const home = await panel()
   await home.pushStatus(statusFor('w1', home.state.designs, { agentState: 'done' }))
-  assert.equal(card(home), null)
+  assert.ok(!card(home))
 })
 
 test('it goes when a design changes after the request, and also when the agent finished while the panel looked away', async () => {
@@ -45,12 +45,12 @@ test('it goes when a design changes after the request, and also when the agent f
   assert.ok(card(home))
   home.state.designs = [{ ...design('landing', 'Landing page'), updatedAt: Date.now() + 1_000 }]
   await home.changed()
-  assert.equal(card(home), null, 'the existing design changed')
+  assert.ok(!card(home), 'the existing design changed')
   home.state.designs = [design('landing', 'Landing page')]
   await home.changed()
   await send(home, 'a help page')
   assert.ok(card(home))
   const done = statusFor('w1', home.state.designs, { agentState: 'done' })
   await home.pushStatus({ ...done, agent: { ...done.agent, since: Date.now() + 1_000 } })
-  assert.equal(card(home), null, 'Orca says the agent finished after the request')
+  assert.ok(!card(home), 'Orca says the agent finished after the request')
 })

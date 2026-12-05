@@ -1,17 +1,21 @@
-// The panel's sections: Needs you, Working, All designs, and the other workspaces' designs behind one row.
+// The panel's cards: the Needs you callout and the Designs card (with the other workspaces' designs behind one row).
 // Rows are reused from one render to the next (so a live thumbnail is not rebuilt), keyed by design and kind.
-import type { DesignState, DrawingProgress, HomeDesign, HomeWorkspace } from "../shared/protocol";
+import type { DrawingProgress, HomeDesign, HomeWorkspace } from "../shared/protocol";
 import type { DesignList } from "../shared/settings";
-import { describeFailure } from "../editor/errors";
+import { describeDesignError, describeFailure } from "../editor/errors";
 import { t } from "../editor/i18n";
+import { KIND_LABEL_KEY, START_KINDS, type StartKind } from "../shared/kinds";
 import { workspaceLabel } from "../shared/workspace-label";
-import { ago, counted, el, icon, SPINNER } from "./home-dom";
-import type { Line } from "./home-lines";
-import { needsLine, workingLine } from "./home-lines";
+import { ago, counted, el, icon, short } from "./home-dom";
+import { needsLine, sentence, stateOfRow, type RowMark, type StatePill } from "./home-lines";
+import { needsReview } from "./home-headline";
+import { workingMark } from "./home-banner";
 import { dropThumb, makeThumb, unreadableLine, updateThumb, watchSize } from "./home-thumbs";
 
 /** All designs and the other workspaces show this many until "Show all" (or a filter) reaches the rest. */
 export const SHOWN = 12;
+/** A list this long gets a filter, as its first row. */
+export const FILTER_FROM = 8;
 
 export interface ListView {
   designs: readonly HomeDesign[];
@@ -24,29 +28,34 @@ export interface ListView {
   showOthers: boolean;
   othersOpen: boolean;
   filter: string;
-  filterOpen: boolean;
   showAll: boolean;
+  /** The reviews were put off with Later: Needs you leaves them out until something changes. */
+  later: boolean;
 }
 
 export interface ListActions {
   open(design: HomeDesign): Promise<void>;
   send(design: HomeDesign): Promise<void>;
+  later(): void;
   toggleOthers(): void;
   filterChanged(text: string): void;
-  toggleFilter(): void;
   showAll(): void;
 }
 
-type Kind = "item" | "mini" | "card";
+type Kind = "item" | "mini" | "tile";
 interface Row {
   root: HTMLElement;
   open: HTMLButtonElement;
+  mark: HTMLElement;
   thumb: HTMLElement;
   tx: HTMLElement;
-  side: HTMLElement;
-  /** The row's action button: Send, or Open for a design that can't be read. */
-  send: HTMLButtonElement;
-  action: "send" | "open";
+  title: HTMLElement;
+  /** The age, at the end of the title line. */
+  when: HTMLElement;
+  /** Line 2. */
+  line: HTMLElement;
+  acts: HTMLElement;
+  actsKey: string;
   note: HTMLElement;
   design: HomeDesign;
 }
@@ -61,38 +70,41 @@ export interface List {
 const idOf = (design: HomeDesign): string => `${design.ws}/${design.slug}`;
 const inWorkspace = (view: ListView) => (design: HomeDesign) => !view.chosen || design.ws === view.chosen;
 
-export function createList(actions: ListActions): List {
+const MARKS: Record<RowMark, () => string> = {
+  rest: () => '<i class="rest"></i>',
+  review: () => icon("msgDot", 14).replace('class="ic"', 'class="ic b warning"'),
+  unsent: () => icon("send", 14).replace('class="ic"', 'class="ic b warning"'),
+  working: workingMark,
+  error: () => icon("octagon", 14).replace('class="ic"', 'class="ic b danger"'),
+};
+
+/** "4 artboards · High fidelity": what a design is, when no state is speaking. */
+const kindName = (design: HomeDesign): string | null => ((START_KINDS as readonly string[]).includes(design.kind ?? "") ? t(KIND_LABEL_KEY[design.kind as StartKind]) : null);
+
+export function createList(actions: ListActions, deps: { newButton: HTMLElement }): List {
   const node = el("div", "sections");
   const rows = new Map<string, Row>();
   // One box per other workspace, kept from render to render like the rows in it.
   const groupNodes = new Map<string, { box: HTMLElement; heading: HTMLElement; list: HTMLElement }>();
   let seen: Set<string> | null = null;
 
-  function section(title: string): { box: HTMLElement; head: HTMLElement; count: HTMLElement; body: HTMLElement } {
-    const box = el("section");
-    const head = el("div", "sec");
-    const heading = el("h2", "", title);
-    const count = el("span", "c num");
-    head.append(heading, count);
+  /** A card: its title row (icon, title, count, one control pushed right) and a body. */
+  function card(title: string, iconHtml: string, className: string): { box: HTMLElement; head: HTMLElement; count: HTMLElement; body: HTMLElement } {
+    const box = el("section", `card ${className}`);
+    box.setAttribute("aria-label", title);
+    const head = el("div", "st");
+    head.insertAdjacentHTML("afterbegin", iconHtml);
+    const count = el("span", "count num");
+    head.append(el("h2", "", title), count);
     const body = el("div");
     box.append(head, body);
     return { box, head, count, body };
   }
 
-  const needs = section(t("panelNeedsYou"));
-  const working = section(t("panelWorking"));
-  const all = section(t("panelAllDesigns"));
-  needs.box.setAttribute("aria-label", t("panelNeedsYou"));
-  working.box.setAttribute("aria-label", t("panelWorking"));
-  all.box.setAttribute("aria-label", t("panelAllDesigns"));
-
-  const searchButton = el("button", "ib");
-  searchButton.type = "button";
-  searchButton.innerHTML = icon("search", 13);
-  searchButton.title = t("filterDesigns");
-  searchButton.setAttribute("aria-label", t("filterDesigns"));
-  searchButton.addEventListener("click", () => actions.toggleFilter());
-  all.head.append(el("span", "sp"), searchButton);
+  const needs = card(t("panelNeedsYou"), icon("msgDot", 14), "callout tone warning");
+  const all = card(t("panelAllDesigns"), icon("grid", 14), "designs");
+  all.head.append(el("span", "push"));
+  all.head.lastElementChild!.append(deps.newButton);
 
   const filterInput = el("input", "filter");
   filterInput.type = "search";
@@ -100,67 +112,59 @@ export function createList(actions: ListActions): List {
   filterInput.setAttribute("aria-label", t("filterDesigns"));
   filterInput.addEventListener("input", () => actions.filterChanged(filterInput.value));
   filterInput.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || !filterInput.value) return;
     event.preventDefault();
     filterInput.value = "";
     actions.filterChanged("");
-    actions.toggleFilter();
   });
   const allList = el("div");
-  const allMessage = el("div", "hint empty-line");
-  const showAllButton = el("button", "btn showall");
+  const allMessage = el("div", "linkrow quiet");
+  const showAllButton = el("button", "linkrow action");
   showAllButton.type = "button";
   showAllButton.addEventListener("click", () => actions.showAll());
   all.body.append(filterInput, allList, allMessage, showAllButton);
 
-  const workingList = el("div");
-  const workingNone = el("span", "c", t("panelWorkingNone"));
-  working.head.append(workingNone);
-  working.body.append(workingList);
   const needsList = el("div");
   needs.body.append(needsList);
 
-  const othersButton = el("button", "more");
+  const othersButton = el("button", "linkrow action more");
   othersButton.type = "button";
   othersButton.setAttribute("aria-expanded", "false");
-  const othersLabel = el("span");
+  const othersLabel = el("span", "ell");
   othersButton.append(othersLabel);
-  othersButton.insertAdjacentHTML("afterbegin", icon("folder"));
-  othersButton.insertAdjacentHTML("beforeend", icon("chevronRight", 13));
+  othersButton.insertAdjacentHTML("afterbegin", icon("folder", 14));
+  othersButton.insertAdjacentHTML("beforeend", icon("chevronRight", 14));
   othersButton.addEventListener("click", () => actions.toggleOthers());
   const othersBox = el("div", "others");
-  node.append(needs.box, working.box, all.box, othersButton, othersBox);
+  all.body.append(othersButton, othersBox);
+  node.append(needs.box, all.box);
   watchSize(node);
 
   function build(kind: Kind): Row {
     const root = el("div", `design ${kind}`);
     const open = el("button", "open");
     open.type = "button";
+    const mark = el("span", "mark");
+    mark.setAttribute("aria-hidden", "true");
     const thumb = makeThumb();
     const tx = el("div", "tx");
+    const title = el("span", "t");
+    const when = el("span", "w num");
+    const t1 = el("span", "t1");
+    t1.append(title, when);
+    const line = el("div", "s");
+    tx.append(t1, line);
+    if (kind === "mini") open.append(mark);
     open.append(thumb, tx);
-    const side = el("span", "w");
-    const send = el("button", "btn sm");
-    send.type = "button";
-    send.innerHTML = `${icon("send", 12)}`;
-    send.append(el("span", "bl", t("panelSend")));
+    const acts = el("div", "acts");
     const note = el("div", "note error");
     note.hidden = true;
-    root.append(open, side, send);
-    const row = { root, open, thumb, tx, side, send, action: "send" as "send" | "open", note, design: undefined as unknown as HomeDesign };
+    root.append(open, acts);
+    const row: Row = { root, open, mark, thumb, tx, title, when, line, acts, actsKey: "", note, design: undefined as unknown as HomeDesign };
     open.addEventListener("click", () => {
       note.hidden = true;
       const design = row.design;
       void actions.open(design).catch((error) => {
-        note.textContent = t("panelOpenFailed", { title: design.title, reason: describeFailure(error) });
-        note.hidden = false;
-      });
-    });
-    send.addEventListener("click", () => {
-      note.hidden = true;
-      const design = row.design;
-      const act = row.action === "open" ? actions.open(design) : actions.send(design);
-      void act.catch((error) => {
         note.textContent = t("panelOpenFailed", { title: design.title, reason: describeFailure(error) });
         note.hidden = false;
       });
@@ -171,22 +175,41 @@ export function createList(actions: ListActions): List {
   interface Spec {
     kind: Kind;
     design: HomeDesign;
-    /** The line under the title (Needs you, Working). */
-    line?: Line;
+    /** The sentence under the title (Needs you). */
+    say?: string;
     /** The workspace's name, under the title: where a row is not under a heading that names it. */
     where?: string;
-    send?: boolean;
-    /** The row's action is Open rather than Send (a design that can't be read has nothing to send). */
-    open?: boolean;
+    /** The row's actions (Needs you): which buttons, and whether this row carries Later. */
+    actions?: { review: boolean; send: boolean; open: boolean; later: boolean };
+    drawing: DrawingProgress | null;
   }
 
-  function lineNode(line: Line): HTMLElement {
-    const node = el("div", "s");
-    if (line.spin) node.insertAdjacentHTML("afterbegin", SPINNER.replace('width="12" height="12"', 'width="11" height="11"'));
-    else if (line.dot) node.append(el("i", `d ${line.dot}`));
-    node.append(el("span", "", line.text));
-    node.title = line.text;
-    return node;
+  const pillNode = (pill: StatePill): HTMLElement => el("span", `pill tone ${pill.tone}`, pill.text);
+  const sep = (): HTMLElement => {
+    const mark = el("span", "sep", " · ");
+    mark.setAttribute("aria-hidden", "true");
+    return mark;
+  };
+
+  function actionButton(row: Row, label: string, iconName: "eye" | "send" | null, onClick: () => void, className = "btn raised sm", aria?: string): HTMLButtonElement {
+    const button = el("button", className);
+    button.type = "button";
+    if (iconName) button.insertAdjacentHTML("afterbegin", icon(iconName, 14));
+    button.append(label);
+    if (aria) {
+      button.setAttribute("aria-label", aria);
+      button.title = aria;
+    }
+    button.addEventListener("click", () => {
+      row.note.hidden = true;
+      onClick();
+    });
+    return button;
+  }
+
+  function fail(row: Row, design: HomeDesign, error: unknown): void {
+    row.note.textContent = t("panelOpenFailed", { title: design.title, reason: describeFailure(error) });
+    row.note.hidden = false;
   }
 
   function place(spec: Spec, used: Set<string>): HTMLElement {
@@ -202,37 +225,59 @@ export function createList(actions: ListActions): List {
     }
     row.design = design;
     updateThumb(row.thumb, design);
-    const title = el("span", "t", design.title);
-    const parts: HTMLElement[] = [title];
-    if (design.error) parts.push(el("span", "unread", unreadableLine(design.error)));
-    if (spec.line) parts.push(lineNode(spec.line));
-    if (kind === "card") {
+    row.title.textContent = design.title;
+    const { mark, pill } = stateOfRow(design, spec.drawing);
+    row.root.dataset.mark = mark;
+    if (kind === "mini") row.mark.innerHTML = MARKS[mark]();
+    // Line 2: the state pill (when there is one) and a fact or two; the sentence of Needs you instead of both.
+    const parts: HTMLElement[] = [];
+    const add = (node: HTMLElement): void => void (parts.length ? parts.push(sep(), node) : parts.push(node));
+    const fact = (text: string): HTMLElement => el("span", "ell", text);
+    let detail = pill?.text ?? "";
+    if (kind === "item") {
+      row.line.className = "s sub";
+      parts.push(el("span", "", spec.say ?? ""));
+      detail = spec.say ?? "";
+    } else if (kind === "tile") {
       // The workspace (when no heading names it) and the age, each on a line of their own, so two designs with one title can be told apart.
-      const sub = el("div", "s");
+      row.line.className = "s";
+      if (pill) add(pillNode(pill));
       const bits = [...(spec.where ? [spec.where] : []), `${ago(design.updatedAt)}${design.openComments ? ` · ${counted("openComments", design.openComments)}` : ""}`];
-      sub.append(el("span", "", bits.join(" · ")));
-      sub.title = bits.join(" · ");
-      parts.push(sub);
-    } else if (spec.where) {
-      parts.push(el("div", "s", spec.where));
+      add(fact(bits.join(" · ")));
+      row.line.title = bits.join(" · ");
+    } else {
+      row.line.className = "s";
+      if (pill) add(pillNode(pill));
+      const artboards = counted("artboards", design.artboards);
+      const kindText = kindName(design);
+      if (design.error) add(fact(describeDesignError(design.error)));
+      else if (mark === "working") kindText && add(fact(kindText));
+      else if (pill) add(fact(artboards));
+      else {
+        add(fact(artboards));
+        kindText && add(fact(kindText));
+      }
+      if (spec.where) add(fact(spec.where));
     }
-    row.tx.replaceChildren(...parts);
-    row.side.hidden = kind !== "mini";
-    row.side.textContent = kind === "mini" ? ago(design.updatedAt) : "";
-    row.send.hidden = !(spec.send || spec.open);
-    const action = spec.open ? "open" : "send";
-    if (row.action !== action) {
-      row.action = action;
-      row.send.textContent = "";
-      if (action === "send") row.send.insertAdjacentHTML("afterbegin", icon("send", 12));
-      row.send.append(el("span", "bl", action === "send" ? t("panelSend") : t("panelOpen")));
-    }
-    const actionName = action === "send" ? t("panelSendAria", { title: design.title }) : t("panelOpenAria", { title: design.title });
-    row.send.setAttribute("aria-label", actionName);
-    row.send.title = actionName;
+    row.line.replaceChildren(...parts);
+    row.when.hidden = kind === "tile";
+    row.when.textContent = kind === "tile" ? "" : short(design.updatedAt);
+    row.when.title = ago(design.updatedAt);
     row.root.title = design.error ?? `${design.workspaceName} · ${design.slug}`;
-    const detail = spec.line ? spec.line.text : design.error ? t("designUnreadable") : "";
-    row.open.setAttribute("aria-label", [t("panelOpenAria", { title: design.title }), detail, kind !== "item" && design.openComments ? counted("openComments", design.openComments) : ""].filter(Boolean).join(", "));
+    row.open.setAttribute("aria-label", [t("panelOpenAria", { title: design.title }), design.error ? t("designUnreadable") : detail, kind !== "item" && design.openComments ? counted("openComments", design.openComments) : ""].filter(Boolean).join(", "));
+
+    // The actions of a row in Needs you. They are made again only when they change, so a button keeps its focus through a refresh.
+    const wanted = spec.actions;
+    const actsKey = wanted ? `${wanted.review}${wanted.send}${wanted.open}${wanted.later}|${design.title}` : "";
+    row.acts.hidden = !wanted;
+    if (row.actsKey !== actsKey) {
+      row.actsKey = actsKey;
+      row.acts.replaceChildren();
+      if (wanted?.review) row.acts.append(actionButton(row, t("panelReview"), "eye", () => void actions.open(row!.design).catch((error) => fail(row!, row!.design, error)), "btn raised sm", t("panelReviewAria", { title: design.title })));
+      if (wanted?.send) row.acts.append(actionButton(row, t("panelSend"), "send", () => void actions.send(row!.design).catch((error) => fail(row!, row!.design, error)), "btn raised sm", t("panelSendAria", { title: design.title })));
+      if (wanted?.open) row.acts.append(actionButton(row, t("panelOpen"), null, () => void actions.open(row!.design).catch((error) => fail(row!, row!.design, error)), "btn raised sm", t("panelOpenAria", { title: design.title })));
+      if (wanted?.later) row.acts.append(actionButton(row, t("panelLater"), null, () => actions.later(), "btn ghost sm"));
+    }
     // The note sits in the row's text column so it reads with its row.
     row.tx.append(row.note);
     return row.root;
@@ -240,8 +285,8 @@ export function createList(actions: ListActions): List {
 
   /** Puts `nodes` in `into`, moving only those that are not already in place, so a row that stays keeps its focus and its live thumbnail. */
   function arrange(into: HTMLElement, nodes: readonly HTMLElement[]): void {
-    nodes.forEach((node, at) => {
-      if (into.children[at] !== node) into.insertBefore(node, into.children[at] ?? null);
+    nodes.forEach((child, at) => {
+      if (into.children[at] !== child) into.insertBefore(child, into.children[at] ?? null);
     });
     while (into.children.length > nodes.length) into.lastElementChild!.remove();
   }
@@ -262,42 +307,48 @@ export function createList(actions: ListActions): List {
     const fits = (design: HomeDesign) => !needle || [design.title, design.workspaceName, design.project ?? ""].some((text) => text.toLocaleLowerCase().includes(needle));
     const cap = needle || view.showAll ? Infinity : SHOWN;
     const asRows = view.layout === "list";
-    const kind: Kind = asRows ? "mini" : "card";
+    const kind: Kind = asRows ? "mini" : "tile";
     const chosen = view.workspaces.find((row) => row.ws === view.chosen);
     // With no workspace chosen the list is flat, so each row says where it is.
     const whereOf = (design: HomeDesign) => workspaceLabel(design.project, design.workspaceName);
+    const where = (design: HomeDesign) => (chosen ? {} : { where: whereOf(design) });
 
     const hasCurrent = current.length > 0;
-    needs.box.hidden = !hasCurrent;
-    working.box.hidden = !hasCurrent;
-    all.box.hidden = !hasCurrent;
 
-    const needing = current.filter((design) => design.state.state === "needs-you");
-    needs.box.hidden = !hasCurrent || needing.length === 0;
-    needs.count.textContent = String(needing.length);
+    // Needs you: every design that waits for the person, newest first as the worker sorted them. A review put off with Later leaves; a design with comments to send stays.
+    const waiting = current.filter((design) => design.state.state === "needs-you");
+    const shown = waiting.filter((design) => !view.later || !needsReview(design) || design.state.reasons.unsent > 0 || design.error);
+    const firstReview = shown.find((design) => needsReview(design) && !view.later);
+    needs.box.hidden = shown.length === 0;
+    needs.count.textContent = shown.length ? String(shown.length) : "";
     rowsFor(
-      needing.map((design): Spec => {
-        // A design that can't be read has nothing to send: its reason is the error (on the row already), and its action is Open.
-        const action = design.error ? { open: true } : { line: needsLine(design.state), send: design.state.reasons.unsent > 0 };
-        return { kind: "item", design, ...action, ...(chosen ? {} : { where: whereOf(design) }) };
+      shown.map((design): Spec => {
+        const review = needsReview(design) && !view.later;
+        // A design that can't be read has nothing to send: its reason is the error, and its action is Open.
+        const unreadable = Boolean(design.error);
+        return {
+          kind: "item",
+          design,
+          drawing: view.drawing,
+          say: unreadable ? unreadableLine(design.error!) : sentence(needsLine(design.state).text),
+          actions: { review: review && !unreadable, send: !unreadable && design.state.reasons.unsent > 0, open: unreadable, later: design === firstReview },
+          ...where(design),
+        };
       }),
       used,
       needsList,
     );
 
-    const busy = current.filter((design) => design.state.state === "working");
-    working.count.textContent = busy.length ? String(busy.length) : "";
-    workingNone.hidden = busy.length > 0;
-    rowsFor(busy.map((design) => ({ kind: "item", design, line: workingLine(design.slug, view.drawing), ...(chosen ? {} : { where: whereOf(design) }) })), used, workingList);
-
+    // The Designs card: with none here it holds only the other workspaces' row.
     const matching = current.filter(fits);
-    all.count.textContent = String(current.length);
-    searchButton.setAttribute("aria-pressed", String(view.filterOpen || Boolean(needle)));
-    filterInput.hidden = !(view.filterOpen || needle);
+    all.count.textContent = hasCurrent ? String(current.length) : "";
+    all.head.hidden = !hasCurrent;
+    filterInput.hidden = !(hasCurrent && (current.length >= FILTER_FROM || Boolean(needle)));
     if (filterInput.value !== view.filter) filterInput.value = view.filter;
-    allMessage.hidden = matching.length > 0;
+    allMessage.hidden = !hasCurrent || matching.length > 0;
     allMessage.textContent = needle ? t("noMatchingDesigns") : "";
-    rowsFor(matching.slice(0, cap).map((design) => ({ kind, design, ...(chosen ? {} : { where: whereOf(design) }) })), used, allList, asRows ? "" : "grid");
+    rowsFor(matching.slice(0, cap).map((design) => ({ kind, design, drawing: view.drawing, ...where(design) })), used, allList, asRows ? "" : "grid");
+    allList.hidden = !hasCurrent;
 
     // The other workspaces: one row to open, then their designs under each workspace's name.
     const matchOthers = others.filter(fits);
@@ -317,12 +368,12 @@ export function createList(actions: ListActions): List {
         wanted.add(workspace.ws);
         let parts = groupNodes.get(workspace.ws);
         if (!parts) {
-          parts = { box: el("div"), heading: el("div", "ws-heading"), list: el("div") };
+          parts = { box: el("div"), heading: el("div", "ws-heading fb-label"), list: el("div") };
           parts.box.append(parts.heading, parts.list);
           groupNodes.set(workspace.ws, parts);
         }
         parts.heading.textContent = workspaceLabel(workspace.project, workspace.name);
-        rowsFor(own.map((design) => ({ kind, design })), used, parts.list, asRows ? "" : "grid");
+        rowsFor(own.map((design) => ({ kind, design, drawing: null })), used, parts.list, asRows ? "" : "grid");
         groups.push(parts.box);
       }
     }
@@ -331,6 +382,8 @@ export function createList(actions: ListActions): List {
     const overflow = current.length > SHOWN || (show && others.length > SHOWN);
     showAllButton.hidden = Boolean(needle) || view.showAll || !overflow;
     showAllButton.textContent = t("showAll", { count: String(view.designs.length) });
+    // The card is there when it has a row to show.
+    all.box.hidden = !hasCurrent && !show;
 
     for (const [key, row] of rows) {
       if (used.has(key)) continue;

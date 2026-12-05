@@ -6,11 +6,14 @@ import type { HomeDesign, HomeWorkspace, WorkspaceStatus } from "../shared/proto
 import { describeFailure } from "../editor/errors";
 import { t } from "../editor/i18n";
 import { pinColor, readSettings, writeSetting, type SettingKey, type Settings } from "../shared/settings";
-import { renderBanner } from "./home-banner";
+import { bannerKey, renderBanner, titleRow, workingMark } from "./home-banner";
 import { createComposer } from "./home-composer";
 import { css } from "./home-css";
-import { agentLabel, ago, el, icon, SPINNER } from "./home-dom";
+import { agentLabel, ago, el, icon } from "./home-dom";
+import { headlineFor, paintHeadline } from "./home-headline";
 import { createList, type ListView } from "./home-list";
+import { sentence } from "./home-lines";
+import { reveal } from "./home-motion";
 import { createSettingsMenu } from "./home-settings";
 import { keepCovers } from "./home-thumbs";
 import { lockupName, logoMarkup, wordmarkMarkup } from "./home-brand";
@@ -35,7 +38,6 @@ let loaded = false;
 // When the designs on screen were last read; null until the first read works.
 let loadedAt: number | null = null;
 let filterText = "";
-let filterOpen = false;
 let showAll = false;
 // Whether the other workspaces' designs are open, and the banners put off with Later (one per workspace), kept in plugin storage.
 let othersOpen = (await stored("home:othersOpen")) === true;
@@ -50,7 +52,8 @@ style.textContent = `${tokensCss}\n${css}`;
 document.head.append(style);
 
 // ---- Header ----
-// The lockup and the gear on one row, then the context line (the workspace as the picker) with + New.
+// The lockup and the gear on one row, then the context line (the workspace as the picker), then the headline: one pill that says
+// what is going on, and the facts that follow it (UI guide §5.1). + New is not here: it is the Designs card's one control.
 const top = el("header", "top");
 const lockup = el("div", "lockup");
 const logo = el("span", "logo");
@@ -77,15 +80,20 @@ gear.title = t("panelSettings");
 gear.setAttribute("aria-label", t("panelSettings"));
 gear.setAttribute("aria-haspopup", "menu");
 gear.setAttribute("aria-expanded", "false");
-const newButton = el("button", "new");
+const newButton = el("button", "btn pri sm new");
 newButton.type = "button";
 newButton.innerHTML = `${icon("plus", 14)}`;
 newButton.append(t("panelNew"));
 newButton.title = t("panelNewDesign");
-lockup.append(logo, heading, gear);
+const ctl = el("div", "ctl");
+ctl.append(gear);
+lockup.append(logo, heading, ctl);
 const context = el("div", "context");
-context.append(wsPick, newButton);
-top.append(lockup, context);
+context.append(wsPick);
+const headline = el("div", "headline");
+headline.setAttribute("aria-live", "polite");
+headline.hidden = true;
+top.append(lockup, context, headline);
 
 // ---- Pieces ----
 const bannerHost = el("div", "bannerhost");
@@ -93,17 +101,25 @@ const notice = el("div", "error");
 notice.setAttribute("role", "alert");
 // A refresh that failed (UI guide §5.8, §6): before anything loaded it is an error (danger); after, the designs shown
 // are the last ones read, so it is a stale notice (warning) and the panel keeps them.
-const loadNote = el("div", "callout");
+const loadNote = el("div", "notice tone");
 loadNote.hidden = true;
 loadNote.setAttribute("role", "alert");
+const loadIcon = el("span", "noticeicon");
+const loadBody = el("div", "body");
 const loadText = el("span", "msg");
-const retry = el("button", "btn", t("retry"));
+const retry = el("button", "btn raised sm");
 retry.type = "button";
+retry.insertAdjacentHTML("afterbegin", icon("refresh", 14));
+retry.append(t("retry"));
 retry.addEventListener("click", () => void refresh());
-loadNote.append(loadText, retry);
-// "Updated 3 min ago": when the designs shown last changed.
-const updated = el("p", "updated");
+loadBody.append(loadText, retry);
+loadNote.append(loadIcon, loadBody);
+// "Updated 3m ago": when the designs shown last changed (UI guide §6, Live).
+const updated = el("p", "updated foot");
 updated.hidden = true;
+const updatedText = el("span");
+updated.insertAdjacentHTML("afterbegin", icon("clock", 12));
+updated.append(updatedText);
 
 const menu = createSettingsMenu({ settings: () => settings, change: changeSetting, anchor: gear });
 
@@ -142,26 +158,30 @@ const list = createList({
     store("home:othersOpen", othersOpen);
     render();
   },
+  later() {
+    const status = statusOf();
+    if (!status) return;
+    later = { ...later, [status.ws]: bannerKey(status) };
+    store("home:later", later);
+    render();
+  },
   filterChanged(text) {
     filterText = text;
     render();
-  },
-  toggleFilter() {
-    filterOpen = !filterOpen || Boolean(filterText.trim());
-    if (!filterOpen) filterText = "";
-    render();
-    if (filterOpen) (document.querySelector(".filter") as HTMLInputElement | null)?.focus();
   },
   showAll() {
     showAll = true;
     render();
   },
-});
+}, { newButton });
 
-// First run: the workspace has no design yet. A two-line explanation, three steps, and the composer.
+// First run: the workspace has no design yet. A short explanation with three steps, then the composer.
 const firstRun = el("div", "firstrun");
 const hello = el("section", "hello");
+const helloHead = el("div", "hi");
+helloHead.insertAdjacentHTML("afterbegin", icon("penTool", 24));
 const helloTitle = el("h2", "", t("panelHelloTitle"));
+helloHead.append(helloTitle);
 const helloBody = el("p");
 const steps = el("ol", "steps");
 const stepTwo = el("b");
@@ -174,19 +194,25 @@ for (const [at, title, rest] of [
   step.append(el("i", "", String(at)), at === 2 ? stepTwo : el("b", "", title), ` ${rest}`);
   steps.append(step);
 }
-hello.append(helloTitle, helloBody, steps);
-const firstRunSlot = el("div");
-firstRun.append(hello, firstRunSlot);
+hello.append(helloHead, helloBody, steps);
 
-// The "+ New" screen: a way back, and the composer.
+// The composer is a card (UI guide §5.2) with the title "New design"; on its own screen it has Cancel as its one control, on the first run it has none.
+const composerCard = el("section", "card composercard");
+composerCard.setAttribute("aria-label", t("panelNewDesign"));
+const composerHead = el("div", "st");
+composerHead.insertAdjacentHTML("afterbegin", icon("filePlus", 14));
+const cancel = el("button", "btn ghost sm cancel");
+cancel.type = "button";
+cancel.textContent = t("panelCancel");
+cancel.title = t("panelBackToDesigns");
+const cancelSlot = el("span", "push");
+cancelSlot.append(cancel);
+composerHead.append(el("h2", "", t("panelNewDesign")), cancelSlot);
+composerCard.append(composerHead, composer.node);
+firstRun.append(hello);
+
+// The "+ New" screen: the composer card.
 const composeScreen = el("div", "composescreen");
-const back = el("button", "back");
-back.type = "button";
-back.innerHTML = icon("back", 14);
-back.append(t("panelBack"));
-back.setAttribute("aria-label", t("panelBackToDesigns"));
-const composeSlot = el("div");
-composeScreen.append(back, el("h2", "compose-title", t("panelNewDesign")), composeSlot);
 
 // The first run comes before the list, so with no design here its explanation and composer lead and the other workspaces sit under them.
 document.body.append(top, menu.node, loadNote, bannerHost, notice, firstRun, list.node, updated, composeScreen);
@@ -256,17 +282,20 @@ function paintBanner(): void {
   if (started && started.ws === chosenWs) settleStarted(status);
   const working = status !== null && status.drawing !== null && status.agent.state === "working";
   if (started && started.ws === chosenWs && !working) {
-    const card = el("section", "banner live drawing");
-    const who = el("div", "who");
-    who.insertAdjacentHTML("afterbegin", SPINNER);
-    who.append(el("span", "text", t("panelSentTo", { agent: status?.agent.name || started.agent })));
-    const sentence = el("p", "say");
-    sentence.setAttribute("role", "status");
-    sentence.append(t("panelStarted"));
+    // Kept while the same request is waiting, so the card is not made (and does not enter) again on every status.
+    if (bannerHost.firstElementChild instanceof HTMLElement && bannerHost.firstElementChild.dataset.sent === String(started.at)) return;
+    const card = el("section", "card working sent");
+    card.dataset.sent = String(started.at);
+    card.setAttribute("aria-label", t("panelWorking"));
+    const body = el("div", "wk");
+    const line = el("p", "say");
+    line.setAttribute("role", "status");
+    line.append(t("panelStarted"));
     const quote = el("q", "", started.brief);
     quote.title = started.brief;
-    sentence.append(quote);
-    card.append(who, sentence);
+    line.append(quote);
+    body.append(line);
+    card.append(titleRow(workingMark(), t("panelSentTo", { agent: status?.agent.name || started.agent })), body);
     bannerHost.replaceChildren(card);
     return;
   }
@@ -276,22 +305,16 @@ function paintBanner(): void {
   }
   renderBanner(
     bannerHost,
-    { status, designs: designsHere(), dismissed: later[status.ws] ?? null, now: Date.now(), stop: stopping.get(status.ws) },
-    {
-      open: (slug) => void openFromBanner(slug),
-      openCanvas: () => void (chosenWs && request("dc.openCanvas", { ws: chosenWs }).catch(fail)),
-      stop: () => stopAgent(status.ws),
-      later(key) {
-        later = { ...later, [status.ws]: key };
-        store("home:later", later);
-        paintBanner();
-      },
-    },
+    { status, designs: designsHere(), now: Date.now(), stop: stopping.get(status.ws) },
+    { open: (slug) => void openFromBanner(slug), stop: () => stopAgent(status.ws) },
   );
 }
 
-/** A reason as a sentence: capital first, full stop last. */
-const sentence = (text: string): string => (text ? text.charAt(0).toUpperCase() + text.slice(1) + (/[.?!]$/.test(text) ? "" : ".") : text);
+/** Whether the person put the reviews off (Later) and nothing has changed since. */
+const putOff = (): boolean => {
+  const status = statusOf();
+  return status !== null && later[status.ws] === bannerKey(status);
+};
 const fail = (error: unknown): void => void (notice.textContent = describeFailure(error));
 async function openFromBanner(slug: string): Promise<void> {
   const design = designsHere().find((candidate) => candidate.slug === slug);
@@ -346,8 +369,8 @@ function listView(): ListView {
     showOthers: settings.showOtherWorkspaces,
     othersOpen,
     filter: filterText,
-    filterOpen,
     showAll,
+    later: putOff(),
   };
 }
 
@@ -356,6 +379,7 @@ function render(): void {
   paintHeader();
   if (!loaded) {
     for (const node of [bannerHost, list.node, firstRun, composeScreen]) node.hidden = true;
+    paintHeadline(headline, null);
     return;
   }
   watchChosen();
@@ -365,8 +389,9 @@ function render(): void {
   const who = settings.defaultAgent === "ask" ? t("panelYourAgent") : agentLabel(settings.defaultAgent);
   helloBody.textContent = t("panelHelloBody", { agent: who });
   stepTwo.textContent = t("panelStep2Title", { agent: who });
-  // One composer, in whichever screen shows it.
-  (composing ? composeSlot : firstRunSlot).append(composer.node);
+  // One composer card, in whichever screen shows it.
+  (composing ? composeScreen : firstRun).append(composerCard);
+  cancel.hidden = !composing;
   firstRun.hidden = composing || !empty;
   composeScreen.hidden = !composing;
   list.node.hidden = composing;
@@ -374,18 +399,24 @@ function render(): void {
     paintBanner();
     list.render(view);
   }
-  // On a first run the facts ("No designs yet · Claude idle") say nothing the screen doesn't.
-  bannerHost.hidden = composing || (empty && bannerHost.querySelector(".facts") !== null);
+  bannerHost.hidden = composing;
+  const here = designsHere();
+  paintHeadline(headline, headlineFor({ status: statusOf(), designs: here, staleSince: stale() ? loadedAt : null }));
   paintUpdated(composing || empty);
   newButton.setAttribute("aria-pressed", String(composing));
+  reveal([loadNote, bannerHost.firstElementChild, hello, composerCard, ...list.node.children, updated]);
 }
+
+/** The last read failed, and the designs shown are from before it. */
+const stale = (): boolean => !loadNote.hidden && loadedAt !== null;
 
 /** The footer: when the newest of this workspace's designs changed. Hidden on the first run and the composer. */
 function paintUpdated(hide = false): void {
   const here = designsHere();
   const latest = here.length > 0 ? Math.max(...here.map((design) => design.updatedAt)) : null;
   updated.hidden = hide || !loaded || latest === null;
-  if (!updated.hidden && latest !== null) updated.textContent = t("panelUpdated", { when: ago(latest) });
+  updated.classList.toggle("warn", stale());
+  if (!updated.hidden && latest !== null) updatedText.textContent = t("panelUpdated", { when: ago(latest) });
 }
 
 // ---- Settings ----
@@ -413,7 +444,7 @@ newButton.addEventListener("click", () => {
   // A fresh look at the running agents: a terminal may have closed since the list was read.
   composer.agentsChanged();
 });
-back.addEventListener("click", () => {
+cancel.addEventListener("click", () => {
   screen = "list";
   render();
   newButton.focus();
@@ -519,9 +550,12 @@ async function loadHome(): Promise<void> {
   try {
     home = await request("dc.home", {});
   } catch (error) {
-    loadNote.dataset.tone = loadedAt !== null ? "warning" : "danger";
+    const stale = loadedAt !== null;
+    loadNote.dataset.tone = stale ? "warning" : "danger";
+    loadIcon.innerHTML = icon(stale ? "alert" : "octagon", 14);
     loadText.textContent = loadedAt !== null ? t("panelStale", { time: new Intl.DateTimeFormat("en", { hour: "numeric", minute: "2-digit" }).format(loadedAt) }) : t("panelLoadFailed", { error: sentence(describeFailure(error)) });
     loadNote.hidden = false;
+    if (loaded) render();
     return;
   }
   loadNote.hidden = true;

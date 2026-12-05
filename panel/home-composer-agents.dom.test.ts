@@ -15,7 +15,8 @@ test('a running agent is named by its kind, not by its terminal title', async ()
   await home.dom.settle(20)
   assert.equal(values(home)[0], 'running')
   assert.equal(select(home).options[0]!.text, 'Running agent: Claude')
-  assert.equal(home.$('.agent .label')!.textContent, 'Claude · running', 'the chip tells it from a new Claude')
+  assert.equal(home.$('.agent .label')!.textContent, 'Claude')
+  assert.equal(home.$('.agent .sub')!.textContent, 'running', 'the chip tells it from a new Claude')
 })
 
 test('when the agent goes away the choice falls back to a new agent and the select can be changed', async () => {
@@ -27,6 +28,7 @@ test('when the agent goes away the choice falls back to a new agent and the sele
   assert.ok(!values(home).includes('running'))
   assert.equal(select(home).value, 'claude', 'the default choice')
   assert.equal(home.$('.agent .label')!.textContent, 'Claude')
+  assert.equal(home.$('.agent .sub')!.textContent, '')
   assert.equal(select(home).disabled, false)
   select(home).value = 'codex'
   select(home).dispatchEvent(new home.dom.win.Event('change', { bubbles: true }) as unknown as Event)
@@ -35,7 +37,7 @@ test('when the agent goes away the choice falls back to a new agent and the sele
 
 test('opening the composer asks for the agents again', async () => {
   const home = await panel()
-  home.$('.back')?.click()
+  home.$('.cancel')?.click()
   home.state.agents = [agentRow]
   const before = home.requests.filter((r) => r.name === 'dc.agents').length
   home.$('.new')!.click()

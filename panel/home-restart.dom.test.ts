@@ -8,7 +8,7 @@ import { design, loadHome, type Home } from './test-home.ts'
 let loaded: Promise<Home> | undefined
 const panel = () => (loaded ??= (mock.timers.enable({ apis: ['setInterval'] }), loadHome(Window, { designs: [design('landing', 'Landing page')], focused: 'w1' })))
 const loads = (home: Home) => home.requests.filter((r) => r.name === 'dc.home').length
-const titles = (home: Home) => home.$$('section[aria-label="All designs"] .design .t').map((node) => node.textContent!.trim())
+const titles = (home: Home) => home.$$('section[aria-label="Designs"] .design.mini .t').map((node) => node.textContent!.trim())
 
 test('the panel starts with what the worker has', async () => {
   const home = await panel()

@@ -37,9 +37,11 @@ const mix = (a: string, b: string, share: number) => {
 
 // Orca's palettes as the panel sees them: its default light and dark themes, and a coloured theme (the owner's).
 const PALETTES = {
-  light: { dark: false, bg: '#ffffff', card: '#f8f8fa', muted: '#eeeef2', fg: '#18181b', mutedFg: '#6b6b74', primary: '#2563eb', destructive: '#e5484d' },
-  dark: { dark: true, bg: '#121216', card: '#1a1a20', muted: '#26262e', fg: '#ededef', mutedFg: '#a6a6b0', primary: '#7aa2ff', destructive: '#e5484d' },
-  'Orca dark': { dark: true, bg: '#282a36', card: '#343746', muted: '#343746', fg: '#f8f8f2', mutedFg: '#a9abc0', primary: '#bd93f9', destructive: '#e5484d' },
+  light: { dark: false, bg: '#ffffff', card: '#f8f8fa', muted: '#eeeef2', fg: '#18181b', mutedFg: '#6b6b74', primary: '#2563eb', primaryFg: '#ffffff', destructive: '#e5484d' },
+  dark: { dark: true, bg: '#121216', card: '#1a1a20', muted: '#26262e', fg: '#ededef', mutedFg: '#a6a6b0', primary: '#7aa2ff', primaryFg: '#121216', destructive: '#e5484d' },
+  'Orca dark': { dark: true, bg: '#282a36', card: '#343746', muted: '#343746', fg: '#f8f8f2', mutedFg: '#a9abc0', primary: '#bd93f9', primaryFg: '#282a36', destructive: '#e5484d' },
+  // Orca 1.4.287's default light theme, read from its bundled CSS: the one the family look is drawn for.
+  'Orca light': { dark: false, bg: '#ffffff', card: '#ffffff', muted: '#f5f5f5', fg: '#0a0a0a', mutedFg: '#696969', primary: '#171717', primaryFg: '#fafafa', destructive: '#e40014' },
 } as const
 
 for (const [name, p] of Object.entries(PALETTES)) {
@@ -73,22 +75,43 @@ for (const [name, p] of Object.entries(PALETTES)) {
   })
 
   test(`${name}: the marks reach 3:1 on the panel background and on a row's card`, () => {
-    // Working (the spinner and the active artboard) and done (the check and the dot) are drawn in the ink, never the pale fill.
-    for (const hueName of ['info', 'success'] as const) {
+    // Working (the spinner and the active artboard), done (the check), needs you (a row's mark) and unreadable (its mark) are drawn in the ink, never the pale fill.
+    for (const hueName of ['info', 'success', 'warning', 'danger'] as const) {
       for (const surface of [p.bg, p.card]) {
         const ratio = contrast(mix(hues[hueName], p.fg, 0.5), surface)
         assert.ok(ratio >= 3, `${name}: the ${hueName} mark on ${surface} is ${ratio.toFixed(2)}:1; need 3:1`)
       }
     }
   })
+
+  test(`${name}: the headline pill, its follow-on facts and the small labels keep 4.5:1`, () => {
+    // The pill is the accent with its own foreground; the facts are muted (or warning ink when not refreshed) over the header's accent wash.
+    assert.ok(contrast(p.primaryFg, p.primary) >= 4.5, `${name}: the pill's text on the accent is ${contrast(p.primaryFg, p.primary).toFixed(2)}:1`)
+    const wash = mix(p.primary, p.bg, 0.06)
+    assert.ok(contrast(mix(hues.warning, p.fg, 0.5), wash) >= 4.5, `${name}: warning ink on the header wash`)
+    // The 9.5px fact labels (Artboards, Started, workspace names) are muted on the panel background and on a card.
+    for (const surface of [p.bg, p.card]) assert.ok(contrast(p.mutedFg, surface) >= 4.5, `${name}: a fact label on ${surface}`)
+    // The footer in warning ink when the designs are stale, on the panel background.
+    assert.ok(contrast(mix(hues.warning, p.fg, 0.5), p.bg) >= 4.5, `${name}: the stale footer`)
+  })
+
+  test(`${name}: a Needs you row keeps its text at 4.5:1 on the tint and on the row's hover and pressed tints`, () => {
+    // A row on the callout: the title in the foreground, the sentence and the age in ink. Hover lays 8% of the hue over the 14% tint, pressed 14%.
+    for (const share of [0.14, 0.14 + 0.08 * 0.86, 0.14 + 0.14 * 0.86]) {
+      const tint = mix(hues.warning, p.bg, share)
+      assert.ok(contrast(p.fg, tint) >= 4.5, `${name}: the title on a ${share.toFixed(2)} warning tint`)
+      assert.ok(contrast(mix(hues.warning, p.fg, 0.5), tint) >= 4.5, `${name}: the sentence on a ${share.toFixed(2)} warning tint`)
+    }
+  })
 }
 
 test('the panel draws working in info blue, needs you in warning and done in success, with no violet left', () => {
   const css = read('./home-css.ts')
-  assert.match(css, /\.banner\.live \{ --fb-tone: var\(--fb-info\)/)
-  assert.match(css, /\.banner\.needs \{ --fb-tone: var\(--fb-warning\)/)
+  assert.match(css, /\.tone\.info \{ --t: var\(--fb-info\)/)
+  assert.match(css, /\.tone\.warning, \.tone\[data-tone="warning"\] \{ --t: var\(--fb-warning\)/)
+  assert.match(css, /\.tl li\.done \.mk \{ color: var\(--fb-success-ink\)/)
   assert.ok(!/#6a4fa6|#a493e0|--oc-live|--oc-needs|--oc-done/.test(css), 'the old violet and its tones are gone')
-  assert.ok(!/border-inline-start/.test(css), 'no 3px inline-start strip: the banner is a callout')
+  assert.ok(!/border-inline-start/.test(css), 'no 3px inline-start strip: Needs you is a callout')
 })
 
 test('the tokens, the logo and the wordmark the panel carries are the files in branding/fishbone', () => {
