@@ -1,5 +1,6 @@
 import { assert, test } from 'orca/testing'
-import { buildPreviewSrcdoc, buildSrcdoc, PREVIEW_CSP, RUNTIME_SOURCE } from './runtime.ts'
+import { Window } from 'happy-dom'
+import { buildPreviewSrcdoc, buildSrcdoc, DESIGN_CSP, PREVIEW_CSP, RUNTIME_SOURCE } from './runtime.ts'
 import { FAN_OUT_PINS_SRC, JOIN_TEXTS_SRC, PIN_POSITION_SRC } from './runtime-helpers.ts'
 
 // The helpers run inside the artboard iframe as plain JS source; test that exact source.
@@ -74,11 +75,11 @@ test('the tweak highlight is an outline only: no fill over the element', () => {
 test('a preview has the policy first, the runtime nowhere, and no scrolling', () => {
   const page = '<!doctype html><html><head><title>Cart</title></head><body><p>Total 4</p></body></html>'
   const preview = buildPreviewSrcdoc(page)
-  assert.ok(preview.startsWith('<!doctype html><meta http-equiv="Content-Security-Policy" content="' + PREVIEW_CSP + '">'))
+  policyFirst(preview, PREVIEW_CSP, 'preview')
   assert.ok(preview.includes('html,body{overflow:hidden!important}'))
   assert.ok(!preview.includes(RUNTIME_SOURCE.slice(0, 40)), 'the runtime does not run in a preview')
   assert.ok(preview.includes('<p>Total 4</p>'))
-  assert.equal(buildPreviewSrcdoc('<p>Bare</p>').startsWith('<meta http-equiv="Content-Security-Policy"'), true, 'a page with no head gets the policy first')
+  policyFirst(buildPreviewSrcdoc('<p>Bare</p>'), PREVIEW_CSP, 'a page with no head gets the policy first')
 })
 
 test('a preview allows no script and no network, and a design page keeps its own scripts out of reach', () => {
@@ -92,52 +93,76 @@ test('a preview allows no script and no network, and a design page keeps its own
   assert.ok(buildSrcdoc('<html><head></head></html>').includes("script-src 'unsafe-inline' 'unsafe-eval'"))
 })
 
-// S2: the policy and the runtime come before every byte of the agent's page, wherever (or whether) it has a <head>.
-// Only whitespace, a doctype and complete comments may stay in front, so a doctype still gives standards mode.
-const CSP_META = '<meta http-equiv="Content-Security-Policy"'
-const policyFirst = (doc: string, page: string) => {
-  const at = doc.indexOf(CSP_META)
-  assert.ok(at >= 0, 'the policy is there')
-  const before = doc.slice(0, at)
-  assert.match(before, /^\s*(?:<!--(?!-?>)[\s\S]*?--!?>\s*)*(?:<!doctype[^>]*>)?$/i, `only a doctype or comments before the policy: ${JSON.stringify(before)}`)
-  assert.ok(doc.endsWith(page.slice(before.length)), 'the page follows, unchanged')
+// S2/N2: every artboard and preview document is our own shell (doctype, html, head with the policy first),
+// whatever the agent's page holds. Checked by parsing the output with happy-dom's HTML parser, not by
+// matching text: the policy must be the head's first element and the only policy in the document.
+const parse = (doc: string) => {
+  const win = new Window({ settings: { disableJavaScriptEvaluation: true, disableIframePageLoading: true } })
+  const parsed = new win.DOMParser().parseFromString(doc, 'text/html') as unknown as Document
+  return { parsed, close: () => win.close() }
+}
+const policyFirst = (doc: string, csp: string, label: string) => {
+  const { parsed, close } = parse(doc)
+  try {
+    const policies = [...parsed.querySelectorAll('meta')].filter((meta) => meta.getAttribute('http-equiv')?.toLowerCase() === 'content-security-policy')
+    assert.equal(policies.length, 1, `${label}: exactly one policy`)
+    assert.equal(policies[0]!.getAttribute('content'), csp, `${label}: our policy`)
+    // (Booleans: printing two DOM nodes on a failure would never finish.)
+    assert.ok(parsed.head.firstElementChild === policies[0], `${label}: the policy is the head's first element`)
+    assert.ok(parsed.head.firstChild === policies[0], `${label}: nothing at all comes before it in the head`)
+    assert.equal(parsed.firstChild?.nodeType, 10, `${label}: the document starts with a doctype (standards mode)`)
+    assert.equal(parsed.doctype?.name, 'html', label)
+    return parsed
+  } finally {
+    close()
+  }
 }
 
-test('S2: a script before <head> comes after the policy and the runtime', () => {
-  const page = '<script>globalThis.beforePolicy=true</script><html><head><title>A</title></head><body></body></html>'
-  for (const doc of [buildSrcdoc(page), buildPreviewSrcdoc(page)]) policyFirst(doc, page)
-  const doc = buildSrcdoc(page)
-  assert.ok(doc.indexOf(RUNTIME_SOURCE.slice(0, 40)) < doc.indexOf('beforePolicy'), 'the runtime runs before the page')
-})
+/** Pages an agent could write, including the re-review's quoted doctype. */
+const HOSTILE = [
+  '<!DOCTYPE html PUBLIC "x>"><script>a()</script><img src="https://example.invalid/x">',
+  "<!DOCTYPE html SYSTEM 'y>'><img src=\"https://example.invalid/y\">",
+  '<!DOCTYPE HTML><HTML LANG="fr"><HEAD><TITLE>A</TITLE></HEAD><BODY><P>x</P></BODY></HTML>',
+  '<script>globalThis.beforePolicy=true</script><html><head><title>A</title></head><body></body></html>',
+  '<!doctype html><!-- <head> --><img src="https://example.com/x.png"><html><head></head></html>',
+  '<!doctype html><script>var s = "<head>"</script><html><head></head></html>',
+  '<!doctype html><div title="<head>"><img src="https://example.com/x.png"></div>',
+  '<![CDATA[<head>]]><img src="https://example.com/x.png">',
+  '<!--><script>evil()</script>-->', '<!---><script>evil()</script>-->', '<!-- x --!><script>evil()</script>-->',
+  '<!-- never closed <script>x()</script>',
+  '', '<p>Bare</p>', '</head><script>x()</script>', '<head', '<!doctype html', '<html><head><head><script>x()</script>',
+  '﻿<!doctype html><p>x</p>',
+  '<meta charset="utf-8"><!DOCTYPE html><html><head><title>Late doctype</title></head></html>',
+]
 
-test('S2: a <head> inside a comment, a script or an attribute does not take the policy', () => {
-  for (const page of [
-    '<!doctype html><!-- <head> --><img src="https://example.com/x.png"><html><head></head></html>',
-    '<!doctype html><script>var s = "<head>"</script><html><head></head></html>',
-    '<!doctype html><div title="<head>"><img src="https://example.com/x.png"></div>',
-    '<!doctype html><html><head data-x="<head>"><link rel="stylesheet" href="https://example.com/a.css"></head></html>',
-  ]) {
-    policyFirst(buildSrcdoc(page), page)
-    policyFirst(buildPreviewSrcdoc(page), page)
+test('N2: every artboard and preview has exactly one policy, first in a head of our own, whatever the page holds', () => {
+  for (const page of HOSTILE) {
+    policyFirst(buildSrcdoc(page), DESIGN_CSP, `artboard ${JSON.stringify(page)}`)
+    policyFirst(buildPreviewSrcdoc(page), PREVIEW_CSP, `preview ${JSON.stringify(page)}`)
   }
 })
 
-test('S2: a doctype and comments in front keep their place, and a comment that closes early is not skipped', () => {
-  const page = '<!-- made by an agent -->\n<!DOCTYPE html>\n<html lang="fr"><head><title>A</title></head><body><p>x</p></body></html>'
-  const doc = buildSrcdoc(page)
-  assert.ok(doc.startsWith('<!-- made by an agent -->\n<!DOCTYPE html>' + CSP_META), 'standards mode stays: the doctype is still first')
-  policyFirst(doc, page)
-  // `<!-->` and `<!--->` end a comment at once in HTML, so the script after them is markup the policy must come before.
-  for (const page of ['<!--><script>evil()</script>-->', '<!---><script>evil()</script>-->', '<!-- x --!><script>evil()</script>-->']) {
-    const doc = buildSrcdoc(page)
-    policyFirst(doc, page)
-    assert.ok(doc.indexOf(CSP_META) < doc.indexOf('evil'), page)
+test('N2: the runtime comes right after the policy, before any of the page', () => {
+  for (const page of HOSTILE) {
+    const parsed = parse(buildSrcdoc(page)).parsed
+    const second = parsed.head.children[1]!
+    assert.equal(second.tagName, 'SCRIPT', JSON.stringify(page))
+    assert.ok(second.textContent!.startsWith(RUNTIME_SOURCE.slice(0, 40)), JSON.stringify(page))
+    assert.equal([...parsed.scripts].indexOf(second as HTMLScriptElement), 0, `the runtime is the first script: ${JSON.stringify(page)}`)
   }
 })
 
-test('S2: malformed or empty pages still get the policy first', () => {
-  for (const page of ['', '<p>Bare</p>', '</head><script>x()</script>', '<head', '<!doctype html', '<html><head><head><script>x()</script>', '﻿<!doctype html><p>x</p>', '<!-- never closed <script>x()</script>']) {
-    policyFirst(buildSrcdoc(page), page)
-    policyFirst(buildPreviewSrcdoc(page), page)
+test('N2: the page keeps its own html and body attributes, its head content and its body', () => {
+  const page = '<!-- made by an agent -->\n<!DOCTYPE html>\n<html lang="fr" class="dark"><head><title>Panier</title><style>p{color:red}</style></head><body class="b"><p>x</p></body></html>'
+  for (const doc of [buildSrcdoc(page), buildPreviewSrcdoc(page)]) {
+    const { parsed, close } = parse(doc)
+    assert.equal(parsed.documentElement.getAttribute('lang'), 'fr')
+    assert.equal(parsed.documentElement.getAttribute('class'), 'dark')
+    assert.equal(parsed.title, 'Panier')
+    assert.ok([...parsed.head.querySelectorAll('style')].some((style) => style.textContent!.includes('color:red')), 'the page\'s style stays in the head')
+    assert.equal(parsed.body.getAttribute('class'), 'b')
+    assert.equal(parsed.body.querySelector('p')?.textContent, 'x')
+    assert.equal(parsed.querySelectorAll('html').length, 1)
+    close()
   }
 })
