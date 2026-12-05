@@ -564,9 +564,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   let view: View = { x: 48, y: 48, zoom: 1 };
   let userMoved = false;
   let mode: CanvasMode = "move";
-  const undoStack: UndoEntry[] = [];
-  const redoStack: UndoEntry[] = [];
-  const pendingMoves = new Map<string, { board: Board; dcId: string; before: MoveStyle; after: MoveStyle; timer: ReturnType<typeof setTimeout> }>();
+  /** Undo and Redo, per design: an edit made in one design is never replayed on another. */
+  const histories = new Map<string, { undo: UndoEntry[]; redo: UndoEntry[] }>();
+  /** Moves waiting to be merged and written, each with the design it was made in. */
+  const pendingMoves = new Map<string, { slug: string; board: Board; dcId: string; before: MoveStyle; after: MoveStyle; timer: ReturnType<typeof setTimeout> }>();
   let unmovableToastAt = 0;
   let guides = false;
   let showResolved = false;
@@ -594,9 +595,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   let sideDecided = false;
   /** The tweak values on screen; ahead of the server's while a save is pending. */
   let tweakValues: TweakValues = {};
-  let tweakSave: ReturnType<typeof setTimeout> | null = null;
+  /** A tweak change waiting to be saved: the design it was made in and the values as they were then. */
+  let tweakSave: { timer: ReturnType<typeof setTimeout>; slug: string; values: TweakValues } | null = null;
   let tweakSaving: Promise<void> = Promise.resolve();
-  let tweaksInFlight = 0;
+  /** Saves still running, per design: only that design's saved values wait for them. */
+  const tweaksInFlight = new Map<string, number>();
   let tweaksRendered = "";
   /** The tweak whose elements the artboards are outlining, by its variable. */
   let tweakShown: string | null = null;
@@ -2037,8 +2040,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         button(t("pickChild"), "arrowDown", () => step("child"), "dc-btn dc-icon dc-mini"),
       );
       const box = composer(state.draft, t("addComment"), t("adding"), async (text) => {
-          if (!slug) return;
-          const comment = await api.addComment(slug, text, { artboardId: state.boardId, ...state.picked });
+          const owner = slug;
+          if (!owner) return;
+          const comment = await api.addComment(owner, text, { artboardId: state.boardId, ...state.picked });
+          if (slug !== owner) return;
           comments = [...comments, comment];
           closePopover();
           refreshComments();
@@ -2047,8 +2052,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
           else if (!sideOpen()) {
             sideTab = "comments";
             // Said once per design: after the first, the badge on the panel button is enough.
-            if (!toldSaved.has(slug)) {
-              toldSaved.add(slug);
+            if (!toldSaved.has(owner)) {
+              toldSaved.add(owner);
               toast(t("commentSaved"), { ok: true });
             }
           }
@@ -2079,10 +2084,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       if (state.editing) {
         node.append(
           composer(comment.body, t("save"), t("saving"), async (text) => {
-            if (!slug) return;
+            const owner = slug;
+            if (!owner) return;
             // An edited comment the agent already saw goes out again with the next batch.
             const patch = comment.status === "sent" ? { body: text, status: "pending" as const } : { body: text };
-            const updated = await api.updateComment(slug, comment.id, patch);
+            const updated = await api.updateComment(owner, comment.id, patch);
+            if (slug !== owner) return;
             comments = comments.map((candidate) => (candidate.id === updated.id ? updated : candidate));
             state.editing = false;
             refreshComments();
@@ -2102,9 +2109,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         }
         const row = el("div", "dc-row");
         const change = async (patch: { status: CommentStatus }) => {
-          if (!slug) return;
+          const owner = slug;
+          if (!owner) return;
           try {
-            const updated = await api.updateComment(slug, comment.id, patch);
+            const updated = await api.updateComment(owner, comment.id, patch);
+            if (slug !== owner) return;
             comments = comments.map((candidate) => (candidate.id === updated.id ? updated : candidate));
             refreshComments();
           } catch (error) {
@@ -2116,6 +2125,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
             if (!slug) return;
             const deleted = slug;
             api.deleteComment(deleted, comment.id).then(() => {
+              if (slug !== deleted) return;
               comments = comments.filter((candidate) => candidate.id !== comment.id);
               closePopover();
               refreshComments();
@@ -2126,6 +2136,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
                   // The API takes a status but not a resolution note: a resolved comment comes back resolved, without its note.
                   api.addComment(deleted, comment.body, comment.anchor).then(async (back) => {
                     if (comment.status !== "pending") back = await api.updateComment(deleted, back.id, { status: comment.status });
+                    if (slug !== deleted) return;
                     comments = [...comments, back];
                     refreshComments();
                   }).catch(fail);
@@ -2167,7 +2178,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   async function sendComments(): Promise<void> {
     const batch = pending();
-    if (!slug || batch.length === 0 || sending) return;
+    // The batch belongs to this design even when another is shown before delivery ends.
+    const owner = slug;
+    const manifest = design?.manifest ?? null;
+    if (!owner || batch.length === 0 || sending) return;
     sending = true;
     sendConfirmed = false;
     renderSide();
@@ -2177,31 +2191,34 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         if (found) dropGoneAgent(sheetModel(found.rows, found.preferred));
       }
       await api.sendToAgent(
-        commentsPrompt(slug, design?.manifest ?? null, batch),
+        commentsPrompt(owner, manifest, batch),
         "comments",
         () => {
           sendConfirmed = true;
           renderSide();
         },
-        commentsSummary(design?.manifest ?? null, batch, (anchor) => elementName(t, anchor)),
+        commentsSummary(manifest, batch, (anchor) => elementName(t, anchor)),
         chosenAgent ?? undefined,
         sendFacts(batch),
       );
-      await api.markSent(slug, batch.map((comment) => comment.id));
+      await api.markSent(owner, batch.map((comment) => comment.id));
       const sentIds = new Set(batch.map((comment) => comment.id));
       const now = Date.now();
-      comments = comments.map((comment) => (sentIds.has(comment.id) ? { ...comment, status: "sent" as const, sentAt: now } : comment));
-      for (const id of sentIds) flash.add(id);
-      sentBatch = { slug, ids: sentIds };
-      setFinished(null);
-      settled = false;
-      sawWorking = false;
-      sentFlash = true;
-      if (sentFlashTimer) clearTimeout(sentFlashTimer);
-      sentFlashTimer = setTimeout(() => {
-        sentFlash = false;
-        renderSide();
-      }, 600);
+      // Another design shown meanwhile keeps its own comments and state; this one's are read again when it is opened.
+      if (slug === owner) {
+        comments = comments.map((comment) => (sentIds.has(comment.id) ? { ...comment, status: "sent" as const, sentAt: now } : comment));
+        for (const id of sentIds) flash.add(id);
+        sentBatch = { slug: owner, ids: sentIds };
+        setFinished(null);
+        settled = false;
+        sawWorking = false;
+        sentFlash = true;
+        if (sentFlashTimer) clearTimeout(sentFlashTimer);
+        sentFlashTimer = setTimeout(() => {
+          sentFlash = false;
+          renderSide();
+        }, 600);
+      }
       toast(t(batch.length === 1 ? "sent_one" : "sent_other", { count: String(batch.length) }), { ok: true });
     } catch (error) {
       fail(error);
@@ -2385,28 +2402,44 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   // ---- Moving ------------------------------------------------------------------------------
 
+  /** The Undo and Redo lists of one design. */
+  function history(owner: string): { undo: UndoEntry[]; redo: UndoEntry[] } {
+    let found = histories.get(owner);
+    if (!found) histories.set(owner, (found = { undo: [], redo: [] }));
+    return found;
+  }
+
+  /** A change made in `owner` that Undo can take back; a new change ends what Redo had. */
+  function remember(owner: string, entry: UndoEntry): void {
+    const list = history(owner);
+    list.undo.push(entry);
+    list.redo.length = 0;
+  }
+
   /**
-   * Runs one write to a page after earlier writes to it, keeping the page's source hash current.
-   * On failure it puts the page back with `revert` and reloads the design.
+   * Runs one write to a page of `owner` after earlier writes to it, keeping the page's source hash current.
+   * The board is the one the change was made on, so the write goes to that design even after another is shown.
+   * On failure it puts the page back with `revert` and reloads the design, when it is still the one shown.
    */
   function writePage(
     board: Board,
-    write: (expected: string) => Promise<{ source: string; version: string }>,
+    owner: string,
+    write: (owner: string, expected: string) => Promise<{ source: string; version: string }>,
     revert: () => void,
     errors: { conflict: string; failed: string },
   ): Promise<boolean> {
     const run = async (): Promise<boolean> => {
-      if (!slug) return false;
       try {
-        const result = await write(board.view.source);
+        const result = await write(owner, board.view.source);
         board.view = { ...board.view, source: result.source };
         board.selfVersion = result.version;
         return true;
       } catch (error) {
-        revert();
+        const shown = slug === owner;
+        if (shown) revert();
         const message = describeFailure(error);
         toast(/changed on disk/.test(message) ? t(errors.conflict, { file: board.view.file }) : t(errors.failed, { error: message }), { error: true });
-        void loadDesign();
+        if (shown) void loadDesign();
         return false;
       }
     };
@@ -2416,38 +2449,41 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   /** Writes one element's style. */
-  function writeElement(board: Board, dcId: string, style: MoveStyle, revert: MoveStyle): Promise<boolean> {
+  function writeElement(board: Board, owner: string, dcId: string, style: MoveStyle, revert: MoveStyle): Promise<boolean> {
     return writePage(
       board,
-      (expected) => api.moveElement(slug!, board.view.id, dcId, style, expected),
+      owner,
+      (to, expected) => api.moveElement(to, board.view.id, dcId, style, expected),
       () => post(board, { type: "set-style", dcId, style: revert }),
       { conflict: "moveConflict", failed: "moveFailed" },
     );
   }
 
   /** Writes one text node's text, which the page shows already. */
-  function writeText(board: Board, target: TextTarget, from: string, to: string): Promise<boolean> {
+  function writeText(board: Board, owner: string, target: TextTarget, from: string, to: string): Promise<boolean> {
     return writePage(
       board,
-      (expected) => api.editText(slug!, board.view.id, target, from, to, expected),
+      owner,
+      (into, expected) => api.editText(into, board.view.id, target, from, to, expected),
       () => post(board, { type: "set-text", target, text: from }),
       { conflict: "textConflict", failed: "textFailed" },
     );
   }
 
   async function textEdited(board: Board, target: TextTarget, before: string, after: string): Promise<void> {
-    if (await writeText(board, target, before, after)) {
-      undoStack.push({ kind: "text", boardId: board.view.id, target, before, after });
-      redoStack.length = 0;
-    }
+    const owner = slug;
+    if (!owner) return;
+    if (await writeText(board, owner, target, before, after)) remember(owner, { kind: "text", boardId: board.view.id, target, before, after });
   }
 
   /** Nudges and drags arrive as they happen: merge them and write once they go quiet (first before, last after, per property). */
   function queueMove(board: Board, dcId: string, before: MoveStyle, after: MoveStyle): void {
+    if (!slug) return;
     const key = `${board.view.id}\u0000${dcId}`;
     const existing = pendingMoves.get(key);
     if (existing) clearTimeout(existing.timer);
     const entry = {
+      slug,
       board,
       dcId,
       before: { ...before, ...existing?.before },
@@ -2461,29 +2497,34 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const entry = pendingMoves.get(key);
     if (!entry) return;
     pendingMoves.delete(key);
-    if (await writeElement(entry.board, entry.dcId, entry.after, entry.before)) {
-      undoStack.push({ kind: "element", boardId: entry.board.view.id, dcId: entry.dcId, before: entry.before, after: entry.after });
-      redoStack.length = 0;
+    clearTimeout(entry.timer);
+    if (await writeElement(entry.board, entry.slug, entry.dcId, entry.after, entry.before)) {
+      remember(entry.slug, { kind: "element", boardId: entry.board.view.id, dcId: entry.dcId, before: entry.before, after: entry.after });
     }
   }
 
-  async function applyEntry(entry: UndoEntry, side: "before" | "after"): Promise<boolean> {
+  /** Writes now the moves still waiting, each to its own design (before another design is shown, or the canvas closes). */
+  function flushMoves(): void {
+    for (const key of [...pendingMoves.keys()]) void flush(key);
+  }
+
+  async function applyEntry(owner: string, entry: UndoEntry, side: "before" | "after"): Promise<boolean> {
     const board = boards.get(entry.boardId);
-    if (!board || !slug) return false;
+    if (!board || slug !== owner) return false;
     if (entry.kind === "element") {
       const style = entry[side];
       post(board, { type: "set-style", dcId: entry.dcId, style: style as Record<string, string> });
-      return writeElement(board, entry.dcId, style, side === "before" ? entry.after : entry.before);
+      return writeElement(board, owner, entry.dcId, style, side === "before" ? entry.after : entry.before);
     }
     if (entry.kind === "text") {
       const [from, to] = side === "before" ? [entry.after, entry.before] : [entry.before, entry.after];
       post(board, { type: "set-text", target: entry.target, text: to });
-      return writeText(board, entry.target, from, to);
+      return writeText(board, owner, entry.target, from, to);
     }
     const position = entry[side];
     try {
-      await api.moveArtboard(slug, entry.boardId, position);
-      setBoardPosition(board, position);
+      await api.moveArtboard(owner, entry.boardId, position);
+      if (slug === owner) setBoardPosition(board, position);
       return true;
     } catch (error) {
       toast(t("moveFailed", { error: describeFailure(error) }), { error: true });
@@ -2492,15 +2533,21 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   async function undo(): Promise<void> {
-    const entry = undoStack.pop();
+    const owner = slug;
+    if (!owner) return;
+    const list = history(owner);
+    const entry = list.undo.pop();
     if (!entry) return;
-    if (await applyEntry(entry, "before")) redoStack.push(entry);
+    if (await applyEntry(owner, entry, "before")) list.redo.push(entry);
   }
 
   async function redo(): Promise<void> {
-    const entry = redoStack.pop();
+    const owner = slug;
+    if (!owner) return;
+    const list = history(owner);
+    const entry = list.redo.pop();
     if (!entry) return;
-    if (await applyEntry(entry, "after")) undoStack.push(entry);
+    if (await applyEntry(owner, entry, "after")) list.undo.push(entry);
   }
 
   function setBoardPosition(board: Board, position: { x: number; y: number } | null): void {
@@ -2576,16 +2623,14 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         return;
       }
       if (!board.placed || !slug) return;
+      const owner = slug;
       const after = { x: board.placed.x, y: board.placed.y };
       userMoved = true;
       setBoardPosition(board, after);
-      api.moveArtboard(slug, board.view.id, after).then(
-        () => {
-          undoStack.push({ kind: "artboard", boardId: board.view.id, before, after });
-          redoStack.length = 0;
-        },
+      api.moveArtboard(owner, board.view.id, after).then(
+        () => remember(owner, { kind: "artboard", boardId: board.view.id, before, after }),
         (error) => {
-          setBoardPosition(board, before);
+          if (slug === owner) setBoardPosition(board, before);
           toast(t("moveFailed", { error: describeFailure(error) }), { error: true });
         },
       );
@@ -2876,27 +2921,36 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     tweaksRendered = JSON.stringify([declaredTweaks(), tweakValues]);
     sendTweaks();
     renderTweakButtons();
-    if (tweakSave) clearTimeout(tweakSave);
-    tweakSave = setTimeout(() => {
-      tweakSave = null;
-      void persistTweaks();
-    }, 400);
+    if (tweakSave) clearTimeout(tweakSave.timer);
+    tweakSave = null;
+    // The design and its values are taken now, so a switch before the save can't send them to another design.
+    if (slug) tweakSave = { slug, values: prune(declaredTweaks(), tweakValues), timer: setTimeout(flushTweaks, 400) };
     return checked;
   }
 
-  /** Saves the values on screen, after earlier saves. */
-  function persistTweaks(): Promise<boolean> {
-    if (tweakSave) {
-      clearTimeout(tweakSave);
+  /** Saves at once a tweak change still waiting, to the design it was made in. */
+  function flushTweaks(): void {
+    const waiting = tweakSave;
+    if (!waiting) return;
+    clearTimeout(waiting.timer);
+    tweakSave = null;
+    void persistTweaks(waiting.slug, waiting.values);
+  }
+
+  const savingTweaks = (owner: string) => (tweakSave?.slug === owner ? 1 : 0) + (tweaksInFlight.get(owner) ?? 0) > 0;
+
+  /** Saves the values on screen (or the given values of the given design), after earlier saves. */
+  function persistTweaks(wanted: string | null = slug, values?: TweakValues): Promise<boolean> {
+    if (tweakSave && tweakSave.slug === wanted) {
+      clearTimeout(tweakSave.timer);
       tweakSave = null;
     }
-    const wanted = slug;
     if (!wanted) return Promise.resolve(false);
-    const values = prune(declaredTweaks(), tweakValues);
-    tweaksInFlight++;
+    values ??= prune(declaredTweaks(), tweakValues);
+    tweaksInFlight.set(wanted, (tweaksInFlight.get(wanted) ?? 0) + 1);
     const run = async (): Promise<boolean> => {
       try {
-        const result = await api.saveTweaks(wanted, values);
+        const result = await api.saveTweaks(wanted, values!);
         if (slug === wanted) {
           for (const [id, version] of Object.entries(result.versions)) {
             const board = boards.get(id);
@@ -2908,7 +2962,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         toast(t("tweaksSaveFailed", { error: describeFailure(error) }), { error: true });
         return false;
       } finally {
-        tweaksInFlight--;
+        const left = (tweaksInFlight.get(wanted) ?? 1) - 1;
+        if (left > 0) tweaksInFlight.set(wanted, left);
+        else tweaksInFlight.delete(wanted);
       }
     };
     const next = tweakSaving.then(run, run);
@@ -2917,8 +2973,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   async function resetTweaks(): Promise<void> {
+    const owner = slug;
     const before = tweakValues;
-    const count = Object.keys(prune(declaredTweaks(), before)).length;
+    const kept = prune(declaredTweaks(), before);
+    const count = Object.keys(kept).length;
     tweakValues = {};
     sendTweaks();
     renderTweaks(true);
@@ -2929,6 +2987,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         action: {
           label: t("undo"),
           run: () => {
+            // The toast can outlive the design: Undo then puts that design's values back without touching this one.
+            if (slug !== owner) {
+              if (owner) void persistTweaks(owner, kept);
+              return;
+            }
             tweakValues = before;
             sendTweaks();
             renderTweaks(true);
@@ -4151,6 +4214,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   async function selectDesign(next: string | null): Promise<void> {
     if (next === slug && design) return;
+    // What the outgoing design still has waiting is written to it now, before its state goes.
+    if (next !== slug) {
+      flushMoves();
+      flushTweaks();
+    }
     slug = next;
     options.onSlugChange(next);
     design = null;
@@ -4201,7 +4269,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       if (finishTimer) summarizeFinish();
       else maybeFinished();
       // Values the user is still changing win over the saved ones.
-      if (!tweakSave && tweaksInFlight === 0) tweakValues = next.tweakValues;
+      if (!savingTweaks(wanted)) tweakValues = next.tweakValues;
       // A design that can't be read replaces the canvas with an empty state; the poll brings the
       // canvas back by itself once the file is fixed.
       if (next.manifest) {
@@ -4779,7 +4847,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       destroyed = true;
       if (focusTimer) clearTimeout(focusTimer);
       focusTimer = null;
-      for (const key of [...pendingMoves.keys()]) void flush(key);
+      flushMoves();
+      flushTweaks();
       clearInterval(timer);
       stopGlide();
       doc.removeEventListener("visibilitychange", syncHidden);
