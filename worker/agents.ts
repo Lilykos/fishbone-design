@@ -171,8 +171,8 @@ async function resume(host: HostCaller, workspaceId: string, recorded: { agent: 
   return terminalId;
 }
 
-const TYPE_RETRY_MS = 1_000;
-const TYPE_WAIT_MS = 20_000;
+/** How long a just-started agent's refusals are retried; tests shorten it. */
+export const typing = { retryMs: 1_000, waitMs: 20_000 };
 
 /** The request is saved even when its pointer can't be typed, so the message names the file to paste. */
 function notAccepted(pointer: Pointer): Error {
@@ -182,20 +182,28 @@ function notAccepted(pointer: Pointer): Error {
   );
 }
 
+/** Host refusals that will not change by waiting: the text is not tried again. */
+const LASTING = new Set(["invalid_request", "invalid_params", "unknown_method", "capability_denied", "not_permitted", "cancelled", "too_large"]);
+
 /**
- * Types into a just-started agent. Orca lists a new agent before its terminal takes plugin input,
- * and refuses the text meanwhile (seen live as consent_required), so it is retried for a while.
+ * Types the pointer into the agent's terminal. It counts as delivered only when Orca answers
+ * { accepted: true }. A just-started agent (launched or resumed) is listed before its terminal takes
+ * plugin input, and Orca refuses the text meanwhile (seen live as consent_required, or as
+ * { accepted: false }), so those refusals are retried for a while; a running agent gets one try.
+ * On a final refusal the request file stays and the error says how to hand it over by hand.
  */
-async function typeWhenAccepted(host: HostCaller, terminalId: string, pointer: Pointer): Promise<void> {
-  const end = Date.now() + TYPE_WAIT_MS;
+async function deliver(host: HostCaller, terminalId: string, pointer: Pointer, starting: boolean): Promise<void> {
+  const end = Date.now() + (starting ? typing.waitMs : 0);
   for (;;) {
+    let lasting = false;
     try {
-      await host.call("terminal.sendText", { terminalId, text: pointer.line, enter: true });
-      return;
-    } catch {
-      if (Date.now() > end) throw notAccepted(pointer);
-      await new Promise((resolve) => setTimeout(resolve, TYPE_RETRY_MS));
+      const sent = (await host.call("terminal.sendText", { terminalId, text: pointer.line, enter: true })) as { accepted?: unknown } | undefined;
+      if (sent?.accepted === true) return;
+    } catch (error) {
+      lasting = LASTING.has((error as { code?: string } | null)?.code ?? "");
     }
+    if (lasting || Date.now() >= end) throw notAccepted(pointer);
+    await new Promise((resolve) => setTimeout(resolve, typing.retryMs));
   }
 }
 
@@ -234,7 +242,7 @@ async function launchWith(
   markOwned(terminalId, workspaceId);
   const row = await waitForAgent(host, workspaceId, terminalId);
   if (!row) throw coded("action_failed", `[agent_not_ready] The ${launchedAgent} agent didn't start in time. It's still open in its terminal, so send again once it shows a prompt.`);
-  await typeWhenAccepted(host, terminalId, pointer);
+  await deliver(host, terminalId, pointer, true);
   return { terminalId, request: pointer.request, agent: launchedAgent };
 }
 
@@ -283,7 +291,6 @@ export async function send(host: HostCaller, input: SendInput, now = Date.now())
   const chosen = rows.find((row) => row.terminalId === terminalId);
   if (input.slug && !recorded && chosen && recordOf(chosen)) await store.rememberDesignAgent(input.root, input.slug, recordOf(chosen)!);
   const pointer = await prepare({ root: input.root, cwd: input.cwd ?? input.root }, input.slug, input.kind, input.text, now);
-  // A just-resumed agent refuses input for a moment, like a launched one.
   if (input.slug) {
     noteWork(input.workspaceId, input.slug, now);
     await dropCreated(input.workspaceId, input.slug);
@@ -291,10 +298,7 @@ export async function send(host: HostCaller, input: SendInput, now = Date.now())
     clearWork(input.workspaceId);
     await noteBrief(input.workspaceId, await store.listSlugs(input.root), now);
   }
-  if (resumed) await typeWhenAccepted(host, terminalId!, pointer);
-  else await host.call("terminal.sendText", { terminalId: terminalId!, text: pointer.line, enter: true }).catch(() => {
-    throw notAccepted(pointer);
-  });
+  await deliver(host, terminalId!, pointer, resumed);
   return { terminalId: terminalId!, request: pointer.request };
 }
 
