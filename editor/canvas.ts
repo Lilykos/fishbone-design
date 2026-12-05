@@ -1675,6 +1675,15 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
    * oldest first. The cards are the live comments (the rounds only say how they were grouped), so a
    * status that changed since the rounds were read shows at once.
    */
+  /** A warning card for a design file that can't be read, saying what to do (C9). */
+  function storageCallout(message: string): HTMLElement {
+    const card = el("section", "dc-group dc-callout dc-warning dc-storage-error");
+    const row = el("div", "dc-side-empty", message);
+    row.insertAdjacentHTML("afterbegin", icon("alert"));
+    card.append(row);
+    return card;
+  }
+
   /** One card of the thread: a title row (icon, name, a count or a note), optional fact labels, then its comments. */
   function threadCard(
     mark: IconName,
@@ -1797,8 +1806,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       const same = [...sideList.querySelectorAll<HTMLElement>(".dc-item")].find((node) => node.dataset.comment === focused);
       (same?.querySelector<HTMLElement>(`.${refocus.split(" ")[0]}`) ?? null)?.focus({ preventScroll: true });
     }
+    if (design?.manifest && design.commentsError) sideList.prepend(storageCallout(t("commentsUnreadable")));
     if (shown === 0 && design && !design.manifest) sideList.append(el("div", "dc-side-empty", t("sideUnreadable")));
-    else if (shown === 0 && design?.manifest) sideList.append(el("div", "dc-side-empty", t(mode === "comment" ? "noCommentsYetComment" : "noCommentsYet")));
+    else if (shown === 0 && design?.manifest && !design.commentsError) sideList.append(el("div", "dc-side-empty", t(mode === "comment" ? "noCommentsYetComment" : "noCommentsYet")));
     const count = pending().length;
     const running = agentStatus === "running" || agentStatus === "initializing";
     const name = agentName();
@@ -2821,7 +2831,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const empty = tweaks.length === 0;
     placeChildren(tweakActions, [changed || empty ? applyButton : suggestButton]);
     placeChildren(tweakQuiet, changed ? [resetButton, suggestButton] : empty ? [suggestButton] : []);
-    applyButton.disabled = !changed;
+    applyButton.disabled = !changed || Boolean(design?.tweaksError);
+    resetButton.disabled = Boolean(design?.tweaksError);
     suggestButton.classList.toggle("dc-primary", !changed && !empty);
     suggestButton.classList.toggle("dc-ghost", changed || empty);
     suggestButton.disabled = !slug || !design?.manifest;
@@ -2839,7 +2850,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   /** Rebuilds the panel when the tweaks or their values changed; a control being dragged is left alone. */
   function renderTweaks(force = false): void {
     const tweaks = declaredTweaks();
-    const signature = JSON.stringify([tweaks, tweakValues]);
+    const signature = JSON.stringify([tweaks, tweakValues, design?.tweaksError ?? null]);
     // A control being dragged is left alone until it is let go.
     if (tweakDragging && !force) {
       renderTweakButtons();
@@ -2850,8 +2861,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       const scrollTop = tweakList.scrollTop;
       tweakList.innerHTML = "";
       tweakRows.clear();
-      if (tweaks.length === 0) tweakList.append(el("div", "dc-side-empty", t("tweaksEmpty")));
-      for (const tweak of tweaks) tweakList.append(tweakRow(tweak));
+      // Controls would show the defaults as if they were the saved values, and a change would overwrite the file (C9).
+      if (design?.tweaksError) tweakList.append(storageCallout(t("tweaksUnreadable")));
+      else if (tweaks.length === 0) tweakList.append(el("div", "dc-side-empty", t("tweaksEmpty")));
+      else for (const tweak of tweaks) tweakList.append(tweakRow(tweak));
       renderUses();
       tweakList.scrollTop = scrollTop;
     }
@@ -2929,11 +2942,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   function setTweak(tweak: Tweak, value: TweakValue): TweakValue | null {
+    if (design?.tweaksError) return null;
     const checked = checkValue(tweak, value);
     if (checked === null) return null;
     tweakValues = { ...tweakValues, [tweak.id]: checked };
     // The panel shows this value already; don't rebuild it under the pointer.
-    tweaksRendered = JSON.stringify([declaredTweaks(), tweakValues]);
+    tweaksRendered = JSON.stringify([declaredTweaks(), tweakValues, design?.tweaksError ?? null]);
     sendTweaks();
     renderTweakButtons();
     if (tweakSave) clearTimeout(tweakSave.timer);
@@ -3064,6 +3078,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     for (const { node } of headings) node.remove();
     headings = [];
     closePopover();
+  }
+
+  /** What the canvas says about a comments.json or tweaks.json that can't be read, with what to do; null when both read. */
+  function storageNotice(view: DesignView): string | null {
+    const parts = [view.commentsError ? t("commentsUnreadable") : "", view.tweaksError ? t("tweaksUnreadable") : ""].filter(Boolean);
+    return parts.length ? parts.join(" ") : null;
   }
 
   function showBanner(message: string | null): void {
@@ -4287,18 +4307,22 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       const next = await api.getDesign(wanted);
       if (destroyed || slug !== wanted) return;
       design = next;
-      if (design && design.slug === next.slug) noteResolutions(comments, next.comments);
-      comments = next.comments;
+      // A comments.json or tweaks.json that can't be read is not "no comments" or the defaults: what was last
+      // read of this design stays (switching designs empties both), and the notice says why (C9).
+      if (!next.commentsError) {
+        if (design && design.slug === next.slug) noteResolutions(comments, next.comments);
+        comments = next.comments;
+      }
       noteOpened(wanted, next);
       if (finishTimer) summarizeFinish();
       else maybeFinished();
       // Values the user is still changing win over the saved ones.
-      if (!savingTweaks(wanted)) tweakValues = next.tweakValues;
+      if (!savingTweaks(wanted) && !next.tweaksError) tweakValues = next.tweakValues;
       // A design that can't be read replaces the canvas with an empty state; the poll brings the
       // canvas back by itself once the file is fixed.
       if (next.manifest) {
         showUnreadable(null);
-        showBanner(null);
+        showBanner(storageNotice(next));
         syncBoards(next);
       } else {
         showBanner(null);
