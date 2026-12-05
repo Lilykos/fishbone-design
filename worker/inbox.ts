@@ -353,7 +353,9 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     const target = stopTarget(rows, now, drawing, await followedRun(ws, rows, now), recorded);
     const run = target ? summarizeAgents([target], now) : drawing ? summarizeAgents(rows.filter((row) => agentStateOf(row, now) === "working"), now) : null;
     const banner = bannerFor({ agent, run, fallbackName: agentDisplayName(drew?.agent), drawing, focus, created: await createdIn(ws, now), designs: designs.map((design) => ({ slug: design.slug, title: design.summary.title, state: design.state, updatedAt: design.updatedAt })) }, t);
-    if (banner.slug) banner.round = (await rounds(root, banner.slug)).rounds.length || null;
+    // The round is incidental here: a comments.json that can't be read leaves it unknown, and the design shows its own
+    // storage error, rather than failing the status and the home list of every workspace with it (RR2-1).
+    if (banner.slug) banner.round = (await rounds(root, banner.slug).catch(() => null))?.rounds.length || null;
     const status: WorkspaceStatus = {
       ws,
       agent,

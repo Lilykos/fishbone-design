@@ -773,3 +773,32 @@ test('a workspace Orca announces before its list has it is looked for again shor
   assert.equal(listedPosts(worker), 1)
   await worker.deactivate()
 })
+
+// RR2-1: one design's unreadable comments.json or tweaks.json is that design's own error state, never a failure of
+// the whole home list. The banner names the design while the agent works on it (and after, for review), so its
+// round count must not need the file.
+for (const [name, broken] of [['comments.json', '{"version":1,"nextNumber":'], ['tweaks.json', '{"version":']] as const) {
+  for (const agent of ['working', 'done'] as const) {
+    test(`RR2-1: a corrupt ${name} in the design the banner names (agent ${agent}) shows that design's error and lists the rest`, async () => {
+      const root = makeRoot(['minimal'])
+      await initCanvas(root)
+      const old = new Date(Date.now() - 3_600_000)
+      for (const file of ['a.html', 'design.json', 'style.css', 'assets/p.png']) utimesSync(path.join(root, 'fishbone-design/minimal', file), old, old)
+      drawDesign(root, 'pricing', 'Pricing page', [true, true])
+      writeFileSync(path.join(root, 'fishbone-design/pricing', name), broken)
+      const { worker } = await boot(root, { agents: [agentRow(agent, Date.now() - 20_000)], storage: seenAMinuteAgo })
+      const status = await worker.request('dc.status', { ws: 'w1' })
+      assert.equal(status.banner.slug, 'pricing')
+      assert.equal(status.banner.round, null)
+      const home = await worker.request('dc.home', {})
+      assert.deepEqual(home.designs.map((d) => d.slug).sort(), ['minimal', 'pricing'])
+      const pricing = home.designs.find((d) => d.slug === 'pricing')!
+      assert.equal(pricing.storageError?.file, name)
+      assert.match(pricing.storageError?.detail ?? '', new RegExp(`pricing/${name.replace('.', '\\.')} is not valid JSON`))
+      assert.equal(home.designs.find((d) => d.slug === 'minimal')!.storageError, null)
+      // History still says the file can't be read, rather than "nothing sent yet".
+      if (name === 'comments.json') await assert.rejects(worker.request('dc.rounds', { ws: 'w1', slug: 'pricing' }), /comments\.json is not valid JSON/)
+      await worker.deactivate()
+    })
+  }
+}
