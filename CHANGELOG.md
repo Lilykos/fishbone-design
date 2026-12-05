@@ -12,6 +12,10 @@
   - Work started on a design stays with that design: a move, text edit, artboard drag, tweak change, Undo, send or comment made just before you open another design is written to the design it was made in, never to the new one. Undo and Redo are kept per design.
   - Thumbnails in the panel and the canvas design picker are drawn without running the design's scripts. Artboards can no longer open alert or confirm dialogs over the editor.
   - An artboard's security policy and the canvas runtime now come before any of the page's own markup, so a script before `<head>`, or a `<head>` inside a comment, can't load or run before the policy.
+  - Every artboard and preview is now a document of the plugin's own: its doctype, its head, the security policy first, then the page. No doctype, comment or quoted text at the top of a page can move the policy.
+  - A send goes to the design, and the agent, you pressed Send on, also when you open another design while the agent list is still loading.
+  - A page, thumbnail or export that changes while it loads is never shown or saved half old, half new: each load reads one snapshot, and a page that keeps changing says it couldn't load.
+  - One page can't make the canvas build an unbounded document: its HTML, the files it uses (each copy counted) and how often it refers to them have limits, and a page over one says which on its board. What the worker and the canvas keep between loads is bounded too.
   - All designs and search include every design; an older workspace's designs are no longer cut off by the newest 24 elsewhere.
   - With reduced motion on, nothing on the canvas spins or scales when pressed, and overlays fade in 120 ms.
 - **Fixes from the live check of the family look:**

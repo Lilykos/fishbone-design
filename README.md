@@ -103,7 +103,9 @@ agent), `storage:own`, `settings:own`, `notifications:show`. The worker and the 
 under each workspace's `fishbone-design/`. Before each read or write they follow symlinks, and refuse a design
 folder, a file in one, or `.trash/` that leads outside `fishbone-design/`, and a `fishbone-design/` that leads
 outside its workspace. A link swapped in between that check and the write itself is not caught. Artboards run in
-sandboxed iframes with a content security policy, placed before any of the page's markup, that blocks network loads;
+sandboxed iframes, each a document of the plugin's own whose first element is a content security policy that blocks
+network loads; the page's markup follows it. A page whose HTML is over 8 MB, whose files add up to over 24 MB
+(counting each copy), or that refers to files more than 2000 times is not drawn, and its board says why;
 a design's own script can still navigate its frame, so open only designs you trust. Thumbnails and previews are
 drawn without running the page's scripts.
 
