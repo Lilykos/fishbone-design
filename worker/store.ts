@@ -958,26 +958,45 @@ export async function summarize(root: string, slug: string): Promise<DesignSumma
   };
 }
 
-/** `error` is design.json's alone; a comments.json or tweaks.json that can't be read has its own field (C9). */
-export async function viewDesign(root: string, slug: string): Promise<DesignView> {
+/**
+ * Renders the artboards one at a time, handing each to `use` before the next is read, and keeps only what `use`
+ * returns (RR2-2): a design's pages, each within its own budget, are never all held at once.
+ */
+async function eachRendered<T>(root: string, slug: string, artboards: readonly Artboard[], use: (page: ArtboardView) => T): Promise<T[]> {
+  const out: T[] = [];
+  for (const artboard of artboards) out.push(use(await renderArtboard(root, slug, artboard)));
+  return out;
+}
+
+/** The design with its artboards rendered by `render`. `error` is design.json's alone; a comments.json or tweaks.json that can't be read has its own field (C9). */
+async function loadDesign(root: string, slug: string, render: (artboards: readonly Artboard[], version: string) => Promise<ArtboardView[]>): Promise<DesignView> {
   const [read, version, storage] = await Promise.all([readManifest(root, slug), designVersion(root, slug), readStorage(root, slug)]);
   const { comments, commentsError } = storage;
   if (!read.manifest) {
     return { slug, manifest: null, error: read.error, artboards: [], comments, commentsError, tweakValues: {}, tweaksError: null, version };
   }
-  const artboards = await Promise.all(read.manifest.artboards.map((artboard) => renderArtboard(root, slug, artboard)));
+  const artboards = await render(read.manifest.artboards, version);
   const tweakValues = prune(read.manifest.tweaks ?? [], storage.tweakValues);
   return { slug, manifest: read.manifest, error: null, artboards, comments, commentsError, tweakValues, tweaksError: storage.tweaksError, version };
 }
 
+/** The design with every page inlined. Only for tests and small tools: the canvas loads viewDesignMeta, then each page. */
+export function viewDesign(root: string, slug: string): Promise<DesignView> {
+  return loadDesign(root, slug, (artboards) => eachRendered(root, slug, artboards, (page) => page));
+}
+
 /**
  * The design without page HTML: the editor fetches each page in chunks (dc.artboard). `keep` gets
- * each page as it was rendered, with the design's version, so the worker need not render it again.
+ * each page as it was rendered, with the design's version, so the worker need not render it again;
+ * each page goes to `keep` (whose cache has a total budget) before the next is read.
  */
-export async function viewDesignMeta(root: string, slug: string, keep?: (page: ArtboardView, version: string) => void): Promise<DesignView> {
-  const view = await viewDesign(root, slug);
-  for (const page of view.artboards) keep?.(page, view.version);
-  return { ...view, artboards: view.artboards.map((artboard) => ({ ...artboard, html: null })) };
+export function viewDesignMeta(root: string, slug: string, keep?: (page: ArtboardView, version: string) => void): Promise<DesignView> {
+  return loadDesign(root, slug, (artboards, version) =>
+    eachRendered(root, slug, artboards, (page) => {
+      keep?.(page, version);
+      return { ...page, html: null };
+    }),
+  );
 }
 
 /** One artboard by id, with its page inlined. */
@@ -1148,8 +1167,8 @@ export function saveTweaks(
     const manifest = read.manifest;
     const saved = prune(manifest.tweaks ?? [], values);
     await writeTweakFiles(root, slug, manifest.tweaks ?? [], saved);
-    const views = await Promise.all(manifest.artboards.map((artboard) => renderArtboard(root, slug, artboard)));
-    return { values: saved, versions: Object.fromEntries(views.map((view) => [view.id, view.version])) };
+    const versions = await eachRendered(root, slug, manifest.artboards, (view) => [view.id, view.version] as const);
+    return { values: saved, versions: Object.fromEntries(versions) };
   });
 }
 
@@ -1172,8 +1191,9 @@ export function setTweaks(root: string, slug: string, tweaks: Tweak[]): Promise<
 /** Tweak variables that no artboard page (or a stylesheet it pulls in) refers to. */
 export async function unusedVariables(root: string, slug: string, manifest: Manifest): Promise<string[]> {
   if (!manifest.tweaks?.length) return [];
-  const views = await Promise.all(manifest.artboards.map((artboard) => renderArtboard(root, slug, artboard)));
-  return manifest.tweaks.map((tweak) => tweak.var).filter((name) => !views.some((view) => usesVariable(view.html ?? "", name)));
+  const names = manifest.tweaks.map((tweak) => tweak.var);
+  const used = await eachRendered(root, slug, manifest.artboards, (view) => names.filter((name) => usesVariable(view.html ?? "", name)));
+  return names.filter((name) => !used.some((page) => page.includes(name)));
 }
 
 // ---- Deleting ----------------------------------------------------------------------------
