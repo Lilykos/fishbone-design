@@ -96,7 +96,10 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-btn svg, .dc-btn .dc-label { transition: transform .12s cubic-bezier(.23, 1, .32, 1); }
 .dc-btn:not([data-tip]):active:not(:disabled), .dc-tab:active, .dc-segment:active { transform: scale(.97); }
 .dc-btn[data-tip]:active:not(:disabled) svg, .dc-btn[data-tip]:active:not(:disabled) .dc-label { transform: scale(.94); }
-@media (prefers-reduced-motion: reduce) { .dc-btn, .dc-tab, .dc-segment, .dc-picker, .dc-btn svg { transition: none; } .dc-btn:active, .dc-tab:active, .dc-segment:active { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .dc-btn, .dc-tab, .dc-segment, .dc-picker, .dc-btn svg { transition: none; }
+  /* The same selectors as the press rules above, so these are as specific and win. */
+  .dc-btn:not([data-tip]):active:not(:disabled), .dc-tab:active, .dc-segment:active { transform: none; }
+  .dc-btn[data-tip]:active:not(:disabled) svg, .dc-btn[data-tip]:active:not(:disabled) .dc-label { transform: none; } }
 .dc-btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 6px; font-size: 12px; line-height: 16px;
   border: 1px solid transparent; background: transparent; cursor: pointer; white-space: nowrap; }
 .dc-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--dc-fg) 6%, transparent); }
@@ -312,7 +315,8 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-unloaded .dc-dock { pointer-events: none; }
 .dc-waiting.dc-waiting-slow { pointer-events: auto; z-index: 3; }
 .dc-waiting-slow .dc-skel { flex-wrap: wrap; }
-@media (prefers-reduced-motion: reduce) { .dc-spin { animation-duration: 2.4s; } }
+/* Reduced motion: the busy ring holds still, as the panel's working mark does. */
+@media (prefers-reduced-motion: reduce) { .dc-spin { animation: none; } }
 .dc-textarea { width: 100%; min-height: 96px; resize: vertical; padding: 8px 10px; border-radius: 6px; border: 0; box-shadow: inset 0 0 0 1px var(--orca-input, var(--dc-border));
   background: var(--dc-bg); color: var(--dc-fg); font: inherit; font-size: 12px; line-height: 18px; outline: none; }
 .dc-textarea:focus { box-shadow: inset 0 0 0 1px var(--dc-ring), 0 0 0 2px color-mix(in srgb, var(--dc-ring) 35%, transparent); }
@@ -568,15 +572,15 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 @keyframes dc-toast-in { from { opacity: 0; translate: 0 8px; } }
 @keyframes dc-toast-out { to { opacity: 0; translate: 0 4px; } }
 @keyframes dc-swap { from { opacity: .4; } }
-/* Reduced motion keeps every change and drops the movement: transitions end at once, overlays only fade,
-   the agent dot stays lit, and the count badge stops scaling. */
+/* Reduced motion keeps every change and drops the movement: transitions end at once, overlays only fade (120 ms),
+   the agent dot stays lit, nothing spins, and the count badge stops scaling. */
 @media (prefers-reduced-motion: reduce) {
   .dc-root *, .dc-root *::before, .dc-root *::after { transition-duration: .01ms !important; }
-  .dc-root .dc-dot, .dc-root .dc-pill svg { animation: none; }
+  .dc-root .dc-dot, .dc-root .dc-pill svg, .dc-pill[data-tone="live"] svg, .dc-callout .dc-side-section > svg.dc-spinning { animation: none; }
   /* Success, warning and danger dots keep their full colour; only the neutral working dot is dimmed. */
   .dc-root .dc-dot:not(.dc-still.dc-success):not(.dc-still.dc-warning):not(.dc-still.dc-danger) { opacity: .7; }
   .dc-root .dc-count { transform: none; }
-  .dc-root .dc-popover, .dc-root .dc-menu, .dc-root .dc-sheet, .dc-root .dc-modal > .dc-card, .dc-root .dc-toast:not(.dc-toast-swap) { animation-name: dc-fade; }
+  .dc-root .dc-popover, .dc-root .dc-menu, .dc-root .dc-sheet, .dc-root .dc-modal > .dc-card, .dc-root .dc-toast:not(.dc-toast-swap) { animation-name: dc-fade; animation-duration: 120ms; animation-timing-function: linear; }
   .dc-root .dc-toast.dc-leaving, .dc-root .dc-modal.dc-leaving { animation-name: dc-fade-out; }
 }
 `;
