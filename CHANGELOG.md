@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Fixes from the independent review (worker and storage):**
+  - A request counts as sent only when Orca accepts the line typed into the agent's terminal. When it is refused, the comments stay unsent, the request file stays, and the message says how to hand it over by hand.
+  - The worker and the agents' CLI read and write only inside the workspace's canvas folder, also when a design folder, a design.json, a comments.json, .trash or the canvas folder itself is a link that leads out.
+  - A canvas still in orcanvas/ or design/ is renamed to fishbone-design/ only when you open it (Open canvas, its canvas.design.json, New design), never while lists or other workspaces are read. A design/ that also holds other project files stays where it is and keeps working, and nothing is renamed when the workspace is the canvas folder itself. When both folders hold designs, the panel says how many are still in the older one.
+  - Two requests sent in the same second get their own files. A comment added in the canvas while the agent resolves another can no longer drop either change. An old request can't resolve a newer comment that got the same pin number.
+  - Stop is for the agent working on the design, not whichever agent of the workspace needs you most; when that agent isn't known, Stop isn't shown.
 - **Fixes from the live check of the family look:**
   - Panel: the settings menu is opaque whatever the theme's surface colour is. A stale list under a minute says "not refreshed for under a minute", and while it is stale the footer says when the list was read, so the footer and the headline agree. At 220 px the comma after the headline pill is hidden when the facts wrap below it.
   - Canvas: the design picker heads with the workspace and lists designs newest first, each with a thumbnail and its "1 to send" or "To review" tag, or else how long ago it changed. A board with a Changed tag keeps its name, cut with an ellipsis, before it falls back to its number. The first fit of a design waits for the stage's final size, so opening a design gives the same view as pressing Fit. Send ▾ checks the agent that drew the design. The new-comment popover leads with one label, "Artboard › Element", with the up and down steps at its end. Escape on the send sheet puts focus back on the Send button.
