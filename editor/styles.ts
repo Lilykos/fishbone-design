@@ -44,20 +44,32 @@ export const CANVAS_CSS = `
   --dc-ease-out: cubic-bezier(0.23, 1, 0.32, 1); --dc-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   /* Small text in a status colour uses its ink (the colour mixed 50% with the text colour), as everywhere in the fishbone family. */
   --dc-success-ink: color-mix(in srgb, var(--dc-success) 50%, var(--dc-fg)); --dc-warning-ink: color-mix(in srgb, var(--dc-warning) 50%, var(--dc-fg));
-  --dc-info-ink: color-mix(in srgb, var(--dc-info) 50%, var(--dc-fg)); --dc-danger-ink: color-mix(in srgb, var(--dc-danger) 50%, var(--dc-fg)); }
+  --dc-info-ink: color-mix(in srgb, var(--dc-info) 50%, var(--dc-fg)); --dc-danger-ink: color-mix(in srgb, var(--dc-danger) 50%, var(--dc-fg));
+  /* The family tokens the canvas shares with the panels (fishbone-tokens.css), built from the colours above. */
+  --dc-divider: color-mix(in srgb, var(--dc-border) 75%, var(--dc-fg)); --dc-wash: color-mix(in srgb, var(--dc-accent) 6%, transparent);
+  --dc-ring: var(--orca-ring, color-mix(in srgb, var(--dc-fg) 40%, var(--dc-bg)));
+  --dc-opaque: linear-gradient(var(--dc-surface), var(--dc-surface)), var(--dc-bg);
+  --dc-raised: 0 0 0 1px rgba(0,0,0,.06), 0 1px 2px -1px rgba(0,0,0,.06), 0 2px 4px rgba(0,0,0,.04);
+  --dc-floating: 0 0 0 1px rgba(0,0,0,.08), 0 12px 40px rgba(0,0,0,.18); --dc-backdrop: rgba(0,0,0,.45); }
+html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating: 0 0 0 1px rgba(255,255,255,.08), 0 12px 40px rgba(0,0,0,.45); }
 .dc-root * { box-sizing: border-box; }
 .dc-root button { font: inherit; color: inherit; }
-.dc-toolbar { display: flex; align-items: center; gap: 10px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--dc-border);
-  background: var(--dc-surface); flex: none; height: 44px; overflow-x: clip; }
+.dc-toolbar { position: relative; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 10px; flex: none; height: 44px; overflow-x: clip;
+  background: linear-gradient(180deg, var(--dc-wash), transparent), var(--dc-bg); box-shadow: inset 0 -1px 0 var(--dc-divider); }
 .dc-sep { width: 1px; align-self: stretch; margin: 4px 2px; background: var(--dc-border); }
-/* The state pill and the facts chip beside the title. */
-.dc-pill { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 12px; font-size: 12px; white-space: nowrap; flex: none; }
+/* The state pill is a family pill (guide 5.6): 11/16 bold, an icon, the state recipe (guide 3.2), fully round. The facts beside it are plain muted text. */
+.dc-pill { --t: var(--dc-muted); display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px 1px 6px; border-radius: 999px; font-size: 11px; line-height: 16px; font-weight: 700;
+  letter-spacing: .2px; white-space: nowrap; flex: none; background: color-mix(in srgb, var(--t) 14%, var(--dc-bg)); color: color-mix(in srgb, var(--t) 50%, var(--dc-fg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t) 32%, transparent); }
 .dc-pill[hidden] { display: none; }
-.dc-pill[data-tone="needs"] { background: color-mix(in srgb, var(--dc-warning) 14%, var(--dc-surface)); color: var(--dc-warning-ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dc-warning) 32%, transparent); }
-.dc-pill[data-tone="live"] { background: color-mix(in srgb, var(--dc-info) 14%, var(--dc-surface)); color: var(--dc-info-ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dc-info) 32%, transparent); }
-.dc-pill[data-tone="done"] { background: color-mix(in srgb, var(--dc-success) 14%, var(--dc-surface)); color: var(--dc-success-ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dc-success) 32%, transparent); }
-.dc-pill[data-tone="quiet"] { color: var(--dc-muted); border: 1px solid var(--dc-border); }
-.dc-chip { color: var(--dc-muted); border: 1px solid var(--dc-border); font-variant-numeric: tabular-nums; }
+.dc-pill svg { width: 12px; height: 12px; flex: none; }
+.dc-pill[data-tone="needs"] { --t: var(--dc-warning); }
+.dc-pill[data-tone="live"] { --t: var(--dc-info); }
+.dc-pill[data-tone="done"] { --t: var(--dc-success); }
+.dc-pill[data-tone="danger"] { --t: var(--dc-danger); }
+.dc-pill[data-tone="quiet"] { background: none; color: var(--dc-muted); box-shadow: inset 0 0 0 1px var(--dc-border); }
+.dc-pill[data-tone="live"] svg { animation: dc-rot 1s linear infinite; }
+.dc-chip { padding: 0; background: none; box-shadow: none; border-radius: 0; font-size: 12px; line-height: 18px; font-weight: 400; letter-spacing: 0; color: var(--dc-muted); font-variant-numeric: tabular-nums; }
 /* The tools: a floating dock at the bottom centre of the canvas. */
 .dc-stage { position: relative; flex: 1; display: flex; min-width: 0; }
 .dc-dock { position: absolute; left: calc((100% - var(--dc-covered, 0px)) / 2); bottom: 16px; transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: 2px; padding: 4px;
@@ -72,8 +84,9 @@ export const CANVAS_CSS = `
 .dc-unloaded .dc-dock { opacity: .5; }
 .dc-dock-away .dc-dock { opacity: 0; pointer-events: none; }
 .dc-head-zoom[hidden] { display: none; }
-.dc-dock[data-compact] .dc-zoom, .dc-dock[data-compact] .dc-guides-sep, .dc-dock[data-compact] .dc-guides { display: none; }
-.dc-dock[data-compact="2"] [data-tool="hand"], .dc-dock[data-compact="2"] [data-tool="preview"] { display: none; }
+.dc-dock[data-compact] .dc-step { display: none; }
+.dc-dock[data-compact="2"] .dc-guides-sep, .dc-dock[data-compact="2"] .dc-guides, .dc-dock[data-compact="3"] .dc-guides-sep, .dc-dock[data-compact="3"] .dc-guides { display: none; }
+.dc-dock[data-compact="3"] [data-tool="hand"], .dc-dock[data-compact="3"] [data-tool="preview"] { display: none; }
 .dc-spacer { flex: 1; }
 /* Keyboard focus and press feedback. The ring follows Orca's; the press scales the content, so a tooltip stays put. */
 .dc-root :is(button, select, input, summary):not(.dc-menu-pick, .dc-switch input, .dc-input, .dc-textarea, .dc-menu-field, .dc-menu-filter):focus-visible { outline: 2px solid Highlight; outline-offset: 1px; }
@@ -86,8 +99,7 @@ export const CANVAS_CSS = `
   border: 1px solid transparent; background: transparent; cursor: pointer; white-space: nowrap; }
 .dc-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--dc-fg) 6%, transparent); }
 .dc-btn:disabled { opacity: .5; cursor: default; }
-.dc-btn.dc-on, .dc-btn.dc-on:hover:not(:disabled) { background: color-mix(in srgb, var(--dc-accent) 14%, var(--dc-surface)); color: var(--dc-accent);
-  border-color: color-mix(in srgb, var(--dc-accent) 40%, transparent); }
+.dc-btn.dc-on, .dc-btn.dc-on:hover:not(:disabled) { background: var(--dc-surface2); color: var(--dc-fg); }
 .dc-btn.dc-primary { background: var(--dc-accent); color: var(--dc-accent-fg); }
 .dc-btn.dc-primary:hover:not(:disabled) { background: var(--dc-accent); filter: brightness(1.08); }
 .dc-btn.dc-icon { width: 28px; padding: 0; justify-content: center; }
@@ -103,19 +115,19 @@ export const CANVAS_CSS = `
 .dc-btn.dc-collapsible[data-tip]::after { display: none; }
 .dc-popover .dc-btn[data-tip]::after { left: auto; right: 0; transform: none; }
 .dc-btn svg { width: 15px; height: 15px; flex: none; }
-.dc-picker { flex: 0 1 auto; max-width: clamp(96px, 34cqw, 280px); display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 6px 0 8px; border-radius: var(--dc-radius);
-  border: 1px solid transparent; background: transparent; color: var(--dc-fg); font: inherit; font-size: 13.5px; cursor: pointer; }
+.dc-picker { flex: 0 1 auto; max-width: clamp(96px, 34cqw, 280px); display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 4px 6px; margin-left: -2px; border-radius: 6px;
+  border: 0; background: transparent; color: var(--dc-fg); font: inherit; font-size: 13px; line-height: 18px; cursor: pointer; }
 .dc-picker:hover, .dc-picker.dc-on { background: var(--dc-surface2); }
 .dc-picker[hidden] { display: none; }
-.dc-picker-label { flex: 0 1 auto; min-width: 0; font-weight: 600; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.dc-picker-label { flex: 0 1 auto; min-width: 0; font-weight: 600; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dc-picker svg { width: 14px; height: 14px; flex: none; color: var(--dc-muted); }
-.dc-menu { position: absolute; z-index: 25; min-width: 260px; max-width: 380px; max-height: 60%; overflow: auto; padding: 4px; border-radius: calc(var(--dc-radius) + 4px);
-  background: var(--dc-surface); border: 1px solid var(--dc-border); box-shadow: 0 12px 32px rgba(0,0,0,.18);
+.dc-menu { position: absolute; z-index: 25; min-width: 232px; max-width: 320px; max-height: 60%; overflow: auto; padding: 4px; border-radius: 8px;
+  background: var(--dc-opaque); box-shadow: var(--dc-floating); font-size: 12px; line-height: 18px;
   transform-origin: top left; animation: dc-pop 120ms var(--dc-ease-out) both; }
 /* One grid for every row: 4px menu padding, 8px row inset, a 16px icon column, 8px gap, then the name. */
-.dc-menu-item { position: relative; display: flex; align-items: center; height: 32px; border-radius: var(--dc-radius); }
-.dc-menu-item:hover, .dc-menu-item:focus-within { background: var(--dc-surface2); }
-.dc-menu-pick { flex: 1; min-width: 0; height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border: 0; border-radius: var(--dc-radius);
+.dc-menu-item { position: relative; display: flex; align-items: center; min-height: 28px; border-radius: 4px; }
+.dc-menu-item:hover, .dc-menu-item:focus-within { background: color-mix(in srgb, var(--dc-fg) 8%, var(--dc-surface)); }
+.dc-menu-pick { flex: 1; min-width: 0; min-height: 28px; display: flex; align-items: center; gap: 8px; padding: 5px 8px; border: 0; border-radius: 4px;
   background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; outline: none; }
 .dc-menu-pick:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
 .dc-menu-icon { width: 16px; height: 16px; flex: none; display: grid; place-items: center; color: var(--dc-muted); }
@@ -125,12 +137,12 @@ export const CANVAS_CSS = `
 .dc-menu-filter { position: sticky; top: -4px; z-index: 1; width: 100%; height: 28px; margin: -4px 0 4px; padding: 0 8px; border: 0; border-bottom: 1px solid var(--dc-border);
   border-radius: 6px 6px 0 0; background: var(--dc-surface); color: var(--dc-fg); font: inherit; box-sizing: border-box; }
 .dc-menu-filter:focus { outline: none; box-shadow: inset 0 -1.5px 0 var(--dc-accent); }
-.dc-menu-foot { position: sticky; bottom: -4px; z-index: 1; margin: 4px -4px -4px; padding: 4px; border-top: 1px solid var(--dc-border); background: var(--dc-surface); border-radius: 0 0 10px 10px; }
+.dc-menu-foot { position: sticky; bottom: -4px; z-index: 1; margin: 4px -4px -4px; padding: 4px; border-top: 1px solid var(--dc-border); background: var(--dc-opaque); border-radius: 0 0 8px 8px; }
 .dc-current .dc-menu-title { font-weight: 600; }
 .dc-menu-actions { display: flex; gap: 2px; margin-right: 4px; opacity: 0; }
 .dc-menu-item.dc-current .dc-menu-actions { opacity: .55; }
 .dc-menu-item:hover .dc-menu-actions, .dc-menu-item:focus-within .dc-menu-actions, .dc-menu-item.dc-open .dc-menu-actions { opacity: 1; }
-.dc-menu-item.dc-open { background: var(--dc-surface2); }
+.dc-menu-item.dc-open { background: color-mix(in srgb, var(--dc-fg) 8%, var(--dc-surface)); }
 .dc-menu-item.dc-open .dc-more { background: var(--dc-border); color: var(--dc-fg); }
 .dc-menu-item.dc-open .dc-more::after { opacity: 0; }
 .dc-menu.dc-row-menu { min-width: 168px; z-index: 26; animation-duration: 100ms; }
@@ -152,7 +164,12 @@ export const CANVAS_CSS = `
 .dc-btn.dc-mini:hover:not(:disabled) { background: color-mix(in srgb, var(--dc-fg) 8%, transparent); color: var(--dc-fg); }
 .dc-btn.dc-mini-danger { background: var(--dc-danger); color: #fff; font-weight: 600; }
 .dc-btn.dc-mini-danger:hover:not(:disabled) { background: var(--dc-danger); color: #fff; filter: brightness(1.08); }
-.dc-menu-sep { height: 1px; margin: 4px 8px; background: var(--dc-border); }
+.dc-menu-sep { height: 1px; margin: 4px -4px; background: var(--dc-border); }
+/* A heading in a menu is a fact label (guide 5.4): 9.5px, bold, capitals, muted. */
+.dc-menu-head { padding: 8px 8px 2px; font-size: 9.5px; line-height: 14px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; color: var(--dc-muted); }
+.dc-menu-meta { flex: none; margin-left: auto; color: var(--dc-muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dc-menu-item:hover :is(.dc-menu-meta, .dc-menu-sub), .dc-menu-item:focus-within :is(.dc-menu-meta, .dc-menu-sub) { color: var(--dc-fg); }
+.dc-menu-sub { color: var(--dc-muted); font-size: 11px; }
 .dc-menu-new { color: var(--dc-fg); }
 .dc-btn.dc-danger { background: var(--dc-danger); color: #fff; }
 .dc-btn.dc-danger:hover:not(:disabled) { background: var(--dc-danger); filter: brightness(1.08); }
@@ -163,8 +180,8 @@ export const CANVAS_CSS = `
   background: var(--dc-bg); color: var(--dc-fg); font: inherit; }
 .dc-btn.dc-icon.dc-zoom { width: auto; min-width: 48px; padding: 0 6px; justify-content: center; font-variant-numeric: tabular-nums; color: var(--dc-muted); }
 .dc-btn.dc-icon.dc-zoom:hover:not(:disabled) { color: var(--dc-fg); }
-.dc-badge { position: absolute; top: -4px; right: -4px; display: grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
-  background: var(--dc-accent); color: var(--dc-accent-fg); font-size: 10.5px; font-weight: 700; line-height: 1; pointer-events: none; }
+.dc-badge { position: absolute; top: -3px; right: -3px; display: grid; place-items: center; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px;
+  background: var(--dc-accent); color: var(--dc-accent-fg); font-size: 9.5px; font-weight: 700; line-height: 15px; font-variant-numeric: tabular-nums; pointer-events: none; box-shadow: 0 0 0 2px var(--dc-bg); }
 .dc-badge:empty { display: none; }
 .dc-status { min-width: 150px; justify-content: flex-end; max-width: 320px; overflow: hidden; text-overflow: ellipsis; display: inline-flex; align-items: center; gap: 6px; color: var(--dc-muted); white-space: nowrap; }
 .dc-dot { width: 8px; height: 8px; border-radius: 4px; background: var(--dc-info); animation: dc-pulse 1.6s ease-in-out infinite; }
@@ -200,16 +217,18 @@ export const CANVAS_CSS = `
 .dc-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .dc-world.dc-panning iframe { pointer-events: none; }
 .dc-board { position: absolute; }
-.dc-board-label { position: absolute; left: 0; bottom: 100%; white-space: nowrap; color: var(--dc-muted);
+.dc-board-label { position: absolute; left: 0; bottom: 100%; white-space: nowrap; color: var(--dc-muted); font-size: 12px; line-height: 18px;
   transform-origin: 0 100%; padding: 0 4px 6px; border-radius: 4px; display: flex; gap: 8px; align-items: baseline; cursor: pointer; }
 .dc-group-head { position: absolute; height: 20px; line-height: 20px; transform-origin: 0 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   font-size: 13px; font-weight: 600; color: var(--dc-fg); letter-spacing: .01em; pointer-events: none; padding: 0 4px; }
 .dc-board-label:hover, .dc-board-label:focus-within { color: var(--dc-fg); background: var(--dc-surface2); }
 .dc-board-label.dc-label-off { padding: 0; gap: 0; }
 .dc-board-label [hidden] { display: none !important; }
-.dc-changed { font-size: 10.5px; line-height: 16px; padding: 0 5px; border-radius: 4px; align-self: center;
-  background: color-mix(in srgb, var(--dc-warning) 16%, transparent); color: var(--dc-warning-ink); }
-.dc-board-name { font: inherit; font-weight: 600; color: var(--dc-fg); background: none; border: 0; padding: 0; margin: 0; cursor: inherit; border-radius: 3px; }
+/* "Changed" is news, not a demand: a neutral family chip (guide 5.6) with the 5px "something new" dot, not amber. */
+.dc-changed { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; line-height: 16px; font-weight: 700; letter-spacing: .2px; padding: 0 6px; border-radius: 999px; align-self: center;
+  background: var(--dc-bg); color: var(--dc-fg); box-shadow: inset 0 0 0 1px var(--dc-border); }
+.dc-changed::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--dc-warning-ink); flex: none; }
+.dc-board-name { font: inherit; font-weight: 500; color: var(--dc-fg); background: none; border: 0; padding: 0; margin: 0; cursor: inherit; border-radius: 3px; }
 .dc-board-name:focus-visible, .dc-board-reload:focus-visible { outline: 2px solid Highlight; outline-offset: 1px; }
 .dc-root[data-mode="move"] .dc-board-label::before { content: ""; flex: none; align-self: center; width: 6px; height: 9px; opacity: .6;
   background: radial-gradient(circle, currentColor 0.9px, transparent 1.2px) 0 0 / 3px 3px; }
@@ -322,9 +341,6 @@ export const CANVAS_CSS = `
   .dc-btn.dc-collapsible { width: 28px; padding: 0; justify-content: center; }
   .dc-btn.dc-collapsible .dc-label { display: none; }
   .dc-btn.dc-collapsible[data-tip]::after { display: block; }
-}
-@container (max-width: 480px) {
-  .dc-dock .dc-zoom, .dc-dock .dc-guides-sep, .dc-dock .dc-guides { display: none; }
 }
 @container (max-width: 760px) {
   .dc-status { min-width: 0; max-width: 120px; }
@@ -498,7 +514,7 @@ export const CANVAS_CSS = `
    the agent dot stays lit, and the count badge stops scaling. */
 @media (prefers-reduced-motion: reduce) {
   .dc-root *, .dc-root *::before, .dc-root *::after { transition-duration: .01ms !important; }
-  .dc-root .dc-dot { animation: none; }
+  .dc-root .dc-dot, .dc-root .dc-pill svg { animation: none; }
   /* Success, warning and danger dots keep their full colour; only the neutral working dot is dimmed. */
   .dc-root .dc-dot:not(.dc-still.dc-success):not(.dc-still.dc-warning):not(.dc-still.dc-danger) { opacity: .7; }
   .dc-root .dc-count { transform: none; }

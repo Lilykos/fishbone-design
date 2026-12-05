@@ -63,7 +63,10 @@ test('the bare + - 0 1 keys zoom and fit, from the canvas or an artboard, but no
   assert.equal(zoom(c), fitZoom, 'the field got the 1')
   field.remove()
   // The tooltip names the keys that work.
-  assert.equal(c.byName('Zoom to 100%').dataset.key, '1')
+  // The zoom readout opens the zoom menu, which names the same keys.
+  click(c.$('.dc-zoom')!)
+  assert.deepEqual(c.$$('.dc-popup .dc-menu-pick').map((b) => b.textContent!.trim()), ['Zoom in+ or =', 'Zoom out-', 'Zoom to 100%1', 'Fit to window0'])
+  press(c, c.$('.dc-popup')!, 'Escape')
 })
 
 test('the tool buttons and the V H C P keys switch the active tool', async () => {
@@ -95,7 +98,8 @@ test('zoom in, zoom out and fit change the zoom readout, and the side panel keep
   await c.settle(400)
   assert.equal(zoom(c), start)
   click(c.$('.dc-zoom')!)
-  assert.equal(zoom(c), '100%')
+  click(c.$$('.dc-popup .dc-menu-pick')[2]!)
+  assert.equal(zoom(c), '100%', 'Zoom to 100% in the zoom menu')
   // The side panel opens and closes without touching the zoom.
   const side = c.$('.dc-side')!
   const toggle = c.byName('Side panel')
@@ -922,7 +926,7 @@ test('Send is a split button: the caret lists the agents and the pick goes to th
   assert.equal(c.fake.called('sendToAgent')[0]!.args[3], 't2', 'the sheet opens with that agent chosen')
 })
 
-test('the Send menu closes on Escape and the More menu offers New design and guides', async () => {
+test('the Send menu closes on Escape and the More menu offers the design actions, New design and guides', async () => {
   const c = await mount()
   click(c.$('[data-testid="design-canvas-send-menu"]')!)
   await c.settle(20)
@@ -930,8 +934,8 @@ test('the Send menu closes on Escape and the More menu offers New design and gui
   press(c, c.$('.dc-popup')!, 'Escape')
   assert.equal(c.$('.dc-popup'), null)
   click(c.byName('More'))
-  assert.deepEqual(c.$$('.dc-popup .dc-menu-pick').map((b) => b.textContent!.trim()), ['New design', 'Import design…', 'Layout guides (Shift+G)'])
-  click(c.$$('.dc-popup .dc-menu-pick')[2]!)
+  assert.deepEqual(c.$$('.dc-popup .dc-menu-pick').map((b) => b.textContent!.trim()), ['Rename', 'Export', 'Import design…', 'New design', 'Layout guides (Shift+G)', 'Delete'])
+  click(c.$$('.dc-popup .dc-menu-pick')[4]!)
   assert.equal(c.byName('Layout guides (Shift+G)').getAttribute('aria-pressed'), 'true')
 })
 
@@ -974,7 +978,7 @@ test('a Changed tag goes when the person presses that board, and the pill says w
   await c.settle(1600)
   const pill = c.$('.dc-toolbar .dc-pill:not(.dc-chip)') as HTMLElement
   assert.equal(pill.textContent, 'The agent resolved 2 · review')
-  assert.equal(pill.dataset.tone, 'needs')
+  assert.equal(pill.dataset.tone, 'done', 'what the agent finished reads as done (green), not as a demand')
   c.handle.setWorkspaceStatus(status({ agent: { state: 'idle', agent: 'claude', name: 'Claude', terminalId: 't', since: 1 } }))
   assert.equal(pill.textContent, 'Claude resolved 2 · review')
   fromPage(c, 'pricing', { type: 'board-press' })
@@ -1000,7 +1004,7 @@ test('the pill follows dc.status: revising with the comments done, then the unse
   const c = await mount({ comments: [makeComment(1, 'pending', 'a'), makeComment(2, 'pending', 'b'), makeComment(3, 'pending', 'c')] })
   const pill = c.$('.dc-toolbar .dc-pill:not(.dc-chip)') as HTMLElement
   assert.equal(pill.textContent, '3 not sent yet')
-  assert.equal(pill.dataset.tone, 'quiet')
+  assert.equal(pill.dataset.tone, 'needs', 'comments not sent yet are the warning state')
   const drawing = { slug: 'landing', title: 'Landing page', mode: 'revising', artboards: [], position: 1, total: 2, comments: { done: 1, total: 3 } }
   c.handle.setWorkspaceStatus(status({ drawing }))
   assert.equal(pill.textContent, 'Claude is revising · 1 of 3')
@@ -1181,12 +1185,12 @@ test('P9: History with the Review tab already showing flashes the latest round',
   assert.ok(round.classList.contains('dc-round-flash'))
 })
 
-test('M2: the dock drops guides and zoom first, then Hand and Preview, and never draws over the panel', async () => {
+test('M2: the dock drops − and + first, then guides, then Hand and Preview, and never draws over the panel', async () => {
   const c = await mount()
   await c.settle(100)
   const dock = c.$('.dc-dock') as HTMLElement
   const viewportEl = c.$('.dc-viewport') as HTMLElement
-  const widths = [330, 260, 200]
+  const widths = [330, 320, 290, 200]
   Object.defineProperty(dock, 'offsetWidth', { configurable: true, get: () => widths[Number(dock.dataset.compact ?? 0)] })
   floatSide(c)
   const side = c.$('.dc-side')!
@@ -1194,10 +1198,10 @@ test('M2: the dock drops guides and zoom first, then Hand and Preview, and never
   const open = () => { if (!side.classList.contains('dc-closed')) click(c.byName('Side panel')); click(c.byName('Side panel')) }
   Object.defineProperty(viewportEl, 'clientWidth', { configurable: true, get: () => 620 })
   open()
-  assert.equal(dock.dataset.compact, '1', 'room 304: guides and zoom readout go')
+  assert.equal(dock.dataset.compact, '2', 'room 304: − and + go, then guides')
   Object.defineProperty(viewportEl, 'clientWidth', { configurable: true, get: () => 560 })
   open()
-  assert.equal(dock.dataset.compact, '2', 'room 244: Hand and Preview go too')
+  assert.equal(dock.dataset.compact, '3', 'room 244: Hand and Preview go too')
   assert.ok(!c.root.classList.contains('dc-dock-away'))
   // M3: below that the dock gives way to the header's zoom buttons.
   Object.defineProperty(viewportEl, 'clientWidth', { configurable: true, get: () => 420 })

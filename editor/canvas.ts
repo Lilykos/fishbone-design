@@ -64,6 +64,7 @@ import { buildSrcdoc } from "./runtime";
 import { applyTheme, CANVAS_CSS, type ThemeColors } from "./styles";
 
 export type Translate = (key: string, values?: Record<string, string>) => string;
+export type PillTone = "needs" | "live" | "done" | "danger" | "quiet";
 export type AgentStatus = "initializing" | "idle" | "running" | "error" | "closed" | null;
 
 export type { DesignList };
@@ -139,7 +140,7 @@ export interface CanvasHandle {
   /** `title` is the agent's name (its terminal's title), for the status chip. */
   setAgentStatus(status: AgentStatus, title?: string): void;
   /** The pill beside the design title (for example "Claude resolved 2 · review"); null clears it. */
-  setStatePill(text: string | null, tone?: "needs" | "live" | "done" | "quiet"): void;
+  setStatePill(text: string | null, tone?: PillTone): void;
   /** What the worker's `dc.status` says: the header pill follows it ("Claude is revising · 1 of 3"). */
   setWorkspaceStatus(status: WorkspaceStatus | null): void;
   /** The Pin colour setting changed. */
@@ -261,7 +262,7 @@ const BOARD_OPEN_SHARE = 0.4;
 /** The tweak-count badge (17 px) and the gap before it, in a label. */
 const BADGE_SPACE = 25;
 /** The "Changed" tag and the gap before it, in a label. */
-const CHANGED_SPACE = 62;
+const CHANGED_SPACE = 78;
 /** The "Changed" tags and the "Claude resolved" pill go away by themselves this long after the design was opened. */
 const CHANGED_MS = 10 * 60_000;
 /** `dc.opened` waits this long after the last change of the design. */
@@ -391,10 +392,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   // The unsent-comment count rides on the Comment tool, as the side button's badge does.
   const commentBadge = el("span", "dc-badge");
   tools[2]![1].append(commentBadge);
-  const zoomOut = button(t("zoomOut"), "minus", () => zoomStep(-1), "dc-btn dc-icon");
-  const zoomLabel = button(t("zoom100"), null, () => zoomTo100(), "dc-btn dc-icon dc-zoom");
+  const zoomOut = button(t("zoomOut"), "minus", () => zoomStep(-1), "dc-btn dc-icon dc-step");
+  const zoomLabel = button(t("zoomMenuTip"), null, () => toggleZoomMenu(), "dc-btn dc-icon dc-zoom");
+  zoomLabel.setAttribute("aria-haspopup", "menu");
+  zoomLabel.setAttribute("aria-expanded", "false");
   zoomLabel.textContent = "100%";
-  const zoomIn = button(t("zoomIn"), "plus", () => zoomStep(1), "dc-btn dc-icon");
+  const zoomIn = button(t("zoomIn"), "plus", () => zoomStep(1), "dc-btn dc-icon dc-step");
   const fitButton = button(t("fit"), "fit", () => fitGlide(), "dc-btn dc-icon");
   // Compact zoom controls for the header, shown when the dock has no room beside the panel.
   const headZoom = [
@@ -712,8 +715,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /**
    * Centres the dock in the visible part of the canvas and keeps it clear of the panel: when it does not fit,
-   * guides and the zoom readout go first, then Hand and Preview; when even that does not fit it gives way to
-   * the header's zoom buttons.
+   * − and + go first (the zoom menu has them), then guides, then Hand and Preview; when even that does not fit
+   * it gives way to the header's zoom buttons.
    */
   function placeDock(): void {
     const covered = coveredWidth();
@@ -721,7 +724,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const room = viewport.clientWidth - covered - 16;
     let level = 0;
     dock.removeAttribute("data-compact");
-    while (level < 2 && dock.offsetWidth > room) dock.dataset.compact = String(++level);
+    while (level < 3 && dock.offsetWidth > room) dock.dataset.compact = String(++level);
     const away = dock.offsetWidth > room;
     root.classList.toggle("dc-dock-away", away);
     for (const node of headZoom) node.hidden = !away;
@@ -2953,10 +2956,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   /** Sets the design's state pill beside the title ("Claude resolved 2 · review"); null clears it. */
-  function setStatePill(text: string | null, tone: "needs" | "live" | "done" | "quiet" = "quiet"): void {
+  function setStatePill(text: string | null, tone: PillTone = "quiet", mark?: IconName): void {
     statePill.hidden = !text;
     statePill.textContent = text ?? "";
     statePill.dataset.tone = tone;
+    // The family pill carries an icon with its state (guide 3.2): sending for what waits, the loader while the agent works, the check when it is done.
+    const name = mark ?? (tone === "live" ? "loader" : tone === "done" ? "check" : tone === "danger" ? "octagon" : null);
+    if (text && name) statePill.insertAdjacentHTML("afterbegin", icon(name));
   }
 
   // ---- What the agent changed ------------------------------------------------------------
@@ -3103,15 +3109,15 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       return;
     }
     if (resolvedNews > 0) {
-      setStatePill(t(resolvedNews === 1 ? "pillResolved_one" : "pillResolved_other", { agent, count: String(resolvedNews) }), "needs");
+      setStatePill(t(resolvedNews === 1 ? "pillResolved_one" : "pillResolved_other", { agent, count: String(resolvedNews) }), "done");
       return;
     }
     if (changedBoards.size > 0) {
-      setStatePill(t(changedBoards.size === 1 ? "pillChanged_one" : "pillChanged_other", { agent, count: String(changedBoards.size) }), "needs");
+      setStatePill(t(changedBoards.size === 1 ? "pillChanged_one" : "pillChanged_other", { agent, count: String(changedBoards.size) }), "done");
       return;
     }
     const unsent = pending().length;
-    setStatePill(unsent > 0 ? t("pillUnsent", { count: String(unsent) }) : null, "quiet");
+    setStatePill(unsent > 0 ? t("pillUnsent", { count: String(unsent) }) : null, "needs", "send");
   }
 
   /** Who to name in a sentence that starts with the agent: "Claude", else its terminal's name, else "The agent". */
@@ -3334,9 +3340,19 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   interface PopupEntry {
     label: string;
     icon?: IconName;
+    /** A mark drawn as it is (an agent's own), in place of `icon`. */
+    markHtml?: string;
+    /** A quiet note after the label ("new terminal"). */
+    meta?: string;
+    /** The key that does the same, at the end of the row. */
+    keys?: string;
+    danger?: boolean;
     checked?: boolean;
     onPick(): void;
   }
+
+  /** A menu is entries, separators (null) and fact-label headings. */
+  type PopupItem = PopupEntry | { head: string } | null;
 
   function closePopup(): void {
     if (!popup) return;
@@ -3345,7 +3361,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     popup = null;
   }
 
-  function openPopup(anchor: HTMLElement, entries: Array<PopupEntry | null>, above: boolean): void {
+  function openPopup(anchor: HTMLElement, entries: PopupItem[], above: boolean, centred = false): void {
     closePopup();
     closeMenu();
     const node = el("div", "dc-menu dc-popup");
@@ -3356,13 +3372,27 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         node.append(el("div", "dc-menu-sep"));
         continue;
       }
+      if ("head" in entry) {
+        const head = el("div", "dc-menu-head", entry.head);
+        head.setAttribute("role", "presentation");
+        node.append(head);
+        continue;
+      }
       const pick = el("button", "dc-menu-pick");
       pick.type = "button";
       pick.setAttribute("role", entry.checked === undefined ? "menuitem" : "menuitemradio");
       if (entry.checked !== undefined) pick.setAttribute("aria-checked", String(entry.checked));
       const mark = el("span", "dc-menu-icon");
-      mark.innerHTML = entry.checked ? icon("check") : entry.icon ? icon(entry.icon) : "";
-      pick.append(mark, el("span", "dc-menu-title", entry.label));
+      mark.innerHTML = entry.markHtml ?? (entry.checked && !entry.icon ? icon("check") : entry.icon ? icon(entry.icon) : "");
+      const title = el("span", "dc-menu-title", entry.label);
+      if (entry.meta) title.append(" ", el("span", "dc-menu-sub", entry.meta));
+      pick.append(mark, title);
+      if (entry.keys) pick.append(el("span", "dc-menu-meta", entry.keys));
+      if (entry.checked !== undefined && (entry.icon || entry.markHtml)) {
+        const tick = el("span", "dc-menu-icon dc-menu-tick");
+        tick.innerHTML = entry.checked ? icon("check") : "";
+        pick.append(tick);
+      }
       pick.addEventListener("click", (event) => {
         event.stopPropagation();
         const back = anchor;
@@ -3370,7 +3400,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         back.focus();
         entry.onPick();
       });
-      const row = el("div", "dc-menu-item");
+      const row = el("div", entry.danger ? "dc-menu-item dc-menu-danger" : "dc-menu-item");
       row.append(pick);
       node.append(row);
     }
@@ -3390,23 +3420,50 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     root.append(node);
     const box = root.getBoundingClientRect();
     const at = anchor.getBoundingClientRect();
-    node.style.left = `${Math.max(4, at.right - box.left - node.offsetWidth)}px`;
+    const left = centred ? (at.left + at.right) / 2 - box.left - node.offsetWidth / 2 : at.right - box.left - node.offsetWidth;
+    node.style.left = `${Math.min(Math.max(4, left), Math.max(4, box.width - node.offsetWidth - 4))}px`;
     node.style.top = `${above ? Math.max(4, at.top - box.top - node.offsetHeight - 6) : at.bottom - box.top + 6}px`;
-    node.style.transformOrigin = above ? "bottom right" : "top right";
+    node.style.transformOrigin = `${above ? "bottom" : "top"} ${centred ? "center" : "right"}`;
     anchor.setAttribute("aria-expanded", "true");
     popup = { node, anchor };
     (node.querySelector<HTMLElement>('[aria-checked="true"]') ?? node.querySelector<HTMLElement>(".dc-menu-pick"))?.focus();
   }
 
+  /** The zoom readout opens the zoom menu: the same four moves as the keys, and the only way to zoom when the dock is narrow. */
+  function toggleZoomMenu(): void {
+    if (popup?.anchor === zoomLabel) return closePopup();
+    openPopup(
+      zoomLabel,
+      [
+        { label: t("zoomMenuIn"), keys: "+ or =", onPick: () => zoomStep(1) },
+        { label: t("zoomMenuOut"), keys: "-", onPick: () => zoomStep(-1) },
+        { label: t("zoom100"), keys: "1", onPick: () => zoomTo100() },
+        { label: t("zoomMenuFit"), keys: "0", onPick: () => fitGlide() },
+      ],
+      true,
+      true,
+    );
+  }
+
   function toggleMore(): void {
     if (popup?.anchor === moreButton) return closePopup();
+    const current = list?.designs.find((summary) => summary.slug === slug && !summary.error);
+    // What the current design offers (the same rename, export and delete as its row in the design menu), then the design-wide actions.
+    const own: PopupItem[] = current
+      ? [
+          { label: t("renameDesign"), icon: "edit", onPick: () => { openMenu(); startRename(current.slug); } },
+          { label: t("exportDesign"), icon: "download", onPick: () => void exportFromMenu(current) },
+        ]
+      : [];
     openPopup(
       moreButton,
       [
-        { label: t("newDesign"), icon: "plus", onPick: () => openNewDesign() },
+        ...own,
         { label: t("importDesign"), icon: "upload", onPick: () => void importFromFile() },
+        { label: t("newDesign"), icon: "plus", onPick: () => openNewDesign() },
         null,
         { label: t("guides"), icon: "grid", checked: guides, onPick: () => setGuides(!guides) },
+        ...(current ? [null, { label: t("deleteConfirm"), icon: "trash" as const, danger: true, onPick: () => { openMenu(); menuAsking = current.slug; renderMenu(); } }] : []),
       ],
       false,
     );
@@ -3521,6 +3578,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
     const needle = all.length > 10 ? menuFilter.trim().toLowerCase() : "";
     const designs = needle ? all.filter((summary) => titleOf(summary).toLowerCase().includes(needle)) : all;
+    if (designs.length) menu.append(el("div", "dc-menu-head", t("designsHeading")));
     for (const summary of designs) menu.append(menuRow(summary));
     if (needle && designs.length === 0) menu.append(el("div", "dc-side-empty", t("noMatchingDesigns")));
     const foot = el("div", "dc-menu-foot");

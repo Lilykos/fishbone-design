@@ -26,6 +26,13 @@ const PATHS = {
   more: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
   download: '<path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>',
   upload: '<path d="M12 3v12"/><path d="m17 8-5-5-5 5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>',
+  loader: '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>',
+  circleCheck: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+  octagon: '<path d="M12 16h.01"/><path d="M12 8v4"/><path d="M15.312 2a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586l-4.688-4.688A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2z"/>',
+  msgDot: '<path d="M11.7 3H5a2 2 0 0 0-2 2v16l4-4h12a2 2 0 0 0 2-2v-2.7"/><circle cx="18" cy="6" r="3"/>',
+  grip: '<circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/>',
+  terminal: '<polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/>',
+  chevronRight: '<path d="m9 18 6-6-6-6"/>',
   locate: '<circle cx="12" cy="12" r="3"/><path d="M12 2v4"/><path d="M12 18v4"/><path d="M2 12h4"/><path d="M18 12h4"/>',
 } as const;
 
@@ -36,4 +43,10 @@ export function icon(name: IconName): string {
 }
 
 /** The plugin's mark (a pen nib and a speech bubble), drawn in the surface's colour wherever Paseo shows it. */
+/** Claude's own mark (guide 3.5: an agent keeps its own mark), eight rays in its orange. */
+export function claudeMark(): string {
+  const rays = [0, 45, 90, 135, 180, 225, 270, 315].map((angle) => `<rect x="11" y="2" width="2" height="9" rx="1" transform="rotate(${angle} 12 12)"/>`).join("");
+  return `<svg viewBox="0 0 24 24" fill="#d97757" aria-hidden="true">${rays}</svg>`;
+}
+
 export const PLUGIN_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l2.5-7.5L13 6l5 5-6.5 6.5z"/><path d="M4 20l5.5-5.5"/><path d="M15 2.5h5a1.5 1.5 0 0 1 1.5 1.5v3A1.5 1.5 0 0 1 20 8.5h-2l-2 2v-2h-1A1.5 1.5 0 0 1 13.5 7V4A1.5 1.5 0 0 1 15 2.5z"/></svg>`;
