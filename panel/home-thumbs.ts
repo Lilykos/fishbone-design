@@ -35,7 +35,7 @@ function fetchCover(ws: string, slug: string, key: string): Promise<Cover | null
     covers.delete(key);
     covers.set(key, cover);
   } else {
-    cover = readChunks((offset) => request("dc.cover", { ws, slug, offset })).then(({ text, last }) => (text && last.width ? { text, width: last.width } : null));
+    cover = readChunks((offset, transfer) => request("dc.cover", { ws, slug, offset, ...(transfer ? { transfer } : {}) })).then(({ text, last }) => (text && last.width ? { text, width: last.width } : null));
     covers.set(key, cover);
     for (const old of covers.keys()) {
       if (covers.size <= COVER_CAP) break;

@@ -3,8 +3,7 @@ import type { OrcaWorkerApi } from "orca/worker";
 import { z } from "../vendor/zod.js";
 import { slugSchema } from "../shared/design";
 import type { HomeDesign, HomeWorkspace } from "../shared/protocol";
-import type { ArtboardView } from "../shared/views";
-import { sliceChunk } from "./chunks";
+import { Transfers } from "./chunks";
 import { openCanvas } from "./commands";
 import { olderCanvas } from "./paths";
 import type { Inbox } from "./inbox";
@@ -61,6 +60,9 @@ export async function focusedWorkspace(host: HostCaller): Promise<string | null>
   return matches.length === 1 ? matches[0]!.id : null;
 }
 
+/** Covers kept between the pieces of their loads, in characters: a few of the biggest pages (S4). */
+const COVER_TRANSFER_CHARS = 64 * 1024 * 1024;
+
 /** One per worker run: a panel that sees it change knows the worker restarted and what it holds is old. */
 const WORKER_RUN = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -73,24 +75,21 @@ export function registerHome(orca: OrcaWorkerApi, handle: (name: string, schema:
   orca.panels.post("dc.ready" as never, { worker: WORKER_RUN } as never);
   orca.panels.handle("dc.focused" as never, (async () => ({ ws: await focusedWorkspace(host) })) as never);
 
-  // Rendered once per load (offset 0) and reused for its later chunks, like dc.artboard.
-  const covers = new Map<string, { view: ArtboardView; at: number }>();
-  handle("dc.cover", z.object({ ws: z.string(), slug: slugSchema, offset: z.number().int().min(0) }), async ({ slug, offset }, root) => {
-    const key = `${root}\0${slug}`;
-    const now = Date.now();
-    for (const [k, entry] of covers) if (now - entry.at > 60_000) covers.delete(k);
-    let cached = covers.get(key);
-    if (offset === 0 || !cached) {
-      const view = await store.coverView(root, slug);
-      if (!view) return { chunk: "", offset: 0, total: 0, done: true, width: 0, height: null, error: "No artboards", version: "none" };
-      cached = { view, at: now };
-      covers.set(key, cached);
-    }
-    const { view } = cached;
-    const part = sliceChunk(view.html ?? "", offset);
-    if (part.done) covers.delete(key);
-    return { ...part, width: view.width, height: view.height ?? null, error: view.error, version: view.version };
-  });
+  // Each load is one transfer (worker/chunks.ts): its pieces all come from the render it began with.
+  const covers = new Transfers<{ width: number; height: number | null; error: string | null; version: string }>(
+    { ttlMs: 60_000, maxSize: COVER_TRANSFER_CHARS, now: Date.now },
+    { width: 0, height: null, error: null, version: "" },
+  );
+  handle(
+    "dc.cover",
+    z.object({ ws: z.string(), slug: slugSchema, offset: z.number().int().min(0), transfer: z.string().max(64).optional() }),
+    async ({ slug, offset, transfer }, root) =>
+      covers.piece(transfer, offset, async () => {
+        const view = await store.coverView(root, slug);
+        if (!view) return { text: "", meta: { width: 0, height: null, error: "No artboards", version: "none" } };
+        return { text: view.html ?? "", meta: { width: view.width, height: view.height ?? null, error: view.error, version: view.version } };
+      }),
+  );
 
   // Fix #3: one request does the whole hop, so opening a design can't stop halfway.
   handle("dc.open", z.object({ ws: z.string(), slug: slugSchema }), async ({ ws, slug }) => {

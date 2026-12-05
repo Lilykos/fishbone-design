@@ -1,5 +1,6 @@
 import { assert, test } from 'orca/testing'
-import { createApi, type Requester } from './api.ts'
+import { createApi, readChunks, type Requester } from './api.ts'
+import { t } from './i18n.ts'
 import { CHUNK } from '../shared/protocol.ts'
 
 const meta = {
@@ -72,4 +73,49 @@ test('a page that changes mid-load is fetched again, never mixed', async () => {
   const view = await createApi('w1', request).getDesign('x')
   assert.equal(view.artboards[0]!.html, 'v2-av2-b')
   assert.equal(view.artboards[0]!.version, 'v2')
+})
+
+// C6: a chunked read is one whole transfer or a failure, never pieces of two or a part of one.
+test('C6: readChunks fails after its tries when every attempt mixes transfers, rather than joining them', async () => {
+  let n = 0
+  const fetch = async (offset: number) => {
+    n++
+    return offset === 0
+      ? { chunk: '<old', offset: 4, done: false, version: `v${n}`, transfer: `t${n}` }
+      : { chunk: 'NEW', offset: 7, done: true, version: `changed${n}`, transfer: `other${n}` }
+  }
+  await assert.rejects(readChunks(fetch), (e: any) => /^\[transfer_changed\]/.test(e.message))
+  assert.equal(n, 8, 'four tries of two pieces each')
+})
+
+test('C6: readChunks starts over when a piece comes from another transfer, and returns the whole of one', async () => {
+  const answers = [
+    { chunk: 'aa', offset: 2, done: false, version: 'v1', transfer: 't1' },
+    { chunk: '', offset: 0, done: false, version: 'gone', transfer: 'x' },
+    { chunk: 'bb', offset: 2, done: false, version: 'v2', transfer: 't2' },
+    { chunk: 'cc', offset: 4, done: true, version: 'v2', transfer: 't2' },
+  ]
+  const asked: Array<[number, unknown]> = []
+  const { text, last } = await readChunks(async (offset, transfer) => (asked.push([offset, transfer]), answers.shift()!))
+  assert.equal(text, 'bbcc')
+  assert.equal(last.done, true)
+  assert.deepEqual(asked, [[0, undefined], [2, 't1'], [0, undefined], [2, 't2']], 'later pieces name the transfer the first one began')
+})
+
+test('C6: readChunks fails on a piece that is not done and does not move on', async () => {
+  await assert.rejects(readChunks(async () => ({ chunk: '', offset: 0, done: false, version: 'v', transfer: 't' })), (e: any) => /^\[transfer_changed\]/.test(e.message))
+})
+
+test('C6: a page that keeps changing while it loads shows as a page that could not load, not as part of a page', async () => {
+  let n = 0
+  const request: Requester = async (name, input: any) => {
+    if (name === 'dc.design') return meta
+    n++
+    return input.offset === 0
+      ? { chunk: '<old', offset: 4, total: 7, done: false, version: `v${n}`, transfer: `t${n}`, source: 's', error: null }
+      : { chunk: 'NEW', offset: 7, total: 7, done: true, version: `w${n}`, transfer: `u${n}`, source: 's', error: null }
+  }
+  const view = await createApi('w1', request).getDesign('x')
+  assert.equal(view.artboards[0]!.html, null)
+  assert.equal(view.artboards[0]!.error, t('pageChanging'))
 })

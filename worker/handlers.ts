@@ -18,7 +18,7 @@ import * as agents from "./agents";
 import { stopAgent } from "./stop";
 import { registerHome } from "./home";
 import { createInbox } from "./inbox";
-import { sliceChunk, UploadBuffer } from "./chunks";
+import { BoundedCache, Transfers, UploadBuffer } from "./chunks";
 import { newDesignPrompt } from "../shared/prompts";
 import { designKindSchema } from "../shared/design";
 import { assertInsideDesign, designDir, migrateCanvas, PathError } from "./paths";
@@ -29,6 +29,8 @@ import { designHome, HostCodeError, listWorkspaceRows, resolveRoot, resolveWorks
 const ws = z.object({ ws: z.string().min(1).max(500) });
 const design = ws.extend({ slug: slugSchema });
 const offset = z.number().int().min(0);
+/** The snapshot a chunked read began (worker/chunks.ts Transfers); absent on its first piece. */
+const transfer = z.string().max(64).optional();
 
 /** An error that reaches the frame with this code (Orca passes `code` through). */
 function coded(code: string, message: string): Error {
@@ -56,21 +58,23 @@ export interface HandlerDeps {
   now(): number;
 }
 
-/** Rendered pages and exports kept between the chunk requests of one load. */
+/** Rendered pages and transfers are kept this long at most. */
 const CACHE_TTL_MS = 60_000;
 /** A page rendered this recently, of the same design version, is served from its render at offset 0. */
 const FRESH_MS = 5_000;
+/**
+ * Size budgets for what the worker keeps between requests, in characters (S4). A page is at most
+ * MAX_PAGE_CHARS (worker/inline.ts), so the page transfers hold the canvas's three parallel loads of the
+ * biggest pages; an export is at most MAX_EXPORT_BYTES as base64, so two exports fit at once.
+ */
+export const RENDER_CACHE_CHARS = 64 * 1024 * 1024;
+export const PAGE_TRANSFER_CHARS = 128 * 1024 * 1024;
+export const EXPORT_TRANSFER_CHARS = 64 * 1024 * 1024;
 
 interface CachedRender {
   view: ArtboardView;
   /** The design's version when the page was rendered (store.designVersion). */
   version: string;
-  at: number;
-}
-
-/** Drops the entries made more than CACHE_TTL_MS ago. */
-function forget(cache: Map<string, { at: number }>, now: number): void {
-  for (const [key, entry] of cache) if (now - entry.at > CACHE_TTL_MS) cache.delete(key);
 }
 
 function renderKey(root: string, slug: string, artboardId: string): string {
@@ -79,8 +83,13 @@ function renderKey(root: string, slug: string, artboardId: string): string {
 
 export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now: Date.now }): () => void {
   const host = orca.host as unknown as HostCaller;
-  const renders = new Map<string, CachedRender>();
-  const exports = new Map<string, { fileName: string; base64: string; at: number }>();
+  // dc.design's renders, handed to the dc.artboard loads that follow; each load then reads its own snapshot.
+  const renders = new BoundedCache<CachedRender>({ ttlMs: CACHE_TTL_MS, maxSize: RENDER_CACHE_CHARS, now: deps.now });
+  const pages = new Transfers<{ version: string; source: string; error: string | null }>(
+    { ttlMs: CACHE_TTL_MS, maxSize: PAGE_TRANSFER_CHARS, now: deps.now },
+    { version: "", source: "", error: null },
+  );
+  const exports = new Transfers<{ fileName: string }>({ ttlMs: CACHE_TTL_MS, maxSize: EXPORT_TRANSFER_CHARS, now: deps.now }, { fileName: "" });
   const uploads = new UploadBuffer();
   const unwatch = new Map<string, () => void>();
   const inbox = createInbox(orca, host, deps);
@@ -151,33 +160,26 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
   });
 
   // The pages dc.design renders are the ones the editor asks for next, so they are kept for dc.artboard.
-  handle("dc.design", design, async ({ slug }, root) => {
-    const at = deps.now();
-    forget(renders, at);
-    return store.viewDesignMeta(root, slug, (page, version) => {
-      renders.set(renderKey(root, slug, page.id), { view: page, version, at });
-    });
-  });
+  handle("dc.design", design, async ({ slug }, root) =>
+    store.viewDesignMeta(root, slug, (page, version) => {
+      renders.set(renderKey(root, slug, page.id), { view: page, version }, page.html?.length ?? 0);
+    }),
+  );
 
   handle("dc.version", design, async ({ slug }, root) => ({ version: await store.designVersion(root, slug) }));
 
-  handle("dc.artboard", design.extend({ artboardId: slugSchema, offset }), async ({ slug, artboardId, offset: at }, root) => {
-    const now = deps.now();
-    forget(renders, now);
-    forget(exports, now);
-    const key = renderKey(root, slug, artboardId);
-    let entry = renders.get(key);
-    const version = at === 0 || !entry ? await store.designVersion(root, slug) : entry.version;
-    // A load starts at offset 0: a render of this version made a moment ago (by dc.design, say) serves it.
-    if (!entry || entry.version !== version || (at === 0 && now - entry.at >= FRESH_MS)) {
-      entry = { view: await store.viewArtboard(root, slug, artboardId), version, at: now };
-      renders.set(key, entry);
-    }
-    const { view } = entry;
-    const part = sliceChunk(view.html ?? "", at);
-    if (part.done) renders.delete(key);
-    return { ...part, version: view.version, source: view.source, error: view.error };
-  });
+  // Each load is one transfer (see Transfers): its pieces all come from the render it began with.
+  handle("dc.artboard", design.extend({ artboardId: slugSchema, offset, transfer }), async ({ slug, artboardId, offset: at, transfer: id }, root) =>
+    pages.piece(id, at, async () => {
+      const key = renderKey(root, slug, artboardId);
+      const version = await store.designVersion(root, slug);
+      const kept = renders.get(key);
+      const fresh = kept && kept.version === version && deps.now() - (renders.storedAt(key) ?? 0) < FRESH_MS;
+      renders.delete(key);
+      const view = fresh ? kept.view : await store.viewArtboard(root, slug, artboardId);
+      return { text: view.html ?? "", meta: { version: view.version, source: view.source, error: view.error } };
+    }),
+  );
 
   handle("dc.comment.add", design.extend({ body: z.string().trim().min(1).max(4000), anchor: anchorSchema }), async ({ slug, body, anchor }, root) => ({
     comment: await store.addComment(root, slug, body, anchor, deps.now()),
@@ -248,21 +250,12 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
 
   handle("dc.trash", design, async ({ slug }, root) => store.trashDesign(root, slug, deps.now()));
 
-  handle("dc.export", design.extend({ offset }), async ({ slug, offset: at }, root) => {
-    const now = deps.now();
-    forget(renders, now);
-    forget(exports, now);
-    const key = `${root}\0${slug}`;
-    let cached = exports.get(key);
-    if (at === 0 || !cached) {
+  handle("dc.export", design.extend({ offset, transfer }), async ({ slug, offset: at, transfer: id }, root) =>
+    exports.piece(id, at, async () => {
       const { fileName, zip } = await store.exportDesign(root, slug);
-      cached = { fileName, base64: zip.toString("base64"), at: now };
-      exports.set(key, cached);
-    }
-    const part = sliceChunk(cached.base64, at);
-    if (part.done) exports.delete(key);
-    return { ...part, fileName: cached.fileName };
-  });
+      return { text: zip.toString("base64"), meta: { fileName } };
+    }),
+  );
 
   handle("dc.import.begin", ws, async () => ({ id: uploads.begin() }));
   handle("dc.import.part", ws.extend({ id: z.string(), part: z.string() }), async ({ id, part }) => {

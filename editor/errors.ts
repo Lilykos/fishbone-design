@@ -20,6 +20,8 @@ export function friendlyError(code: string | undefined, message: string): string
     case "agent_launch":
       // The worker's sentence says what failed; the editor adds what to do next.
       return t("errLaunch", { reason: detail ? `${detail} ` : "" });
+    case "transfer_changed":
+      return t("errTransferChanged");
     case "agent_not_ready":
     case "input_not_accepted":
       // The worker's message is already a full, self-explanatory sentence.

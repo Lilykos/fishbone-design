@@ -33,6 +33,8 @@ export interface DesignInput extends WsInput {
   slug: string;
 }
 export interface ChunkOut {
+  /** The snapshot every piece of one read comes from: later pieces ask for it by name (re-review C6). */
+  transfer: string;
   chunk: string;
   offset: number;
   total: number;
@@ -58,7 +60,7 @@ declare module "orca" {
     "dc.list": { input: WsInput; output: DesignList };
     "dc.design": { input: DesignInput; output: DesignView };
     "dc.artboard": {
-      input: DesignInput & { artboardId: string; offset: number };
+      input: DesignInput & { artboardId: string; offset: number; transfer?: string };
       output: ChunkOut & { version: string; source: string; error: string | null };
     };
     "dc.comment.add": { input: DesignInput & { body: string; anchor: Anchor }; output: { comment: Comment } };
@@ -86,7 +88,7 @@ declare module "orca" {
     };
     "dc.rename": { input: DesignInput & { title: string }; output: { title: string } };
     "dc.trash": { input: DesignInput; output: { trashedTo: string } };
-    "dc.export": { input: DesignInput & { offset: number }; output: ChunkOut & { fileName: string } };
+    "dc.export": { input: DesignInput & { offset: number; transfer?: string }; output: ChunkOut & { fileName: string } };
     "dc.import.begin": { input: WsInput; output: { id: string } };
     "dc.import.part": { input: WsInput & { id: string; part: string }; output: Record<string, never> };
     "dc.import.commit": { input: WsInput & { id: string }; output: ImportResult };
@@ -173,7 +175,7 @@ declare module "orca" {
     "dc.ping": { input: Record<string, never>; output: { worker: string } };
     /** The focused workspace's id as `workspace.list` names it; null when it cannot be told apart. */
     "dc.focused": { input: Record<string, never>; output: { ws: string | null } };
-    "dc.cover": { input: DesignInput & { offset: number }; output: ChunkOut & { width: number; height: number | null; error: string | null; version: string } };
+    "dc.cover": { input: DesignInput & { offset: number; transfer?: string }; output: ChunkOut & { width: number; height: number | null; error: string | null; version: string } };
     "dc.open": { input: DesignInput; output: Record<string, never> };
     "dc.openCanvas": { input: WsInput; output: Record<string, never> };
   }

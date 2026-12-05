@@ -41,7 +41,7 @@ function pageOf(ws: string, slug: string, artboardId: string, updatedAt: number)
     pages.set(key, page);
     return page;
   }
-  page = readChunks((offset) => request("dc.artboard", { ws, slug, artboardId, offset })).then(({ text, last }) => (last.error || !text ? null : text));
+  page = readChunks((offset, transfer) => request("dc.artboard", { ws, slug, artboardId, offset, ...(transfer ? { transfer } : {}) })).then(({ text, last }) => (last.error || !text ? null : text));
   pages.set(key, page);
   for (const old of pages.keys()) {
     if (pages.size <= PAGES_CAP) break;

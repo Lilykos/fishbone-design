@@ -8,6 +8,7 @@ import type { TweakValues } from "../shared/tweaks";
 import type { ArtboardView, DesignView } from "../shared/views";
 import type { CanvasApi } from "./canvas";
 import { newDesignPrompt } from "../shared/prompts";
+import { t } from "./i18n";
 
 export type Requester = (name: string, input: unknown) => Promise<any>;
 
@@ -50,32 +51,36 @@ export interface ApiHooks {
 
 const PARALLEL_PAGES = 3;
 
+/** Thrown when a chunked read could not get one whole transfer within its tries (see `readChunks`). */
+export const TRANSFER_CHANGED = "[transfer_changed] The file changed while it was loading";
+
 /**
- * Reads a chunked answer. When the pieces carry a `version` and it changes mid-read (the file was
- * written meanwhile, or another load re-rendered it), the read starts over, so pieces of two
- * versions are never joined.
+ * Reads a chunked answer as one transfer (re-review C6). The first piece names the snapshot it was cut from
+ * (`transfer`, or `version` from an older worker); every later piece asks for that one. A piece from another
+ * snapshot (it changed or the worker no longer has it) starts the read over; after `attempts` tries, or on a
+ * piece that is not the end and does not move on, the read fails. Pieces of two snapshots are never joined
+ * and a read that did not reach `done` is never returned.
  */
-export async function readChunks<T extends { chunk: string; offset: number; done: boolean; version?: string }>(
-  fetch: (offset: number) => Promise<T>,
+export async function readChunks<T extends { chunk: string; offset: number; done: boolean; version?: string; transfer?: string }>(
+  fetch: (offset: number, transfer: string | undefined) => Promise<T>,
   attempts = 4,
 ): Promise<{ text: string; last: T }> {
-  for (let attempt = 1; ; attempt++) {
+  for (let attempt = 1; attempt <= attempts; attempt++) {
     let offset = 0;
     const parts: string[] = [];
-    let first: string | undefined;
-    let mixed = false;
+    let name: string | undefined;
     for (;;) {
-      const part = await fetch(offset);
-      if (offset === 0) first = part.version;
-      else if (part.version !== first) mixed = true;
+      const part = await fetch(offset, offset === 0 ? undefined : name);
+      const named = part.transfer ?? part.version;
+      if (offset === 0) name = named;
+      else if (named !== name) break;
       parts.push(part.chunk);
-      if (part.done || mixed) {
-        if (!mixed || attempt >= attempts) return { text: parts.join(""), last: part };
-        break;
-      }
+      if (part.done) return { text: parts.join(""), last: part };
+      if (part.offset <= offset) throw new Error(TRANSFER_CHANGED);
       offset = part.offset;
     }
   }
+  throw new Error(TRANSFER_CHANGED);
 }
 
 async function inBatches<T, R>(items: readonly T[], size: number, fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -135,7 +140,7 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = {}):
       return { label: row ? workspaceLabel(row.project, row.name) : null, designs: home.designs.filter((design) => design.ws === ws) };
     },
     async cover(slug) {
-      const { text, last } = await readChunks((offset) => call("dc.cover", { slug, offset }));
+      const { text, last } = await readChunks((offset, transfer) => call("dc.cover", { slug, offset, ...(transfer ? { transfer } : {}) }));
       return text && last.width ? { text, width: last.width } : null;
     },
     async getDesign(slug) {
@@ -144,7 +149,15 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = {}):
         const key = `${slug}\0${board.id}`;
         const known = pages.get(key);
         if (known && known.version === board.version) return { ...board, html: known.html };
-        const { text, last } = await readChunks((offset) => call("dc.artboard", { slug, artboardId: board.id, offset }));
+        let read: { text: string; last: { error: string | null; version: string; source: string } };
+        try {
+          read = await readChunks((offset, transfer) => call("dc.artboard", { slug, artboardId: board.id, offset, ...(transfer ? { transfer } : {}) }));
+        } catch (error) {
+          // A page that kept changing while it loaded shows as one that could not load; the next change loads it again.
+          if (error instanceof Error && error.message === TRANSFER_CHANGED) return { ...board, html: null, error: t("pageChanging") };
+          throw error;
+        }
+        const { text, last } = read;
         const html = last.error ? null : text;
         if (html !== null) pages.set(key, { version: last.version, html });
         return { ...board, html, error: last.error, version: last.version, source: last.source };
@@ -189,7 +202,7 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = {}):
     },
     deleteDesign: async (slug) => (await call("dc.trash", { slug })).trashedTo,
     async exportDesign(slug) {
-      const { text, last } = await readChunks((offset) => call("dc.export", { slug, offset }));
+      const { text, last } = await readChunks((offset, transfer) => call("dc.export", { slug, offset, ...(transfer ? { transfer } : {}) }));
       if (hooks.saveFile) await hooks.saveFile(last.fileName, base64ToBytes(text));
       return { fileName: last.fileName, base64: text };
     },
