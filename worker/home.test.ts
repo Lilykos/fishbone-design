@@ -1,5 +1,5 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { cpSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { makeRoot, workspaces } from '../tests/helpers.ts'
 import * as main from './index.ts'
@@ -98,5 +98,21 @@ test('a workspace whose canvas folder links out lists no designs, and the others
   const home = await worker.request('dc.home', {})
   assert.deepEqual(home.designs.map((d) => `${d.ws}/${d.slug}`), ['wa/minimal'])
   await assert.rejects(worker.request('dc.list', { ws: 'wh' }), (e: any) => e.code === 'invalid_params' && /links outside/.test(e.message))
+  await worker.deactivate()
+})
+
+test('U1: dc.home lists every design, so an older workspace and search are not cut off by a recent busy one', async () => {
+  const a = makeRoot([])
+  const b = makeRoot(['minimal'])
+  for (let i = 0; i < 25; i++) cpSync('tests/fixtures/minimal', path.join(a, `fishbone-design/recent-${i}`), { recursive: true })
+  await initCanvas(a)
+  await initCanvas(b)
+  // b's one design is older than all of a's.
+  const old = new Date('2026-01-01')
+  for (const file of ['a.html', 'design.json', 'style.css', 'assets/p.png']) utimesSync(path.join(b, 'fishbone-design/minimal', file), old, old)
+  const { worker } = await boot({ wa: a, wb: b })
+  const home = await worker.request('dc.home', {})
+  assert.equal(home.designs.length, 26)
+  assert.deepEqual(home.designs.filter((d) => d.ws === 'wb').map((d) => d.slug), ['minimal'])
   await worker.deactivate()
 })

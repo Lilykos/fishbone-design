@@ -1,4 +1,4 @@
-// The home panel's requests: recent designs across workspaces, their covers, and opening one.
+// The home panel's requests: the designs across workspaces, their covers, and opening one.
 import type { OrcaWorkerApi } from "orca/worker";
 import { z } from "../vendor/zod.js";
 import { slugSchema } from "../shared/design";
@@ -10,8 +10,6 @@ import { olderCanvas } from "./paths";
 import type { Inbox } from "./inbox";
 import * as store from "./store";
 import { designHome, listWorkspaceRows, type HostCaller } from "./workspace";
-
-const RECENT = 24;
 
 export async function listHome(host: HostCaller, inbox: Inbox): Promise<{ designs: HomeDesign[]; workspaces: HomeWorkspace[] }> {
   const rows = await listWorkspaceRows(host, true);
@@ -44,7 +42,9 @@ export async function listHome(host: HostCaller, inbox: Inbox): Promise<{ design
     }),
   );
   designs.sort((a, b) => b.updatedAt - a.updatedAt);
-  return { designs: designs.slice(0, RECENT), workspaces };
+  // Every design, newest first: the panel shows the first few with "Show all", and its search, workspace
+  // filter and first-run check need all of them. A summary is small and its cover loads only in view.
+  return { designs, workspaces };
 }
 
 /**

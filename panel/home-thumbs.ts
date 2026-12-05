@@ -2,7 +2,7 @@
 // and dropped when it scrolls out, so a long list never holds 200 live frames.
 import type { HomeDesign } from "../shared/protocol";
 import { readChunks } from "../editor/api";
-import { buildSrcdoc } from "../editor/runtime";
+import { buildPreviewSrcdoc } from "../editor/runtime";
 import { describeDesignError } from "../editor/errors";
 import { t } from "../editor/i18n";
 import { el, icon } from "./home-dom";
@@ -94,15 +94,16 @@ async function loadCover(thumb: HTMLElement, retried = false): Promise<void> {
     // Gone, scrolled out, hidden, or replaced by a newer cover while it loaded: the observer asks again when it is in view.
     if (!cover || !thumb.isConnected || thumb.dataset.in !== "1" || thumb.dataset.key !== key || thumb.querySelector("iframe") || thumb.clientWidth === 0) return;
     const frame = el("iframe");
-    frame.setAttribute("sandbox", "allow-scripts");
+    // Drawn, never run: an empty sandbox (no script, forms or navigation) under the preview policy, as the drawing checklist does.
+    frame.setAttribute("sandbox", "");
     frame.setAttribute("scrolling", "no");
     frame.tabIndex = -1;
     frame.dataset.width = String(cover.width);
     // The frame fades in once the cover has drawn; until then the title placeholder shows.
     frame.addEventListener("load", () => frame.classList.add("on"));
     placeFrame(frame, thumb);
-    // A thumbnail never scrolls.
-    frame.srcdoc = buildSrcdoc(cover.text).replace(/<\/head>/i, "<style>html,body{overflow:hidden!important}</style></head>");
+    // The preview document never scrolls.
+    frame.srcdoc = buildPreviewSrcdoc(cover.text);
     thumb.append(frame);
   } catch {
     // A design whose cover can't be read still opens.
