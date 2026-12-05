@@ -220,3 +220,26 @@ test('nothing moves while an agent works in another workspace that holds the old
   assert.ok(existsSync(path.join(root, 'orcanvas/canvas.design.json')))
   await worker.deactivate()
 })
+
+test('the home says why an older folder was kept, and stops saying it once the folder has moved (review N6)', async () => {
+  const root = await legacy('orcanvas')
+  let agentState = 'working'
+  const { worker } = await boot({ w1: root }, 'w1', () => [{ terminalId: 't1', state: agentState }])
+  await worker.command('fishbone-design.openCanvas')
+  let home = await worker.request('dc.home', {})
+  assert.deepEqual(home.workspaces[0].keptCanvas, { folder: 'orcanvas', reason: 'agent-working' })
+  agentState = 'done'
+  await worker.command('fishbone-design.openCanvas')
+  home = await worker.request('dc.home', {})
+  assert.equal(home.workspaces[0].keptCanvas ?? null, null)
+  await worker.deactivate()
+})
+
+test('the home says nothing about a workspace opened at its canvas folder, which never moves', async () => {
+  const root = await legacy('orcanvas')
+  const { worker } = await boot({ wo: path.join(root, 'orcanvas') }, 'wo')
+  await worker.command('fishbone-design.openCanvas')
+  const home = await worker.request('dc.home', {})
+  assert.equal(home.workspaces[0].keptCanvas ?? null, null)
+  await worker.deactivate()
+})

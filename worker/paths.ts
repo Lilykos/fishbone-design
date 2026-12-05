@@ -4,6 +4,7 @@ import { readdir, readFile, realpath, rename } from "node:fs/promises";
 import path from "node:path";
 import { CANVAS_ENTRY, CANVAS_FILE, DESIGN_DIR, LEGACY_DESIGN_DIRS, MANIFEST_FILE, README_FILE, REQUESTS_DIR, TRASH_DIR } from "../shared/design";
 import { GUIDE_START, LEGACY_GUIDE_STARTS } from "./guide";
+import type { KeptReason } from "../shared/protocol";
 
 export class PathError extends Error {}
 
@@ -60,20 +61,7 @@ export function olderCanvas(workspaceRoot: string): { folder: string; designs: n
   return null;
 }
 
-/** Why migrateCanvas left a canvas under an older name where it is. */
-export type KeptReason =
-  | "workspace-is-canvas"
-  | "name-taken"
-  | "not-only-canvas"
-  | "rename-failed"
-  /** An agent that may write to it is in the middle of a turn. */
-  | "agent-working"
-  /** A request sent from it is not finished: comments sent and not resolved, or a brief awaiting its design. */
-  | "request-outstanding"
-  /** Another Orca workspace is opened at it, or inside it. */
-  | "open-elsewhere"
-  /** Orca could not say whether an agent uses it. */
-  | "use-unknown";
+export type { KeptReason };
 
 /** What migrateCanvas did with a canvas under an older name: moved it, or why it left it where it is. */
 export type Migration = { moved: true; from: string } | { moved: false; kept?: string; reason?: KeptReason };

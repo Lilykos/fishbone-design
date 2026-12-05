@@ -124,7 +124,9 @@ export function createList(actions: ListActions, deps: { newButton: HTMLElement 
   showAllButton.addEventListener("click", () => actions.showAll());
   // Designs still in an older canvas folder that isn't the one listed (see worker/paths.ts olderCanvas).
   const olderNote = el("div", "linkrow quiet older");
-  all.body.append(filterInput, allList, allMessage, olderNote, showAllButton);
+  // The older canvas folder the last open kept in use instead of renaming, and why (see worker/migrate.ts).
+  const keptNote = el("div", "linkrow quiet kept");
+  all.body.append(filterInput, allList, allMessage, olderNote, keptNote, showAllButton);
 
   const needsList = el("div");
   needs.body.append(needsList);
@@ -354,6 +356,9 @@ export function createList(actions: ListActions, deps: { newButton: HTMLElement 
     const older = chosen?.olderCanvas;
     olderNote.hidden = !older;
     olderNote.textContent = older ? counted("panelOlderCanvas", older.designs, { folder: older.folder }) : "";
+    const kept = chosen?.keptCanvas;
+    keptNote.hidden = !kept;
+    keptNote.textContent = kept ? t(`panelKeptCanvas_${kept.reason}`, { folder: kept.folder }) : "";
 
     // The other workspaces: one row to open, then their designs under each workspace's name.
     const matchOthers = others.filter(fits);

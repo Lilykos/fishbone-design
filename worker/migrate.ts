@@ -5,7 +5,8 @@
 // canvas is not seen.
 import { type AgentRow } from "../shared/protocol";
 import { awaitingDesign, listAgents } from "./agents";
-import { type KeptReason, migrateCanvas, type Migration, within } from "./paths";
+import path from "node:path";
+import { designRoot, type KeptReason, migrateCanvas, type Migration, within } from "./paths";
 import * as store from "./store";
 import { type HostCaller, listWorkspaceRows } from "./workspace";
 
@@ -39,7 +40,20 @@ export async function legacyInUse(host: HostCaller, workspaceId: string, root: s
   return null;
 }
 
+/** Per workspace, the older folder the last explicit open kept, and why; the panel says so. */
+const kept = new Map<string, { folder: string; reason: KeptReason }>();
+
 /** Explicit open (Open canvas, opening its canvas.design.json, New design): renames an older canvas folder when that is safe. */
-export function migrateOnOpen(host: HostCaller, workspaceId: string, root: string, cwd: string): Promise<Migration> {
-  return migrateCanvas(root, cwd, (folder) => legacyInUse(host, workspaceId, root, folder));
+export async function migrateOnOpen(host: HostCaller, workspaceId: string, root: string, cwd: string): Promise<Migration> {
+  const result = await migrateCanvas(root, cwd, (folder) => legacyInUse(host, workspaceId, root, folder));
+  // A workspace opened at its canvas folder never moves; that is not news to tell each time.
+  if (!result.moved && result.kept && result.reason && result.reason !== "workspace-is-canvas") kept.set(workspaceId, { folder: result.kept, reason: result.reason });
+  else kept.delete(workspaceId);
+  return result;
+}
+
+/** What the panel says about an older folder kept in use: only while the canvas is still there. */
+export function keptCanvas(workspaceId: string, root: string): { folder: string; reason: KeptReason } | null {
+  const known = kept.get(workspaceId);
+  return known && path.basename(designRoot(root)) === known.folder ? known : null;
 }

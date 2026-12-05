@@ -163,7 +163,24 @@ export interface HomeWorkspace {
   status: WorkspaceStatus;
   /** A canvas under an older name (design/, orcanvas/) whose designs aren't listed because fishbone-design/ is used. */
   olderCanvas?: { folder: string; designs: number } | null;
+  /** The older canvas folder in use, which the last explicit open kept instead of renaming, and why. */
+  keptCanvas?: { folder: string; reason: KeptReason } | null;
 }
+
+/** Why an explicit open left a canvas under an older name where it is (worker/paths.ts migrateCanvas). */
+export type KeptReason =
+  | "workspace-is-canvas"
+  | "name-taken"
+  | "not-only-canvas"
+  | "rename-failed"
+  /** An agent that may write to it is in the middle of a turn. */
+  | "agent-working"
+  /** A request sent from it is not finished: comments sent and not resolved, or a brief awaiting its design. */
+  | "request-outstanding"
+  /** Another Orca workspace is opened at it, or inside it. */
+  | "open-elsewhere"
+  /** Orca could not say whether an agent uses it. */
+  | "use-unknown";
 
 declare module "orca" {
   interface PluginRequests {
