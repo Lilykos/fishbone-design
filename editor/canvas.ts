@@ -2400,6 +2400,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   function handleKey(key: string, meta: boolean, shift: boolean): boolean {
+    // A dialog is open: only its Escape is taken, so a key forwarded from an artboard cannot undo or retool behind it (RR2-3).
+    if (modal && key !== "Escape") return false;
     // Tools, zoom and guides wait until a design is on the canvas.
     if (!design?.manifest && key !== "Escape" && !(meta && (key === "z" || key === "Z"))) return false;
     // Zoom takes the bare keys as well as Cmd/Ctrl: Orca can keep Cmd+= and Cmd+- for its own zoom, so these are the ones that reliably arrive.
@@ -4595,7 +4597,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   viewport.addEventListener("wheel", stopGlide, { capture: true, passive: true });
   // A bare modifier (Shift on its own, say) is not a request, so it leaves the glide alone.
   root.addEventListener("keydown", (event) => {
-    if (!["Shift", "Meta", "Control", "Alt"].includes(event.key)) stopGlide();
+    if (!modal && !["Shift", "Meta", "Control", "Alt"].includes(event.key)) stopGlide();
   }, true);
 
   function typing(target: EventTarget | null): boolean {
@@ -4603,7 +4605,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   root.addEventListener("keydown", (event) => {
-    if (typing(event.target)) return;
+    if (typing(event.target) || (modal && event.key === " ")) return;
     // Space on a focused button or link activates it; it only pans from the canvas itself.
     const control = event.target instanceof win!.HTMLElement && !!event.target.closest("button, a, summary");
     if (event.key === " " && control) return;

@@ -484,6 +484,71 @@ test('the New design dialog is modal: the canvas behind it inert, Tab kept insid
   assert.equal(doc.activeElement, trigger)
 })
 
+// ---- RR2-3: nothing typed in the New design dialog reaches the design behind it ----
+
+const MODAL_KEYS: Array<[string, Record<string, unknown>]> = [
+  ['z', { metaKey: true }], ['z', { ctrlKey: true }], ['Z', { metaKey: true, shiftKey: true }], ['y', { ctrlKey: true }],
+  ['Delete', {}], ['Backspace', {}],
+  ['ArrowLeft', {}], ['ArrowRight', {}], ['ArrowUp', {}], ['ArrowDown', {}], ['ArrowRight', { shiftKey: true }],
+  ['v', {}], ['h', {}], ['c', {}], ['p', {}],
+  ['+', {}], ['=', {}], ['-', {}], ['0', {}], ['1', {}], ['G', { shiftKey: true }], [' ', {}],
+]
+
+test('RR2-3: keys pressed in the New design dialog never reach the canvas behind it, and Undo changes nothing', async () => {
+  const c = await mount()
+  await c.settle(100)
+  fromPage(c, 'home', { type: 'text-edited', target: { dcId: 'title', path: [], index: 0 }, before: 'Welcome', after: 'Hello' })
+  await c.settle(20)
+  assert.equal(c.fake.called('editText').length, 1, 'the edit was written')
+  c.handle.startNew()
+  await c.settle(20)
+  const dialog = c.$('[data-testid="design-canvas-new"]') as HTMLElement
+  assert.ok(dialog)
+  const reached: string[] = []
+  c.root.addEventListener('keydown', (event) => reached.push(event.key))
+  const fit = zoom(c)
+  const buttons = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled)')]
+  assert.ok(buttons.length > 1)
+  for (const control of [buttons[0]!, buttons.at(-1)!]) {
+    control.focus()
+    for (const [key, init] of MODAL_KEYS) {
+      press(c, control, key, init)
+      await c.settle(5)
+      assert.equal(c.fake.called('editText').length, 1, `${JSON.stringify([key, init])} did not undo or redo the design behind`)
+      assert.equal(c.root.dataset.mode, 'move', `${key} did not switch the tool`)
+      assert.equal(zoom(c), fit, `${key} did not zoom`)
+    }
+  }
+  assert.deepEqual(reached, [], 'no key got past the dialog')
+  assert.ok(c.$('[data-testid="design-canvas-new"]'), 'the dialog is still open')
+  // An artboard's forwarded key is the same handler: it cannot zoom or undo while the dialog is open.
+  fromPage(c, 'home', { type: 'key', key: '1', meta: false, shift: false })
+  fromPage(c, 'home', { type: 'key', key: 'z', meta: true, shift: false })
+  await c.settle(20)
+  assert.equal(zoom(c), fit)
+  assert.equal(c.fake.called('editText').length, 1)
+  // Closed, Undo works again.
+  press(c, buttons[0]!, 'Escape')
+  await c.settle(150)
+  press(c, c.root, 'z', { metaKey: true })
+  await c.settle(20)
+  assert.equal(c.fake.called('editText').length, 2, 'Undo is back once the dialog is closed')
+})
+
+test('RR2-3: Escape closes the dialog and goes no further, so it does not also leave the tool behind it', async () => {
+  const c = await mount()
+  press(c, c.root, 'c')
+  assert.equal(c.root.dataset.mode, 'comment')
+  c.handle.startNew()
+  await c.settle(20)
+  const button = c.$('[data-testid="design-canvas-new"] button:not(:disabled)') as HTMLElement
+  button.focus()
+  press(c, button, 'Escape')
+  await c.settle(150)
+  assert.equal(c.$('[data-testid="design-canvas-new"]'), null)
+  assert.equal(c.root.dataset.mode, 'comment', 'the same Escape did not also leave Comment mode')
+})
+
 test('the New design card begins on the kind the "Start new designs as" setting names', async () => {
   const c = (m = await mountFake(Window, {}, { startKind: 'wireframe' }))
   c.handle.startNew()

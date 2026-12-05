@@ -58,7 +58,7 @@ function inertOutside(node: HTMLElement): () => void {
 
 /**
  * Makes `veil` (holding `dialog`) modal until the returned release is called: the rest of the page inert, Tab kept inside,
- * Escape calls `onEscape`. Release puts focus back on what had it when this was called, the control that opened it.
+ * Escape calls `onEscape`, and no key leaves it for the page behind. Release puts focus back on what had it when this was called, the control that opened it.
  */
 export function holdModal(veil: HTMLElement, dialog: HTMLElement, onEscape: () => void): () => void {
   const trigger = veil.ownerDocument.activeElement as HTMLElement | null;
@@ -66,6 +66,8 @@ export function holdModal(veil: HTMLElement, dialog: HTMLElement, onEscape: () =
   const onKey = (event: KeyboardEvent) => {
     if (event.key === "Escape") onEscape();
     else if (event.key === "Tab") cycleFocus(event, dialog);
+    // Nothing typed here is for what is behind the dialog: not Undo, a tool or zoom key, nor the Escape that just closed it (RR2-3).
+    event.stopPropagation();
   };
   veil.addEventListener("keydown", onKey);
   let released = false;
