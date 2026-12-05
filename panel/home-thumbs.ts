@@ -6,6 +6,8 @@ import { buildPreviewSrcdoc } from "../editor/runtime";
 import { describeDesignError } from "../editor/errors";
 import { t } from "../editor/i18n";
 import { el, icon } from "./home-dom";
+import { PageCache } from "./page-cache";
+import { MAX_PAGE_CHARS } from "../shared/page-budget";
 
 const request = (name: string, input: unknown) => orca.plugin.request(name as never, input as never) as Promise<any>;
 
@@ -24,38 +26,21 @@ const observer = new IntersectionObserver((entries) => {
 });
 
 type Cover = { text: string; width: number };
-// Fetched cover HTML, keyed by design and update time: a view switch never downloads a cover twice. At most COVER_CAP, least recently used first out.
+// Fetched cover HTML, keyed by design and update time: a view switch never downloads a cover twice. At most COVER_CAP
+// covers and about one largest page's worth of characters together (RR2-2), least recently used first out.
 const COVER_CAP = 40;
-const covers = new Map<string, Promise<Cover | null>>();
+const covers = new PageCache<Cover>({ maxEntries: COVER_CAP, maxChars: MAX_PAGE_CHARS, sizeOf: (cover) => cover.text.length });
 export const coverKey = (design: HomeDesign): string => `${design.ws}/${design.slug}/${design.updatedAt}`;
 
 function fetchCover(ws: string, slug: string, key: string): Promise<Cover | null> {
-  let cover = covers.get(key);
-  if (cover) {
-    covers.delete(key);
-    covers.set(key, cover);
-  } else {
-    cover = readChunks((offset, transfer) => request("dc.cover", { ws, slug, offset, ...(transfer ? { transfer } : {}) })).then(({ text, last }) => (text && last.width ? { text, width: last.width } : null));
-    covers.set(key, cover);
-    for (const old of covers.keys()) {
-      if (covers.size <= COVER_CAP) break;
-      covers.delete(old);
-    }
-    // A cover that failed or came back empty is forgotten, so the next render asks again.
-    cover.then(
-      (found) => {
-        if (!found) covers.delete(key);
-      },
-      () => covers.delete(key),
-    );
-  }
-  return cover;
+  return covers.get(key, () =>
+    readChunks((offset, transfer) => request("dc.cover", { ws, slug, offset, ...(transfer ? { transfer } : {}) })).then(({ text, last }) => (text && last.width ? { text, width: last.width } : null)),
+  );
 }
 
 /** Covers of designs that are gone or have changed since are dropped. */
 export function keepCovers(designs: readonly HomeDesign[]): void {
-  const live = new Set(designs.map(coverKey));
-  for (const key of covers.keys()) if (!live.has(key)) covers.delete(key);
+  covers.keep(new Set(designs.map(coverKey)));
 }
 
 /** Sizes a thumbnail's frame to its box: scaled to fit the width, centred, as tall as the box once scaled. */
