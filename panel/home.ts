@@ -410,10 +410,10 @@ function render(): void {
 /** The last read failed, and the designs shown are from before it. */
 const stale = (): boolean => !loadNote.hidden && loadedAt !== null;
 
-/** The footer: when the newest of this workspace's designs changed. Hidden on the first run and the composer. */
+/** The footer: when the newest of this workspace's designs changed, or, while the list is stale, when it was last read, so it agrees with the headline. Hidden on the first run and the composer. */
 function paintUpdated(hide = false): void {
   const here = designsHere();
-  const latest = here.length > 0 ? Math.max(...here.map((design) => design.updatedAt)) : null;
+  const latest = here.length > 0 ? (stale() ? loadedAt : Math.max(...here.map((design) => design.updatedAt))) : null;
   updated.hidden = hide || !loaded || latest === null;
   updated.classList.toggle("warn", stale());
   if (!updated.hidden && latest !== null) updatedText.textContent = t("panelUpdated", { when: ago(latest) });
