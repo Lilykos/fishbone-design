@@ -7,7 +7,9 @@ import { makeRoot, workspaces } from '../tests/helpers.ts'
 import * as main from './index.ts'
 import { resetWorkspaceCache } from './workspace.ts'
 
-const agent = (terminalId: string, state = 'working', sessionId = 's1') => ({ terminalId, title: 'Claude', agent: 'claude', state, stateStartedAt: Date.now() - 1000, sessionId, task: null })
+// One turn's start, as Orca keeps it while the state lasts (a new time on every list would be a new working spell each look).
+const turnStart = Date.now() - 1000
+const agent = (terminalId: string, state = 'working', sessionId = 's1') => ({ terminalId, title: 'Claude', agent: 'claude', state, stateStartedAt: turnStart, sessionId, task: null })
 const longAgo = Date.now() - 60 * 60_000
 
 async function boot(root: string, agents: () => unknown[], storage: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) {
