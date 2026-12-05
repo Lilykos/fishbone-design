@@ -1,6 +1,8 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
 import { randomBytes, createHash } from "node:crypto";
-import { link, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { link, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import path from "node:path";
 import {
   CANVAS_ENTRY,
@@ -65,7 +67,14 @@ function formatZodError(error: { issues: ReadonlyArray<{ path: PropertyKey[]; me
 export async function writeFileAtomic(file: string, text: string): Promise<void> {
   const temporary = `${file}.${process.pid}-${randomBytes(4).toString("hex")}.tmp`;
   await writeFile(temporary, text, "utf8");
-  await rename(temporary, file);
+  try {
+    // Inside a locked change, only while the lock is still this change's own (see fence).
+    await fence();
+    await rename(temporary, file);
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw error;
+  }
 }
 
 /** <canvas>/<slug>[/<name>], once assertInsideDesign has found it inside the canvas folder. */
@@ -121,10 +130,18 @@ function serialize<T>(key: string, task: () => Promise<T>): Promise<T> {
 // The worker and every run of the CLI (.canvas/dc.mjs, built from this file) change the same
 // comments.json, design.json and canvas.design.json. Each change takes a lock file in
 // <canvas>/.canvas/locks/ first, so two read-modify-writes never interleave and lose each other.
+//
+// A lock is a lease (review N3). Its holder renews it (the lock file's time) while it works, so a live
+// holder, however slow, is never taken over. It is taken over only when its process is gone, or when
+// it has not been renewed for leaseMs: its holder is stopped (a machine asleep, a process paused) or the
+// process number now belongs to someone else. A holder that lost its lock that way can't commit: every
+// write made while holding one checks, just before it replaces the file, that the lock is still its
+// own, and the change is then run again under a new lock, on the file as it is now.
 
-/** A lock held longer than this (its holder hung) is taken over; one whose process is gone is taken over at once. */
-const LOCK_STALE_MS = 30_000;
+/** How long an unrenewed lock lasts, how often a holder renews it, and how long a change waits for one. Tests shorten them. */
+export const lockTiming = { leaseMs: 30_000, renewMs: 1_000, waitMs: 120_000 };
 const LOCK_RETRY_MS = 10;
+const LOCK_ATTEMPTS = 3;
 
 function lockPathFor(root: string, file: string): string {
   const base = designRoot(root);
@@ -141,21 +158,44 @@ function alive(pid: unknown): boolean {
   }
 }
 
-/** Whether the lock's holder is gone or has held it too long; `text` is what the lock said. */
+/** Whether the lock may be taken over: its process is gone, or it went unrenewed for a whole lease. `text` is what it said. */
 async function stale(lock: string, text: string): Promise<boolean> {
+  const info = await stat(lock).catch(() => null);
+  if (info === null) return false;
+  if (Date.now() - info.mtimeMs > lockTiming.leaseMs) return true;
   try {
-    const { pid, at } = JSON.parse(text) as { pid?: unknown; at?: unknown };
-    return !alive(pid) || typeof at !== "number" || Date.now() - at > LOCK_STALE_MS;
+    const { pid, host } = JSON.parse(text) as { pid?: unknown; host?: unknown };
+    // A process number only says something on the machine that wrote it.
+    return (host === undefined || host === hostname()) && !alive(pid);
   } catch {
-    // Being written right now, or garbage: judge it by its age.
-    const info = await stat(lock).catch(() => null);
-    return info !== null && Date.now() - info.mtimeMs > LOCK_STALE_MS;
+    // Being written right now, or garbage: only its age counts.
+    return false;
   }
+}
+
+/** Thrown inside a change whose lock was taken over; the change runs again under a new lock. */
+class LostLock extends Error {}
+
+interface Lease {
+  lock: string;
+  mine: string;
+}
+
+const held = new AsyncLocalStorage<Lease>();
+
+/**
+ * Refuses to go on when the lock this change runs under is no longer its own. writeFileAtomic calls it
+ * just before replacing a file; other commits (a folder moved to the trash) call it themselves.
+ */
+async function fence(): Promise<void> {
+  const lease = held.getStore();
+  if (lease && (await readFile(lease.lock, "utf8").catch(() => null)) !== lease.mine) throw new LostLock("The lock was taken over.");
 }
 
 async function acquire(root: string, lock: string): Promise<string> {
   await mkdirInside(root, path.dirname(lock));
-  const mine = JSON.stringify({ pid: process.pid, at: Date.now(), id: randomBytes(4).toString("hex") });
+  const mine = JSON.stringify({ pid: process.pid, host: hostname(), at: Date.now(), id: randomBytes(4).toString("hex") });
+  const end = Date.now() + lockTiming.waitMs;
   for (;;) {
     try {
       await writeFile(lock, mine, { flag: "wx" });
@@ -163,30 +203,45 @@ async function acquire(root: string, lock: string): Promise<string> {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
-    const held = await readFile(lock, "utf8").catch(() => null);
-    if (held !== null && (await stale(lock, held))) {
-      // Moved aside rather than deleted, so a lock someone else just took over is put back.
+    const text = await readFile(lock, "utf8").catch(() => null);
+    if (text !== null && (await stale(lock, text))) {
+      // Moved aside rather than deleted, so a lock someone else just took over is put back. Should two
+      // take over at once anyway, the fence keeps the one that lost from writing.
       const aside = `${lock}.${randomBytes(4).toString("hex")}.stale`;
       if (await rename(lock, aside).then(() => true, () => false)) {
-        const moved = await readFile(aside, "utf8").catch(() => held);
-        if (moved !== held) await link(aside, lock).catch(() => {});
+        const moved = await readFile(aside, "utf8").catch(() => text);
+        if (moved !== text) await link(aside, lock).catch(() => {});
         await rm(aside, { force: true });
       }
       continue;
     }
+    if (Date.now() > end) throw new Error("The design's files are busy: another change has held them for a long time. Try again in a moment.");
     await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS + Math.random() * LOCK_RETRY_MS));
   }
 }
 
-/** Runs `task` holding the lock on `file` that the worker and the CLI share, after earlier tasks on it in this process. */
+/**
+ * Runs `task` holding the lock on `file` that the worker and the CLI share, after earlier tasks on it in
+ * this process. The lease is renewed while `task` runs; a task whose lock was taken over runs again.
+ */
 function withFileLock<T>(root: string, file: string, task: () => Promise<T>): Promise<T> {
   return serialize(file, async () => {
     const lock = lockPathFor(root, file);
-    const mine = await acquire(root, lock);
-    try {
-      return await task();
-    } finally {
-      if ((await readFile(lock, "utf8").catch(() => null)) === mine) await rm(lock, { force: true });
+    for (let attempt = 1; ; attempt++) {
+      const mine = await acquire(root, lock);
+      const renew = setInterval(() => {
+        const now = new Date();
+        void utimes(lock, now, now).catch(() => {});
+      }, lockTiming.renewMs);
+      renew.unref?.();
+      try {
+        return await held.run({ lock, mine }, task);
+      } catch (error) {
+        if (!(error instanceof LostLock) || attempt >= LOCK_ATTEMPTS) throw error;
+      } finally {
+        clearInterval(renew);
+        if ((await readFile(lock, "utf8").catch(() => null)) === mine) await rm(lock, { force: true });
+      }
     }
   });
 }
@@ -1063,6 +1118,7 @@ export function trashDesign(root: string, slug: string, now: number): Promise<{ 
     let target = path.join(trash, `${slug}-${stamp}`);
     for (let n = 2; await exists(target); n++) target = path.join(trash, `${slug}-${stamp}-${n}`);
     // A symlinked design folder moves as the link; what it points at is left alone.
+    await fence();
     await rename(dir, target);
     return { trashedTo: path.relative(root, target) };
   });

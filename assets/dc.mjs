@@ -9151,7 +9151,9 @@ async function assertInsideDesign(workspaceRoot, target) {
 
 // worker/store.ts
 import { randomBytes, createHash } from "node:crypto";
-import { link, lstat, mkdir, readdir as readdir2, readFile as readFile3, realpath as realpath2, rename as rename2, rm as rm2, stat as stat2, writeFile } from "node:fs/promises";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { link, lstat, mkdir, readdir as readdir2, readFile as readFile3, realpath as realpath2, rename as rename2, rm as rm2, stat as stat2, utimes, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import path3 from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -9337,7 +9339,13 @@ function formatZodError(error) {
 async function writeFileAtomic(file, text) {
   const temporary = `${file}.${process.pid}-${randomBytes(4).toString("hex")}.tmp`;
   await writeFile(temporary, text, "utf8");
-  await rename2(temporary, file);
+  try {
+    await fence();
+    await rename2(temporary, file);
+  } catch (error) {
+    await rm2(temporary, { force: true });
+    throw error;
+  }
 }
 async function inDesign(root, slug, name) {
   const target = name ? path3.join(designDir(root, slug), name) : designDir(root, slug);
@@ -9371,8 +9379,9 @@ function serialize(key, task) {
   next.then(release, release);
   return next;
 }
-var LOCK_STALE_MS = 3e4;
+var lockTiming = { leaseMs: 3e4, renewMs: 1e3, waitMs: 12e4 };
 var LOCK_RETRY_MS = 10;
+var LOCK_ATTEMPTS = 3;
 function lockPathFor(root, file) {
   const base2 = designRoot(root);
   return path3.join(base2, ".canvas", "locks", `${path3.relative(base2, file).split(path3.sep).join("__")}.lock`);
@@ -9387,17 +9396,27 @@ function alive(pid) {
   }
 }
 async function stale(lock, text) {
+  const info = await stat2(lock).catch(() => null);
+  if (info === null) return false;
+  if (Date.now() - info.mtimeMs > lockTiming.leaseMs) return true;
   try {
-    const { pid, at: at2 } = JSON.parse(text);
-    return !alive(pid) || typeof at2 !== "number" || Date.now() - at2 > LOCK_STALE_MS;
+    const { pid, host } = JSON.parse(text);
+    return (host === void 0 || host === hostname()) && !alive(pid);
   } catch {
-    const info = await stat2(lock).catch(() => null);
-    return info !== null && Date.now() - info.mtimeMs > LOCK_STALE_MS;
+    return false;
   }
+}
+var LostLock = class extends Error {
+};
+var held = new AsyncLocalStorage();
+async function fence() {
+  const lease = held.getStore();
+  if (lease && await readFile3(lease.lock, "utf8").catch(() => null) !== lease.mine) throw new LostLock("The lock was taken over.");
 }
 async function acquire(root, lock) {
   await mkdirInside(root, path3.dirname(lock));
-  const mine = JSON.stringify({ pid: process.pid, at: Date.now(), id: randomBytes(4).toString("hex") });
+  const mine = JSON.stringify({ pid: process.pid, host: hostname(), at: Date.now(), id: randomBytes(4).toString("hex") });
+  const end = Date.now() + lockTiming.waitMs;
   for (; ; ) {
     try {
       await writeFile(lock, mine, { flag: "wx" });
@@ -9405,28 +9424,40 @@ async function acquire(root, lock) {
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
     }
-    const held = await readFile3(lock, "utf8").catch(() => null);
-    if (held !== null && await stale(lock, held)) {
+    const text = await readFile3(lock, "utf8").catch(() => null);
+    if (text !== null && await stale(lock, text)) {
       const aside = `${lock}.${randomBytes(4).toString("hex")}.stale`;
       if (await rename2(lock, aside).then(() => true, () => false)) {
-        const moved = await readFile3(aside, "utf8").catch(() => held);
-        if (moved !== held) await link(aside, lock).catch(() => {
+        const moved = await readFile3(aside, "utf8").catch(() => text);
+        if (moved !== text) await link(aside, lock).catch(() => {
         });
         await rm2(aside, { force: true });
       }
       continue;
     }
+    if (Date.now() > end) throw new Error("The design's files are busy: another change has held them for a long time. Try again in a moment.");
     await new Promise((resolve2) => setTimeout(resolve2, LOCK_RETRY_MS + Math.random() * LOCK_RETRY_MS));
   }
 }
 function withFileLock(root, file, task) {
   return serialize(file, async () => {
     const lock = lockPathFor(root, file);
-    const mine = await acquire(root, lock);
-    try {
-      return await task();
-    } finally {
-      if (await readFile3(lock, "utf8").catch(() => null) === mine) await rm2(lock, { force: true });
+    for (let attempt = 1; ; attempt++) {
+      const mine = await acquire(root, lock);
+      const renew = setInterval(() => {
+        const now = /* @__PURE__ */ new Date();
+        void utimes(lock, now, now).catch(() => {
+        });
+      }, lockTiming.renewMs);
+      renew.unref?.();
+      try {
+        return await held.run({ lock, mine }, task);
+      } catch (error) {
+        if (!(error instanceof LostLock) || attempt >= LOCK_ATTEMPTS) throw error;
+      } finally {
+        clearInterval(renew);
+        if (await readFile3(lock, "utf8").catch(() => null) === mine) await rm2(lock, { force: true });
+      }
     }
   });
 }
