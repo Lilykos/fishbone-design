@@ -4498,12 +4498,14 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     status.innerHTML = "";
     const name = agentName();
     const waiting = sentBatch !== null && sentBatch.slug === slug && comments.some((comment) => sentBatch!.ids.has(comment.id) && comment.status === "sent");
+    // The text sits in its own span so a narrow header cuts it with an ellipsis at the end, not from the left.
+    const say = (text: string) => el("span", "dc-status-text", text);
     if (agentStatus === "running" || agentStatus === "initializing") {
-      status.append(el("span", "dc-dot"), doc.createTextNode(t("agentWorkingNamed", { agent: name })));
+      status.append(el("span", "dc-dot"), say(t("agentWorkingNamed", { agent: name })));
     } else if (finished) {
-      status.append(el("span", `dc-dot dc-still dc-${finished.tone}`), doc.createTextNode(finished.text));
+      status.append(el("span", `dc-dot dc-still dc-${finished.tone}`), say(finished.text));
     } else if (waiting && !settled) {
-      status.append(el("span", "dc-dot dc-still"), doc.createTextNode(t("sentWaiting", { agent: name })));
+      status.append(el("span", "dc-dot dc-still"), say(t("sentWaiting", { agent: name })));
     }
     status.title = status.textContent ? agentTitle || name : "";
   }

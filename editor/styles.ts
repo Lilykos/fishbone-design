@@ -54,6 +54,7 @@ export const CANVAS_CSS = `
 html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating: 0 0 0 1px rgba(255,255,255,.08), 0 12px 40px rgba(0,0,0,.45); }
 .dc-root * { box-sizing: border-box; }
 .dc-root button { font: inherit; color: inherit; }
+.dc-root .dc-btn { font-size: 12px; line-height: 16px; }
 .dc-toolbar { position: relative; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 10px; flex: none; height: 44px; overflow-x: clip;
   background: linear-gradient(180deg, var(--dc-wash), transparent), var(--dc-bg); box-shadow: inset 0 -1px 0 var(--dc-divider); }
 .dc-sep { width: 1px; align-self: stretch; margin: 4px 2px; background: var(--dc-border); }
@@ -187,7 +188,8 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 /* The pill already says the agent is revising: the header's own status line steps aside. */
 .dc-toolbar:has(.dc-pill[data-tone="live"]:not([hidden])) .dc-status { display: none; }
 .dc-status { min-width: 150px; justify-content: flex-end; max-width: 320px; overflow: hidden; text-overflow: ellipsis; display: inline-flex; align-items: center; gap: 6px; color: var(--dc-muted); white-space: nowrap; }
-.dc-dot { width: 8px; height: 8px; border-radius: 4px; background: var(--dc-info); animation: dc-pulse 1.6s ease-in-out infinite; }
+.dc-status-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dc-dot { flex: none; width: 8px; height: 8px; border-radius: 4px; background: var(--dc-info); animation: dc-pulse 1.6s ease-in-out infinite; }
 @keyframes dc-pulse { 50% { opacity: .3; } }
 /* The status dot stops pulsing while the editor is in the background (canvas.ts sets dc-hidden). */
 .dc-root.dc-hidden .dc-dot { animation-play-state: paused; }
@@ -325,6 +327,8 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-popover .dc-textarea { min-height: 72px; }
 .dc-popover-head { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; color: var(--dc-muted); font-size: 12px; }
 .dc-popover-head b { color: var(--dc-fg); font-weight: 600; }
+/* The new-comment popover leads with its place as a fact label; its name stays for screen readers. */
+.dc-popover-head > b:first-child:has(+ .dc-popover-where) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* A new comment's place reads as a fact label: the artboard, in capitals. */
 .dc-popover-where { font-size: 9.5px; line-height: 14px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; }
 .dc-popover-body { white-space: pre-wrap; margin: 4px 0 8px; }
@@ -418,6 +422,8 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-callout .dc-fact-label { color: inherit; }
 .dc-fact-value { font-size: 12px; line-height: 16px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--dc-fg); white-space: nowrap; }
 @container (max-width: 560px) { .dc-fact-agent { display: none; } }
+/* Orca's narrow editor width: the zoom menu carries - and +, so the dock keeps the room. */
+@container (max-width: 560px) { .dc-dock .dc-step { display: none; } }
 .dc-item { position: relative; padding: 8px 10px; cursor: pointer; border-top: 1px solid var(--dc-border); color: var(--dc-fg); }
 .dc-callout .dc-item { border-top-color: color-mix(in srgb, var(--t) 32%, transparent); }
 .dc-item:hover { background: color-mix(in srgb, var(--dc-fg) 5%, transparent); }
@@ -454,10 +460,11 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-side-foot[hidden] { display: none; }
 .dc-split { display: flex; }
 .dc-split .dc-btn { height: auto; min-height: 28px; padding: 6px 10px; }
-.dc-split .dc-btn:first-child { flex: 1; min-width: 0; border-radius: 6px 0 0 6px; }
+.dc-split .dc-btn:first-child { flex: 1; min-width: 0; border-radius: 6px 0 0 6px; padding: 6px 8px; gap: 5px; }
 .dc-split .dc-btn.dc-caret { flex: none; width: auto; padding: 6px 7px; justify-content: center; border-radius: 0 6px 6px 0;
   box-shadow: inset 1px 0 0 color-mix(in srgb, var(--dc-accent-fg) 30%, transparent); }
 .dc-popup { z-index: 30; min-width: 220px; }
+/* The label stays on one line (an earlier fix, kept): in a narrow panel it is cut with an ellipsis. */
 .dc-split .dc-btn:first-child > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dc-side-foot .dc-btn { justify-content: center; height: auto; min-height: 28px; white-space: normal; text-align: center; }
 .dc-side-foot .dc-hint { margin-right: 0; font-size: 11px; line-height: 16px; text-align: center; }

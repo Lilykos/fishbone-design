@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **The canvas in the fishbone family look:** the header has the accent wash and a family state pill (an icon, the state colours) with the artboard facts as plain text. The dock is an opaque radius-12 toolbar whose zoom readout opens a zoom menu (Zoom in, Zoom out, Zoom to 100%, Fit, with their keys); in a narrow editor the dock drops - and + first, then guides, then Hand and Preview. Review and Tweaks are underlined tabs with counts. The Review thread is cards by round with Sent, Resolved and Agent fact labels, "Not sent yet" is a warning callout, the round Claude is working on is an info callout, and Claude's note sits under each resolved comment. "Changed" is a neutral chip. Menus are opaque and radius 8, with fact-label headings; the Send menu shows each agent's own mark; More also offers the design's Rename, Export and Delete. The send sheet is a radius-12 dialog over a 45% backdrop with a Comments, Design and Artboard row. Toasts have no coloured strip: the icon and the ink carry the state.
+- **Colour fix found by the new canvas contrast test:** the hovered menu row's notes turn to the full text colour (the muted grey fell below 4.5:1 on it).
+
 ## 1.0.0
 
 **Renamed to fishbone Design**, part of the fishbone family of Orca plugins. The plugin id is now

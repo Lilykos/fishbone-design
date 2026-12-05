@@ -115,7 +115,12 @@ const byLabel = (label: string) => [...document.querySelectorAll("button")].find
       (document.querySelector('[data-tool="comment"]') as HTMLElement).click();
       const picked = { dcId: "h", path: "body > h1", tag: "h1", text: "Heading", html: "<h1>Heading</h1>", rect: { x: 360, y: 40, width: 400, height: 60 } };
       window.dispatchEvent(new MessageEvent("message", { data: { mark: "design-canvas/1", type: "pick", picked, viewport: picked.rect, crumbs: ["body", "h1"] }, source: frame?.contentWindow }));
-    } else if (step === "toast") window.dispatchEvent(new CustomEvent("render-toast"));
+    } else if (step === "sendall") {
+      // Send for real through the sheet: the toast that follows says so.
+      click('[data-testid="design-canvas-send"]');
+      await wait(300);
+      click(".dc-sheet .dc-btn.dc-primary");
+    }
     await wait(250);
   }
   void root();
