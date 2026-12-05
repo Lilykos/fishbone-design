@@ -1,6 +1,6 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
 import { randomBytes, createHash } from "node:crypto";
-import { lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   CANVAS_ENTRY,
@@ -83,7 +83,7 @@ async function inCanvas(root: string, name: string): Promise<string> {
 
 const locks = new Map<string, Promise<unknown>>();
 
-/** Runs `task` after every earlier task on the same key. */
+/** Runs `task` after every earlier task on the same key, in this process. */
 function serialize<T>(key: string, task: () => Promise<T>): Promise<T> {
   const previous = locks.get(key) ?? Promise.resolve();
   const next = previous.then(task, task);
@@ -93,6 +93,81 @@ function serialize<T>(key: string, task: () => Promise<T>): Promise<T> {
   };
   next.then(release, release);
   return next;
+}
+
+// ---- Locks shared with the agents' CLI ---------------------------------------------------------
+// The worker and every run of the CLI (.canvas/dc.mjs, built from this file) change the same
+// comments.json, design.json and canvas.design.json. Each change takes a lock file in
+// <canvas>/.canvas/locks/ first, so two read-modify-writes never interleave and lose each other.
+
+/** A lock held longer than this (its holder hung) is taken over; one whose process is gone is taken over at once. */
+const LOCK_STALE_MS = 30_000;
+const LOCK_RETRY_MS = 10;
+
+function lockPathFor(root: string, file: string): string {
+  const base = designRoot(root);
+  return path.join(base, ".canvas", "locks", `${path.relative(base, file).split(path.sep).join("__")}.lock`);
+}
+
+function alive(pid: unknown): boolean {
+  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** Whether the lock's holder is gone or has held it too long; `text` is what the lock said. */
+async function stale(lock: string, text: string): Promise<boolean> {
+  try {
+    const { pid, at } = JSON.parse(text) as { pid?: unknown; at?: unknown };
+    return !alive(pid) || typeof at !== "number" || Date.now() - at > LOCK_STALE_MS;
+  } catch {
+    // Being written right now, or garbage: judge it by its age.
+    const info = await stat(lock).catch(() => null);
+    return info !== null && Date.now() - info.mtimeMs > LOCK_STALE_MS;
+  }
+}
+
+async function acquire(root: string, lock: string): Promise<string> {
+  await mkdir(path.dirname(lock), { recursive: true });
+  await assertInsideDesign(root, path.dirname(lock));
+  const mine = JSON.stringify({ pid: process.pid, at: Date.now(), id: randomBytes(4).toString("hex") });
+  for (;;) {
+    try {
+      await writeFile(lock, mine, { flag: "wx" });
+      return mine;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+    const held = await readFile(lock, "utf8").catch(() => null);
+    if (held !== null && (await stale(lock, held))) {
+      // Moved aside rather than deleted, so a lock someone else just took over is put back.
+      const aside = `${lock}.${randomBytes(4).toString("hex")}.stale`;
+      if (await rename(lock, aside).then(() => true, () => false)) {
+        const moved = await readFile(aside, "utf8").catch(() => held);
+        if (moved !== held) await link(aside, lock).catch(() => {});
+        await rm(aside, { force: true });
+      }
+      continue;
+    }
+    await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS + Math.random() * LOCK_RETRY_MS));
+  }
+}
+
+/** Runs `task` holding the lock on `file` that the worker and the CLI share, after earlier tasks on it in this process. */
+function withFileLock<T>(root: string, file: string, task: () => Promise<T>): Promise<T> {
+  return serialize(file, async () => {
+    const lock = lockPathFor(root, file);
+    const mine = await acquire(root, lock);
+    try {
+      return await task();
+    } finally {
+      if ((await readFile(lock, "utf8").catch(() => null)) === mine) await rm(lock, { force: true });
+    }
+  });
 }
 
 /** A workspace uses the canvas when design/ has the Orca entry or Paseo's marker. */
@@ -257,7 +332,7 @@ export function updateComments<T>(
   change: (file: CommentsFile) => { file: CommentsFile; result: T },
 ): Promise<T> {
   const dir = designDir(root, slug);
-  return serialize(path.join(dir, COMMENTS_FILE), async () => {
+  return withFileLock(root, path.join(dir, COMMENTS_FILE), async () => {
     try {
       await stat(path.join(dir, MANIFEST_FILE));
     } catch (error) {
@@ -457,7 +532,7 @@ export async function readDesignAgents(root: string): Promise<Record<string, str
 /** Remembers which agent session created a design, in design/canvas.design.json (never Paseo's file). */
 export function rememberDesignAgent(root: string, slug: string, agentId: string): Promise<void> {
   const file = path.join(designRoot(root), CANVAS_ENTRY);
-  return serialize(file, async () => {
+  return withFileLock(root, file, async () => {
     await assertInsideDesign(root, file);
     let current: Record<string, unknown> = { version: 1 };
     try {
@@ -814,7 +889,7 @@ export function moveArtboard(
   artboardId: string,
   position: { x: number; y: number } | null,
 ): Promise<void> {
-  return serialize(path.join(designDir(root, slug), MANIFEST_FILE), async () => {
+  return withFileLock(root, path.join(designDir(root, slug), MANIFEST_FILE), async () => {
     const read = await readManifest(root, slug);
     if (!read.manifest) throw new Error(read.error);
     if (!read.manifest.artboards.some((artboard) => artboard.id === artboardId)) throw new Error(`No artboard ${artboardId}`);
@@ -858,7 +933,7 @@ export function saveTweaks(
   slug: string,
   values: TweakValues,
 ): Promise<{ values: TweakValues; versions: Record<string, string> }> {
-  return serialize(path.join(designDir(root, slug), MANIFEST_FILE), async () => {
+  return withFileLock(root, path.join(designDir(root, slug), MANIFEST_FILE), async () => {
     const read = await readManifest(root, slug);
     if (!read.manifest) throw new Error(read.error);
     const manifest = read.manifest;
@@ -871,7 +946,7 @@ export function saveTweaks(
 
 /** Declares a design's tweaks, keeping the values that still fit. Returns the variables no page uses. */
 export function setTweaks(root: string, slug: string, tweaks: Tweak[]): Promise<{ unused: string[] }> {
-  return serialize(path.join(designDir(root, slug), MANIFEST_FILE), async () => {
+  return withFileLock(root, path.join(designDir(root, slug), MANIFEST_FILE), async () => {
     const read = await readManifest(root, slug);
     if (!read.manifest) throw new Error(read.error);
     const { tweaks: _old, ...rest } = read.manifest;
@@ -897,7 +972,7 @@ export async function unusedVariables(root: string, slug: string, manifest: Mani
  */
 export function trashDesign(root: string, slug: string, now: number): Promise<{ trashedTo: string }> {
   const dir = designDir(root, slug);
-  return serialize(path.join(dir, MANIFEST_FILE), async () => {
+  return withFileLock(root, path.join(dir, MANIFEST_FILE), async () => {
     let info;
     try {
       info = await lstat(dir);
@@ -929,7 +1004,7 @@ async function exists(file: string): Promise<boolean> {
 
 /** Changes the title the canvas and the agents see; the folder keeps its name. */
 export function renameDesign(root: string, slug: string, title: string): Promise<{ title: string }> {
-  return serialize(path.join(designDir(root, slug), MANIFEST_FILE), async () => {
+  return withFileLock(root, path.join(designDir(root, slug), MANIFEST_FILE), async () => {
     const read = await readManifest(root, slug);
     if (!read.manifest) throw new Error(read.error);
     await writeManifest(root, slug, { ...read.manifest, title });

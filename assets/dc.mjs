@@ -9031,7 +9031,7 @@ async function assertInsideDesign(workspaceRoot, target) {
 
 // worker/store.ts
 import { randomBytes, createHash } from "node:crypto";
-import { lstat, mkdir, readdir, readFile as readFile2, realpath as realpath2, rename, rm as rm2, stat as stat2, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, readdir, readFile as readFile2, realpath as realpath2, rename, rm as rm2, stat as stat2, writeFile } from "node:fs/promises";
 import path3 from "node:path";
 
 // worker/guide.ts
@@ -9346,6 +9346,66 @@ function serialize(key, task) {
   next.then(release, release);
   return next;
 }
+var LOCK_STALE_MS = 3e4;
+var LOCK_RETRY_MS = 10;
+function lockPathFor(root, file) {
+  const base2 = designRoot(root);
+  return path3.join(base2, ".canvas", "locks", `${path3.relative(base2, file).split(path3.sep).join("__")}.lock`);
+}
+function alive(pid) {
+  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+async function stale(lock, text) {
+  try {
+    const { pid, at: at2 } = JSON.parse(text);
+    return !alive(pid) || typeof at2 !== "number" || Date.now() - at2 > LOCK_STALE_MS;
+  } catch {
+    const info = await stat2(lock).catch(() => null);
+    return info !== null && Date.now() - info.mtimeMs > LOCK_STALE_MS;
+  }
+}
+async function acquire(root, lock) {
+  await mkdir(path3.dirname(lock), { recursive: true });
+  await assertInsideDesign(root, path3.dirname(lock));
+  const mine = JSON.stringify({ pid: process.pid, at: Date.now(), id: randomBytes(4).toString("hex") });
+  for (; ; ) {
+    try {
+      await writeFile(lock, mine, { flag: "wx" });
+      return mine;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
+    const held = await readFile2(lock, "utf8").catch(() => null);
+    if (held !== null && await stale(lock, held)) {
+      const aside = `${lock}.${randomBytes(4).toString("hex")}.stale`;
+      if (await rename(lock, aside).then(() => true, () => false)) {
+        const moved = await readFile2(aside, "utf8").catch(() => held);
+        if (moved !== held) await link(aside, lock).catch(() => {
+        });
+        await rm2(aside, { force: true });
+      }
+      continue;
+    }
+    await new Promise((resolve2) => setTimeout(resolve2, LOCK_RETRY_MS + Math.random() * LOCK_RETRY_MS));
+  }
+}
+function withFileLock(root, file, task) {
+  return serialize(file, async () => {
+    const lock = lockPathFor(root, file);
+    const mine = await acquire(root, lock);
+    try {
+      return await task();
+    } finally {
+      if (await readFile2(lock, "utf8").catch(() => null) === mine) await rm2(lock, { force: true });
+    }
+  });
+}
 async function initCanvas(root) {
   const dir = designRoot(root);
   await mkdir(dir, { recursive: true });
@@ -9459,7 +9519,7 @@ async function readComments(root, slug) {
 }
 function updateComments(root, slug, change) {
   const dir = designDir(root, slug);
-  return serialize(path3.join(dir, COMMENTS_FILE), async () => {
+  return withFileLock(root, path3.join(dir, COMMENTS_FILE), async () => {
     try {
       await stat2(path3.join(dir, MANIFEST_FILE));
     } catch (error) {
@@ -9557,7 +9617,7 @@ async function writeTweakFiles(root, slug, tweaks2, values) {
   await writeFileAtomic(path3.join(dir, TWEAKS_CSS), renderTweaksCss(tweaks2, pruned));
 }
 function setTweaks(root, slug, tweaks2) {
-  return serialize(path3.join(designDir(root, slug), MANIFEST_FILE), async () => {
+  return withFileLock(root, path3.join(designDir(root, slug), MANIFEST_FILE), async () => {
     const read2 = await readManifest(root, slug);
     if (!read2.manifest) throw new Error(read2.error);
     const { tweaks: _old, ...rest } = read2.manifest;
