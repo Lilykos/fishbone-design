@@ -248,10 +248,13 @@ test('RR2-1: an unreadable comments.json is unknown request state, so the older 
   const root = await legacy('design')
   writeFileSync(path.join(root, 'design/minimal/comments.json'), '{"version":1,"comments":[{"status":"sent"')
   const { worker } = await boot({ w1: root }, 'w1')
-  await worker.command('fishbone-design.openCanvas')
-  assert.ok(existsSync(path.join(root, 'design/minimal/comments.json')))
-  assert.ok(!existsSync(path.join(root, 'fishbone-design')))
-  const home = await worker.request('dc.home', {})
-  assert.equal(home.workspaces[0].keptCanvas?.reason, 'use-unknown')
-  await worker.deactivate()
+  try {
+    await worker.command('fishbone-design.openCanvas')
+    assert.ok(existsSync(path.join(root, 'design/minimal/comments.json')))
+    assert.ok(!existsSync(path.join(root, 'fishbone-design')))
+    const home = await worker.request('dc.home', {})
+    assert.equal(home.workspaces[0].keptCanvas?.reason, 'use-unknown')
+  } finally {
+    await worker.deactivate()
+  }
 })

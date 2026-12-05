@@ -1,7 +1,7 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
 import { randomBytes, createHash } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { link, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import path from "node:path";
 import {
@@ -991,6 +991,25 @@ export async function viewArtboard(root: string, slug: string, artboardId: strin
 
 function contentHash(text: string): string {
   return createHash("sha1").update(text).digest("hex").slice(0, 16);
+}
+
+/**
+ * A page's text when it is at most `maxBytes`, else null, without ever reading more than that (RR2-2): for looks at a
+ * page that only need a small one, such as whether it is still the placeholder. Only inside its design folder; a
+ * missing page throws ENOENT, one that leads out a PathError.
+ */
+export async function readSmallPage(root: string, slug: string, file: string, maxBytes: number): Promise<string | null> {
+  const dir = await inDesign(root, slug);
+  const handle = await open(await resolveInside(dir, dir, file), "r");
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > maxBytes) return null;
+    const buffer = Buffer.alloc(maxBytes + 1);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    return bytesRead > maxBytes ? null : buffer.subarray(0, bytesRead).toString("utf8");
+  } finally {
+    await handle.close();
+  }
 }
 
 /** One artboard as the canvas shows it: the page with its local files inlined. */
