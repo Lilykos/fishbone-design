@@ -103,7 +103,7 @@ test('the status the worker pushes says canStop is true for an owned Claude on a
     storage: { owned: { ours: { ws: 'w1', at: Date.now() } } } as never,
     results: {
       ...workspaces({ w1: root }),
-      'workspace.readContext': { workspaceId: 'w1', branch: 'main', displayName: 'x', terminals: [] },
+      'workspace.readContext': { workspaceId: 'w1', branch: 'main', displayName: 'x', terminals: [{ id: 'ours' }] },
       'agents.list': { agents: [{ terminalId: 'ours', title: 'Claude', agent: 'claude', state: 'working', stateStartedAt: Date.now() - 1000, sessionId: 's1', task: null }] },
       'notifications.show': { shown: true },
       'statusBar.update': {},
@@ -203,7 +203,7 @@ test('dc.stop names the workspace to open when Stop is blocked', async () => {
     storage: { owned: { ours: { ws: 'w1', at: Date.now() } } } as never,
     results: {
       ...workspaces({ w1: root }),
-      'workspace.readContext': { workspaceId: 'other', branch: 'main', displayName: 'x', terminals: [{ id: 'other' }] },
+      'workspace.readContext': { workspaceId: 'w1', branch: 'main', displayName: 'x', terminals: [{ id: 'ours' }] },
       'agents.list': { agents: [{ terminalId: 'ours', title: 'Claude', agent: 'claude', state: 'working', stateStartedAt: Date.now() - 1000, sessionId: 's1', task: null }] },
       'terminal.focus': { focused: false },
       'terminal.sendText': { accepted: true },
@@ -212,6 +212,8 @@ test('dc.stop names the workspace to open when Stop is blocked', async () => {
   })
   const worker = await mountWorker(main, { host })
   await worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'Fix it', terminalId: 'ours' })
+  // The person has since moved to another workspace, and Orca will not bring this one back.
+  host.respond('workspace.readContext', { workspaceId: 'other', branch: 'main', displayName: 'x', terminals: [{ id: 'other' }] })
   const answer = await worker.request('dc.stop', { ws: 'w1' })
   assert.equal(answer.stopped, false)
   assert.equal(answer.blocked, true)
@@ -273,9 +275,9 @@ test('with two agents working, Stop goes to the one the design was sent to', asy
   await worker.deactivate()
 })
 
-test('Stop is for the session recorded as the design\'s author when the worker sent it nothing', async () => {
+test('Stop is for the session recorded as the design\'s author when the worker sent it nothing and it is the one agent working', async () => {
   const { root, host, worker } = await stopWorker([
-    { terminalId: 'a', agent: 'claude', state: 'working', sessionId: 'sa' },
+    { terminalId: 'a', agent: 'claude', state: 'done', sessionId: 'sa' },
     { terminalId: 'b', agent: 'claude', state: 'working', sessionId: 'sb' },
   ])
   writeFileSync(path.join(root, 'fishbone-design/canvas.design.json'), JSON.stringify({ version: 1, id: 'x', agents: { minimal: 'claude:sb' } }))
@@ -286,6 +288,35 @@ test('Stop is for the session recorded as the design\'s author when the worker s
   assert.deepEqual(await worker.request('dc.stop', { ws: 'w1' }), { stopped: true })
   assert.deepEqual(escapes(host), ['b'])
   await worker.deactivate()
+})
+
+test('RR2-4: a design\'s old author never gets Stop for a turn that may be another\'s: with two agents working, Stop is not offered', async () => {
+  // Claude (sb) drew this design long ago and now works on something else; another agent revises it.
+  const { root, host, worker } = await stopWorker([
+    { terminalId: 'a', agent: 'codex', state: 'working', sessionId: 'sa' },
+    { terminalId: 'b', agent: 'claude', state: 'working', sessionId: 'sb' },
+  ])
+  writeFileSync(path.join(root, 'fishbone-design/canvas.design.json'), JSON.stringify({ version: 1, id: 'x', agents: { minimal: 'claude:sb' } }))
+  writeFileSync(path.join(root, 'fishbone-design/minimal/a.html'), '<h1 data-dc-id="title">Changed by the other agent</h1>')
+  const status = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(status.drawing?.slug, 'minimal')
+  assert.equal(status.canStop, false, 'it cannot be told whose turn drew this, so there is no Stop')
+  await assert.rejects(worker.request('dc.stop', { ws: 'w1' }), (e: any) => /\[agent_stop\]/.test(e.message))
+  assert.deepEqual(escapes(host), [], 'nothing is typed into the old author\'s terminal')
+  await worker.deactivate()
+})
+
+test('RR2-4: stopTarget by author only when that session is the one agent working', () => {
+  const now = Date.now()
+  const recorded = { landing: 'claude:s1' }
+  const drawing = { slug: 'landing', mode: 'revising' as const }
+  const author = working('ours', now - 5000)
+  const other = { ...working('theirs', now - 5000), sessionId: 's2' } as AgentRow
+  assert.equal(stopTarget([author, other], now, drawing, null, recorded), null, 'two working: whose turn is it')
+  assert.equal(stopTarget([author, { ...other, state: 'done' } as AgentRow], now, drawing, null, recorded)?.terminalId, 'ours', 'the author alone is working')
+  assert.equal(stopTarget([other], now, drawing, null, recorded), null, 'the author is not working')
+  // Another run (a different design) in the same terminal does not turn the author into a stop target next to a second agent.
+  assert.equal(stopTarget([author, other], now, drawing, { terminalId: 'ours', slug: 'pricing', at: now - DAY }, recorded), null)
 })
 
 test('when the agent on the design is not known, Stop is not offered and sends nothing', async () => {
