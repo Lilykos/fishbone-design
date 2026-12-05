@@ -9708,20 +9708,31 @@ async function markCreated(root, slug, requestId) {
 }
 var MAX_EXPORT_BYTES = 20 * 1024 * 1024;
 var MAX_IMPORT_BYTES = 50 * 1024 * 1024;
-async function summarize(root, slug) {
-  const [read2, comments] = await Promise.all([
-    readManifest(root, slug),
-    readComments(root, slug).catch(() => EMPTY_COMMENTS)
+async function readStorage(root, slug) {
+  const [comments, tweaks2] = await Promise.all([
+    readComments(root, slug).then((file) => ({ value: file.comments, error: null }), (error) => ({ value: [], error: describe(error) })),
+    readTweakValues(root, slug).then((value) => ({ value, error: null }), (error) => ({ value: {}, error: describe(error) }))
   ]);
-  const openComments = comments.comments.filter(isOpen).length;
-  if (!read2.manifest) return { slug, title: slug, kind: null, artboards: 0, openComments, error: read2.error };
+  return { comments: comments.value, commentsError: comments.error, tweakValues: tweaks2.value, tweaksError: tweaks2.error };
+}
+function storageErrorOf(storage) {
+  if (storage.commentsError) return { file: "comments.json", detail: storage.commentsError };
+  if (storage.tweaksError) return { file: "tweaks.json", detail: storage.tweaksError };
+  return null;
+}
+async function summarize(root, slug) {
+  const [read2, storage] = await Promise.all([readManifest(root, slug), readStorage(root, slug)]);
+  const openComments = storage.comments.filter(isOpen).length;
+  const storageError = storageErrorOf(storage);
+  if (!read2.manifest) return { slug, title: slug, kind: null, artboards: 0, openComments, error: read2.error, storageError };
   return {
     slug,
     title: read2.manifest.title,
     kind: read2.manifest.kind,
     artboards: read2.manifest.artboards.length,
     openComments,
-    error: null
+    error: null,
+    storageError
   };
 }
 function contentHash(text) {

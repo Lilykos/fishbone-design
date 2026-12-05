@@ -24,7 +24,6 @@ import { designKindSchema } from "../shared/design";
 import { assertInsideDesign, designDir, PathError } from "./paths";
 import { migrateOnOpen } from "./migrate";
 import * as store from "./store";
-import { storageErrors, summarizeChecked } from "./storage-check";
 import { summarizePaths, watchRoot } from "./watch";
 import { designHome, HostCodeError, listWorkspaceRows, resolveRoot, resolveWorkspace, workspaceDisplayName, type HostCaller } from "./workspace";
 
@@ -156,23 +155,17 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
 
   handle("dc.list", ws, async (_input, root) => {
     const [initialized, slugs, version] = await Promise.all([store.isInitialized(root), store.listSlugs(root), store.listVersion(root)]);
-    const designs = await Promise.all(slugs.map((slug) => summarizeChecked(root, slug)));
+    const designs = await Promise.all(slugs.map((slug) => store.summarize(root, slug)));
     if (initialized) await store.refreshGuide(root).catch(() => {});
     return { initialized, designs, version };
   });
 
   // The pages dc.design renders are the ones the editor asks for next, so they are kept for dc.artboard.
-  handle("dc.design", design, async ({ slug }, root) => {
-    const [view, unreadable] = await Promise.all([
-      store.viewDesignMeta(root, slug, (page, version) => {
-        renders.set(renderKey(root, slug, page.id), { view: page, version }, page.html?.length ?? 0);
-      }),
-      storageErrors(root, slug),
-    ]);
-    // The store's view puts a comments error in `error` when design.json reads; here `error` is design.json's
-    // alone, and each storage file's error has its own field (C9).
-    return { ...view, error: view.manifest ? null : view.error, commentsError: unreadable.comments, tweaksError: view.manifest ? unreadable.tweaks : null };
-  });
+  handle("dc.design", design, async ({ slug }, root) =>
+    store.viewDesignMeta(root, slug, (page, version) => {
+      renders.set(renderKey(root, slug, page.id), { view: page, version }, page.html?.length ?? 0);
+    }),
+  );
 
   handle("dc.version", design, async ({ slug }, root) => ({ version: await store.designVersion(root, slug) }));
 

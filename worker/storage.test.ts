@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { makeRoot, workspaces } from '../tests/helpers.ts'
 import * as main from './index.ts'
-import { addComment, initCanvas, saveTweaks, setTweaks } from './store.ts'
+import { addComment, initCanvas, saveTweaks, setTweaks, summarize, viewDesignMeta } from './store.ts'
 import { resetWorkspaceCache } from './workspace.ts'
 
 async function boot(root: string) {
@@ -83,4 +83,18 @@ test('C9 (d): declaring tweaks over an unreadable tweaks.json refuses, and leave
     (error: unknown) => error instanceof Error && /tweaks\.json/.test(error.message),
   )
   assert.equal(readFileSync(file, 'utf8'), broken, 'the saved values are not replaced by the defaults')
+})
+
+test('C9 (a): the store\'s own summary and design view say which file can\'t be read, from their one read', async () => {
+  const root = await broken('comments.json', '{"version":1,"comments":[{"id":')
+  const summary = await summarize(root, 'minimal')
+  assert.equal(summary.storageError?.file, 'comments.json')
+  assert.match(summary.storageError?.detail ?? '', /minimal\/comments\.json is not valid JSON/)
+  const view = await viewDesignMeta(root, 'minimal')
+  assert.equal(view.error, null, 'error is design.json\'s alone')
+  assert.match(view.commentsError ?? '', /minimal\/comments\.json/)
+  assert.equal(view.tweaksError ?? null, null)
+  const tweaks = await brokenTweaks('{"version":1,"values":')
+  assert.match((await viewDesignMeta(tweaks, 'minimal')).tweaksError ?? '', /minimal\/tweaks\.json is not valid JSON/)
+  assert.equal((await summarize(tweaks, 'minimal')).storageError?.file, 'tweaks.json')
 })

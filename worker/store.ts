@@ -38,7 +38,7 @@ import {
   tweaksFileSchema,
   usesVariable,
 } from "../shared/tweaks";
-import type { ArtboardView, DesignSummary, DesignView } from "../shared/views";
+import type { ArtboardView, DesignSummary, DesignView, StorageError } from "../shared/views";
 import { DESIGN_GUIDE, GUIDE_START, LEGACY_GUIDE_STARTS } from "./guide";
 import { sentComments } from "../shared/prompts";
 import { fileURLToPath } from "node:url";
@@ -916,13 +916,31 @@ export async function listVersion(root: string): Promise<string> {
   return hash(keys);
 }
 
-export async function summarize(root: string, slug: string): Promise<DesignSummary> {
-  const [read, comments] = await Promise.all([
-    readManifest(root, slug),
-    readComments(root, slug).catch(() => EMPTY_COMMENTS),
+/**
+ * Reads a design's comments.json and tweaks.json once each. Both are optional: a missing one reads as empty.
+ * One that is there but can't be read gives its error instead (C9): never "no comments" or the defaults.
+ */
+async function readStorage(root: string, slug: string): Promise<{ comments: Comment[]; commentsError: string | null; tweakValues: TweakValues; tweaksError: string | null }> {
+  const [comments, tweaks] = await Promise.all([
+    readComments(root, slug).then((file) => ({ value: file.comments, error: null }), (error: unknown) => ({ value: [] as Comment[], error: describe(error) })),
+    readTweakValues(root, slug).then((value) => ({ value, error: null }), (error: unknown) => ({ value: {} as TweakValues, error: describe(error) })),
   ]);
-  const openComments = comments.comments.filter(isOpen).length;
-  if (!read.manifest) return { slug, title: slug, kind: null, artboards: 0, openComments, error: read.error };
+  return { comments: comments.value, commentsError: comments.error, tweakValues: tweaks.value, tweaksError: tweaks.error };
+}
+
+/** The file a summary names as unreadable: comments.json first, as it hides the most. */
+function storageErrorOf(storage: { commentsError: string | null; tweaksError: string | null }): StorageError | null {
+  if (storage.commentsError) return { file: "comments.json", detail: storage.commentsError };
+  if (storage.tweaksError) return { file: "tweaks.json", detail: storage.tweaksError };
+  return null;
+}
+
+/** A design for the lists. With a storage file that can't be read, `storageError` says which, and `openComments` is not to be trusted. */
+export async function summarize(root: string, slug: string): Promise<DesignSummary> {
+  const [read, storage] = await Promise.all([readManifest(root, slug), readStorage(root, slug)]);
+  const openComments = storage.comments.filter(isOpen).length;
+  const storageError = storageErrorOf(storage);
+  if (!read.manifest) return { slug, title: slug, kind: null, artboards: 0, openComments, error: read.error, storageError };
   return {
     slug,
     title: read.manifest.title,
@@ -930,25 +948,20 @@ export async function summarize(root: string, slug: string): Promise<DesignSumma
     artboards: read.manifest.artboards.length,
     openComments,
     error: null,
+    storageError,
   };
 }
 
+/** `error` is design.json's alone; a comments.json or tweaks.json that can't be read has its own field (C9). */
 export async function viewDesign(root: string, slug: string): Promise<DesignView> {
-  const dir = designDir(root, slug);
-  const [read, version] = await Promise.all([readManifest(root, slug), designVersion(root, slug)]);
-  let comments: Comment[] = [];
-  let commentsError: string | null = null;
-  try {
-    comments = (await readComments(root, slug)).comments;
-  } catch (error) {
-    commentsError = describe(error);
-  }
+  const [read, version, storage] = await Promise.all([readManifest(root, slug), designVersion(root, slug), readStorage(root, slug)]);
+  const { comments, commentsError } = storage;
   if (!read.manifest) {
-    return { slug, manifest: null, error: read.error, artboards: [], comments, tweakValues: {}, version };
+    return { slug, manifest: null, error: read.error, artboards: [], comments, commentsError, tweakValues: {}, tweaksError: null, version };
   }
   const artboards = await Promise.all(read.manifest.artboards.map((artboard) => renderArtboard(root, slug, artboard)));
-  const tweakValues = prune(read.manifest.tweaks ?? [], await readTweakValues(root, slug).catch(() => ({})));
-  return { slug, manifest: read.manifest, error: commentsError, artboards, comments, tweakValues, version };
+  const tweakValues = prune(read.manifest.tweaks ?? [], storage.tweakValues);
+  return { slug, manifest: read.manifest, error: null, artboards, comments, commentsError, tweakValues, tweaksError: storage.tweaksError, version };
 }
 
 /**

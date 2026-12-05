@@ -38,7 +38,6 @@ import { focusedWorkspace } from "./home";
 import { TWEAKS_FILE } from "../shared/tweaks";
 import { designDir, PathError } from "./paths";
 import * as store from "./store";
-import { summarizeChecked } from "./storage-check";
 import { summarizePaths, watchRoot } from "./watch";
 import { resolveWorkspace, workspaceDisplayName, listWorkspaceRows, type HostCaller } from "./workspace";
 
@@ -295,7 +294,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     if (!rows.some((row) => row.agent && agentStateOf(row, now) === "working")) return null;
     const slugs = await listedSlugs(root);
     await adoptBriefed(ws, root, slugs, now);
-    const listed = await Promise.all(slugs.map(async (slug) => ({ slug, summary: await summarizeChecked(root, slug), updatedAt: await store.designUpdatedAt(root, slug) })));
+    const listed = await Promise.all(slugs.map(async (slug) => ({ slug, summary: await store.summarize(root, slug), updatedAt: await store.designUpdatedAt(root, slug) })));
     const found = await drawingOf(root, listed, seen, rows, now);
     if (found?.mode === "creating") await noteCreated(ws, found.slug, now);
     return found;
@@ -327,7 +326,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
       slugs.map(async (slug) => {
         const known = before?.get(slug);
         if (known && !touched!.has(slug)) return { slug, summary: known.summary, updatedAt: known.updatedAt };
-        return { slug, summary: await summarizeChecked(root, slug), updatedAt: await store.designUpdatedAt(root, slug) };
+        return { slug, summary: await store.summarize(root, slug), updatedAt: await store.designUpdatedAt(root, slug) };
       }),
     );
     await adoptBriefed(ws, root, slugs, now);
