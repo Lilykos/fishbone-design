@@ -135,6 +135,16 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-menu-icon { width: 16px; height: 16px; flex: none; display: grid; place-items: center; color: var(--dc-muted); }
 .dc-current .dc-menu-icon { color: var(--dc-accent); }
 .dc-menu-icon svg { width: 16px; height: 16px; display: block; }
+#dc-design-menu { min-width: 360px; }
+/* A design in the picker: a small thumbnail of its first page, its name, then its state tag or how long ago it changed. */
+.dc-menu-thumb { position: relative; flex: none; width: 36px; height: 24px; margin: 2px 0; overflow: hidden; border-radius: 4px; background: var(--dc-surface2); box-shadow: inset 0 0 0 1px var(--dc-border); pointer-events: none; }
+.dc-menu-thumb iframe { position: absolute; top: 0; border: 0; background: #fff; transform-origin: top left; opacity: 0; transition: opacity 150ms linear; pointer-events: none; }
+.dc-menu-thumb iframe.dc-on { opacity: 1; }
+.dc-menu-age { flex: none; margin-left: 8px; font-size: 11px; line-height: 16px; color: var(--dc-muted); font-variant-numeric: tabular-nums; }
+.dc-menu-tag { flex: none; margin-left: 8px; padding: 0 6px; border-radius: 999px; font-size: 11px; line-height: 16px; font-weight: 700; letter-spacing: .2px; white-space: nowrap; }
+.dc-tag-warning { color: var(--dc-warning-ink); background: color-mix(in srgb, var(--dc-warning) 16%, var(--dc-surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dc-warning) 40%, transparent); }
+.dc-tag-info { color: var(--dc-info-ink); background: color-mix(in srgb, var(--dc-info) 14%, var(--dc-surface)); }
+.dc-tag-danger { color: var(--dc-danger-ink); background: color-mix(in srgb, var(--dc-danger) 14%, var(--dc-surface)); }
 .dc-menu-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dc-menu-filter { position: sticky; top: -4px; z-index: 1; width: 100%; height: 28px; margin: -4px 0 4px; padding: 0 8px; border: 0; border-bottom: 1px solid var(--dc-border);
   border-radius: 6px 6px 0 0; background: var(--dc-surface); color: var(--dc-fg); font: inherit; box-sizing: border-box; }
@@ -330,7 +340,9 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 /* The new-comment popover leads with its place as a fact label; its name stays for screen readers. */
 .dc-popover-head > b:first-child:has(+ .dc-popover-where) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* A new comment's place reads as a fact label: the artboard, in capitals. */
-.dc-popover-where { font-size: 9.5px; line-height: 14px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; }
+.dc-popover-where { flex: 1; font-size: 9.5px; line-height: 14px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; }
+.dc-popover-head > .dc-mini { flex: none; margin: -4px 0; }
+.dc-popover-head > .dc-mini:first-of-type { margin-left: auto; }
 .dc-popover-body { white-space: pre-wrap; margin: 4px 0 8px; }
 .dc-resolution { margin: 0 0 8px; padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--dc-fg) 6%, var(--dc-bg));
   font-size: 12px; }
@@ -500,9 +512,6 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-side-empty { padding: 10px; color: var(--dc-muted); }
 
 /* Orca additions */
-.dc-crumbs { display: flex; align-items: center; gap: 4px; margin: -2px 0 8px; color: var(--dc-muted); font-size: 12px; min-width: 0; }
-/* Cut from the left: the picked element (last) matters most. */
-.dc-crumb-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; font-family: var(--dc-mono); }
 .dc-btn.dc-mini { width: 22px; height: 22px; padding: 0; }
 /* The send sheet is a family dialog (guide 5.10): radius 12, padding 24, gap 16, at most 560 wide, over a 45% black backdrop. */
 .dc-sheet-veil { position: absolute; inset: 0; z-index: 50; display: grid; place-items: center; background: var(--dc-backdrop);

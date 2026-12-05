@@ -112,6 +112,42 @@ test('zoom in, zoom out and fit change the zoom readout, and the side panel keep
   assert.equal(zoom(c), '100%')
 })
 
+test('D4: the design picker heads with the workspace, lists newest first with a thumbnail, the state tag or the age', async () => {
+  const designs = [
+    { slug: 'landing', title: 'Landing page', kind: 'prototype' as const, artboards: 2, openComments: 1, error: null },
+    { slug: 'savor', title: 'Savor', kind: 'prototype' as const, artboards: 3, openComments: 0, error: null },
+    { slug: 'emails', title: 'Emails', kind: 'wireframe' as const, artboards: 5, openComments: 0, error: null },
+  ]
+  const c = await mount({ designs })
+  const now = Date.now()
+  const calm = { state: 'all', reasons: { unsent: 0, resolved: 0, changedArtboards: [], isNew: false }, lastOpenedAt: null }
+  const row = (slug: string, title: string, minutes: number, state: unknown = calm) => ({ ws: 'w', workspaceName: 'main', project: 'tea-shop', slug, title, kind: 'prototype', artboards: 2, openComments: 0, updatedAt: now - minutes * 60_000, error: null, state }) as never
+  c.fake.api.homeDesigns = async () => ({
+    label: 'tea-shop · main',
+    designs: [row('emails', 'Emails', 38), row('landing', 'Landing page', 1, { state: 'needs-you', reasons: { unsent: 1, resolved: 0, changedArtboards: [], isNew: false }, lastOpenedAt: null }), row('savor', 'Savor', 29)],
+  })
+  click(c.$('.dc-picker')!)
+  await c.settle(20)
+  assert.equal(c.$('.dc-menu-head')!.textContent, 'tea-shop · main', 'the heading is the workspace, not "Designs"')
+  assert.deepEqual(c.$$('.dc-menu-item[data-design]').map((r) => r.dataset.design), ['landing', 'savor', 'emails'], 'newest first')
+  const rows = c.$$('.dc-menu-item[data-design]')
+  assert.ok(rows.every((r) => r.querySelector('.dc-menu-thumb')), 'every row has a thumbnail box')
+  assert.equal(rows[0]!.querySelector('.dc-menu-tag')!.textContent, '1 to send')
+  assert.equal(rows[0]!.querySelector('.dc-menu-age'), null, 'a tagged row shows the tag, not the age')
+  assert.equal(rows[1]!.querySelector('.dc-menu-age')!.textContent, '29m')
+  assert.equal(rows[2]!.querySelector('.dc-menu-age')!.textContent, '38m')
+  press(c, c.$('.dc-menu')!, 'Escape')
+})
+
+test('the design picker still works, by name under "Designs", where the host has no panel data', async () => {
+  const c = await mount({ designs: [{ slug: 'b', title: 'Bravo', kind: 'prototype' as const, artboards: 1, openComments: 0, error: null }, { slug: 'a', title: 'Alpha', kind: 'prototype' as const, artboards: 1, openComments: 0, error: null }] })
+  click(c.$('.dc-picker')!)
+  assert.equal(c.$('.dc-menu-head')!.textContent, 'Designs')
+  assert.deepEqual(c.$$('.dc-menu-item[data-design]').map((r) => r.dataset.design), ['a', 'b'])
+  assert.equal(c.$('.dc-menu-thumb'), null)
+  press(c, c.$('.dc-menu')!, 'Escape')
+})
+
 test('the design menu opens, filters its rows and closes on Escape', async () => {
   const designs = Array.from({ length: 12 }, (_, i) => ({
     slug: i === 0 ? 'landing' : `design-${i}`,
@@ -185,7 +221,12 @@ test('the new-comment popover keeps the draft while stepping to the parent and b
   ;(frame.contentWindow as unknown as { postMessage: (message: { type: string }) => void }).postMessage = (message) => void posts.push(message)
   const popover = pick(c, ['main', 'h1'])
   // Friendly names, not tags or data-dc-id values: the picked heading is named by its text.
-  assert.equal(popover.querySelector('.dc-crumb-path')!.textContent, '‎Main › Welcome‎')
+  // One label leads, as in the mockup: the artboard, then the element; the arrows sit at its end in the same row.
+  const where = popover.querySelector('.dc-popover-where') as HTMLElement
+  assert.match(where.textContent!, /^.+ › Welcome$/)
+  assert.equal(where.title, `${where.textContent!.split(' › ')[0]} › Main › Welcome`, 'the tooltip has the whole path')
+  assert.deepEqual([...where.parentElement!.children].map((node) => node.tagName + (node.className.includes('dc-mini') ? '.mini' : '')).slice(-3), ['SPAN', 'BUTTON.mini', 'BUTTON.mini'], 'label, then ↑ and ↓, in one row')
+  assert.equal(popover.querySelector('.dc-crumbs'), null, 'no second line for the path')
   assert.ok(!/data-dc-id|main ›|\bh1\b/.test(popover.textContent!), popover.textContent!)
   typeInto(c, popover.querySelector('textarea')!, 'Make this bolder')
   // ↑ asks the page for the parent; the page answers with a new pick.
@@ -193,7 +234,8 @@ test('the new-comment popover keeps the draft while stepping to the parent and b
   assert.deepEqual(posts.filter((p) => p.type === 'pick-step').map((p) => p.dir), ['parent'])
   fromPage(c, 'home', { type: 'pick', picked: { ...picked, tag: 'main', text: '', dcId: undefined }, viewport, crumbs: ['main'] })
   const again = popoverNode(c)!
-  assert.equal(again.querySelector('.dc-crumb-path')!.textContent, '‎Main‎')
+  assert.match(again.querySelector('.dc-popover-where')!.textContent!, /^.+ › .+$/)
+  assert.ok(!/Welcome/.test(again.querySelector('.dc-popover-where')!.textContent!), 'the parent is named now')
   assert.equal((again.querySelector('textarea') as HTMLTextAreaElement).value, 'Make this bolder')
   // ↓, and Alt+↓ while typing, step back to the child.
   click(c.byName('Back to the child element (Alt+↓)'))
@@ -301,6 +343,19 @@ test('Send opens the sheet with the request text, and Cancel closes it without m
   assert.equal(c.fake.called('markSent').length, 0)
   assert.equal(c.$('.dc-toast-error'), null, 'closing the sheet is not an error')
   assert.equal(sendButton(c).disabled, false)
+})
+
+test('D11: Escape on the send sheet puts focus back on the Send button that opened it', async () => {
+  const c = await mount()
+  withSheet(c)
+  sendButton(c).focus()
+  click(sendButton(c))
+  await c.settle()
+  assert.ok(c.$('.dc-sheet'))
+  c.$('.dc-sheet')!.dispatchEvent(new c.dom.win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }) as unknown as Event)
+  await c.settle()
+  assert.equal(c.$('.dc-sheet'), null)
+  assert.equal(c.dom.document.activeElement, sendButton(c), 'focus is on the Send button, not the page')
 })
 
 test('while a send is in flight both Send buttons are disabled, and a finished send marks the comments sent', async () => {
@@ -950,6 +1005,32 @@ test('Send is a split button: the caret lists the agents and the pick goes to th
   assert.equal(c.fake.called('sendToAgent')[0]!.args[3], 't2', 'the sheet opens with that agent chosen')
 })
 
+test('D7: the Send menu\'s check sits on the running agent that drew the design; "Choose in the next step" only when none qualifies, or when picked', async () => {
+  const c = await mount()
+  const caret = c.$('[data-testid="design-canvas-send-menu"]') as HTMLButtonElement
+  const checked = () => c.$$('.dc-popup .dc-menu-pick').filter((b) => b.getAttribute('aria-checked') === 'true').map((b) => b.textContent!.trim())
+  const open = async () => { click(caret); await c.settle(20) }
+  // No agent drew this design and two are running: nothing qualifies.
+  await open()
+  assert.deepEqual(checked(), ['Choose in the next step'])
+  press(c, c.$('.dc-popup')!, 'Escape')
+  // The first agent drew it (its session is recorded): it is the default, as the sheet would preselect it.
+  c.fake.api.sendAgents = async () => ({
+    rows: [
+      { terminalId: 't1', title: 'Claude', agent: 'claude', state: 'waiting', sessionId: 's1' },
+      { terminalId: 't2', title: 'Reviewer', agent: 'claude', state: 'working', sessionId: 's2' },
+    ],
+    preferred: 'claude:s1', nativePicker: false,
+  })
+  await open()
+  assert.equal(checked().length, 1)
+  assert.ok(checked()[0]!.startsWith('Claude'), checked().join('|'))
+  // Picking "Choose in the next step" on purpose moves the check there.
+  click(c.$$('.dc-popup .dc-menu-pick').find((b) => b.textContent!.trim() === 'Choose in the next step')!)
+  await open()
+  assert.deepEqual(checked(), ['Choose in the next step'])
+})
+
 test('the Send menu closes on Escape and the More menu offers the design actions, New design and guides', async () => {
   const c = await mount()
   click(c.$('[data-testid="design-canvas-send-menu"]')!)
@@ -1250,6 +1331,24 @@ test('M2: opening a floating panel at the last Fit fits the design to what is le
   click(c.byName('Side panel'))
   await c.settle(400)
   assert.ok(parseInt(zoom(c)!) < full, `${full}% → ${zoom(c)}`)
+})
+
+test('D6: the first fit waits for the stage\'s final size, and is the same fit as pressing Fit; later resizes keep the zoom', async () => {
+  const c = await mount(twenty())
+  const first = zoom(c)
+  // The stage is still being laid out (Orca does it in steps): it ends up smaller than it first reported.
+  c.dom.resize(700, 480)
+  await c.settle(60)
+  const opened = zoom(c)
+  assert.notEqual(opened, first, 'the fit follows the stage while it settles')
+  press(c, c.root, '0')
+  await c.settle(400)
+  assert.equal(zoom(c), opened, 'pressing Fit gives the zoom the first fit already had')
+  // Once the stage has been still for a moment, a resize keeps the zoom, as before.
+  await c.settle(700)
+  c.dom.resize(1400, 900)
+  await c.settle(60)
+  assert.equal(zoom(c), opened, 'a later resize does not refit')
 })
 
 // ---- Only the artboards near the screen run their page ----------------------------------------

@@ -403,6 +403,7 @@ const en = {
   "headlineAgentIdle": "{{agent}} idle",
   "headlineNoAgent": "no agent running",
   "headlineStale": "not refreshed for {{when}}",
+  "headlineStaleNow": "not refreshed for under a minute",
   "panelState_review": "To review",
   "panelState_send_one": "{{count}} to send",
   "panelState_send_other": "{{count}} to send",

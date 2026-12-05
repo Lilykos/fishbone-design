@@ -127,5 +127,9 @@ test('opened with the mouse, the menu still takes focus and the keys work wherev
 test('a focused row shows a ring, whether or not the browser calls the focus "visible"; the menu is opaque with radius 8', async () => {
   const { css: homeCss } = await import('./home-css.ts')
   assert.ok(/\.mi:focus \{[^}]*outline: 2px solid Highlight/.test(homeCss), 'row ring')
-  assert.ok(/\.menu \{[^}]*border-radius: 8px; background: linear-gradient\(var\(--fb-surface-1\), var\(--fb-surface-1\)\), var\(--fb-bg\)/.test(homeCss), 'radius 8 and no see-through')
+  assert.ok(/\.menu \{[^}]*border-radius: 8px; background: var\(--fb-menu-bg\)/.test(homeCss), 'radius 8 and no see-through')
+  // A surface colour that is a little see-through must not show the button under the menu: the card colour is layered until it cannot.
+  const layers = /--fb-menu-bg: ([^;]*);/.exec(homeCss)![1]!
+  assert.ok((layers.match(/linear-gradient\(var\(--fb-surface-1\), var\(--fb-surface-1\)\)/g) ?? []).length >= 4, 'the card colour is stacked')
+  assert.ok(layers.endsWith('var(--fb-bg)'), 'on the background colour, ending in a plain colour')
 })

@@ -2,6 +2,7 @@
 // this and screenshots it in headless Chrome). Not shipped: the plugin's editor entry is editor/main.ts.
 import { mountCanvas } from "../editor/canvas";
 import { t } from "../editor/i18n";
+import { cancelled } from "../editor/api";
 import { openSendSheet } from "../editor/send-sheet";
 import { makeFake, makeComment } from "../editor/test-dom";
 import type { ThemeColors } from "../editor/styles";
@@ -67,11 +68,25 @@ const fake = makeFake({
 
 // Sends go through the real send sheet, as main.ts does, with a Claude session that drew the design and a Codex one.
 fake.api.sendToAgent = async (text, kind, onConfirm, summary, _terminalId, facts) => {
-  await openSendSheet({
+  const done = await openSendSheet({
     host: document.querySelector(".dc-root") as HTMLElement, text, kind, ...(onConfirm ? { onConfirm } : {}), ...(summary ? { summary } : {}), ...(facts ? { facts } : {}),
     rows: [{ terminalId: "t0330", title: "Claude", agent: "claude", state: "waiting", sessionId: "s1" }], preferred: "claude:s1", onSend: async () => {}, onLaunch: async () => {},
   });
+  // Cancel or Escape sends nothing, as in the real send.
+  if (!done) throw cancelled();
 };
+// What the panel knows of the workspace's designs (the picker's tags and ages) and their first pages.
+const calm = { state: "all", reasons: { unsent: 0, resolved: 0, changedArtboards: [], isNew: false }, lastOpenedAt: null };
+const homeRow = (slug: string, title: string, boards: number, ago: number, reasons: Record<string, unknown> = {}) => ({
+  ws: "w", workspaceName: "main", project: "tea-shop", slug, title, kind: "prototype", artboards: boards, openComments: 0, updatedAt: at(ago), error: null,
+  state: Object.keys(reasons).length ? { state: "needs-you", reasons: { ...calm.reasons, ...reasons }, lastOpenedAt: null } : calm,
+}) as never;
+fake.api.homeDesigns = async () => ({
+  label: "tea-shop · main",
+  designs: [homeRow("quiet-leaf", "Quiet Leaf landing page", 4, 1, { unsent: 1 }), homeRow("savor", "Savor", 3, 29), homeRow("emails", "Quiet Leaf emails", 5, 38)],
+});
+const covers: Record<string, [string, number]> = { "quiet-leaf": [desktop, 1280], savor: [pricing, 1280], emails: [tablet, 768] };
+fake.api.cover = async (slug) => ({ text: covers[slug]![0], width: covers[slug]![1] });
 fake.api.sendAgents = async () => ({
   rows: [
     { terminalId: "t0330", title: "Claude", agent: "claude", state: "waiting", sessionId: "s1" },
@@ -81,7 +96,7 @@ fake.api.sendAgents = async () => ({
 });
 
 const handle = mountCanvas({
-  host: document.body, t, api: fake.api, theme: colors, initialSlug: "quiet-leaf", onSlugChange: () => {}, initialSide: true, pollMs: 3_600_000,
+  host: document.body, t, api: fake.api, theme: colors, initialSlug: "quiet-leaf", onSlugChange: () => {}, initialSide: !scene.includes("noside"), pollMs: 3_600_000,
 });
 handle.setWorkspaceStatus({
   ws: "w", agent: { state: "idle", agent: "claude", name: "Claude", terminalId: "t1", since: at(30) }, drawing: null,
@@ -96,6 +111,8 @@ if (revising) {
   } as never);
 }
 
+// "late": the stage settles at a smaller size a moment after the canvas opened, as Orca lays the editor out in steps.
+if (scene.includes("late")) setTimeout(() => (document.body.style.width = "72%"), 250);
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const root = () => document.querySelector(".dc-root") as HTMLElement;
 const click = (selector: string) => (document.querySelector(selector) as HTMLElement | null)?.click();
@@ -109,6 +126,9 @@ const byLabel = (label: string) => [...document.querySelectorAll("button")].find
     else if (step === "sendmenu") click('[data-testid="design-canvas-send-menu"]');
     else if (step === "sheet") click('[data-testid="design-canvas-send"]');
     else if (step === "zoommenu") click(".dc-zoom");
+    else if (step === "fit") (document.querySelector(".dc-btn.dc-icon:not(.dc-head-zoom)[aria-label^='Fit'], .dc-btn.dc-icon:not(.dc-head-zoom)[data-tip^='Fit']") as HTMLElement | null)?.click();
+    else if (step === "focussend") (document.querySelector('[data-testid="design-canvas-send"]') as HTMLElement | null)?.focus();
+    else if (step === "escape") document.querySelector(".dc-sheet")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     else if (step === "popover") {
       // A new comment on the pricing page's heading, as a press in Comment mode would open it.
       const frame = document.querySelector('[data-board="pricing"] iframe') as HTMLIFrameElement | null;

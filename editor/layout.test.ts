@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { COLUMN_GAP, fitLabel, fitView, fitBoardLabel, groupHeadings, keepCenter, nextLabelPx, keepCentered, labelRoom, labelSpaceFor, layoutBoards, maxRowWidth, bounds, settleLayout, rowLabelCap, revealRect, worldRange, overlaps, type BoardSize } from './layout.ts'
+import { COLUMN_GAP, LABEL_MIN_CHARS, LABEL_MIN_CHARS_TAGGED, fitLabel, fitView, fitBoardLabel, groupHeadings, keepCenter, nextLabelPx, keepCentered, labelRoom, labelSpaceFor, layoutBoards, maxRowWidth, bounds, settleLayout, rowLabelCap, revealRect, worldRange, overlaps, type BoardSize } from './layout.ts'
 
 const boards = (n: number, width: number, group?: string, prefix = 'b'): BoardSize[] =>
   Array.from({ length: n }, (_, i) => ({ id: `${prefix}${i}`, width, height: 900, ...(group ? { group } : {}) }))
@@ -91,6 +91,19 @@ test('fitBoardLabel: text, then only the number, then nothing', () => {
   assert.equal(fitBoardLabel(parts, 70, mono, '3').mode, 'text') // 'Onboardi…' is the 8-character floor
   assert.deepEqual(fitBoardLabel(parts, 40, mono, '3'), { mode: 'number' })
   assert.deepEqual(fitBoardLabel(parts, 5, mono, '3'), { mode: 'hidden' })
+})
+
+test('D5: a board with a Changed tag keeps its name, cut with an ellipsis, before it falls back to the number', () => {
+  const parts = { title: 'Desktop, pricing variant', size: '1280 × 1100' }
+  // 70 px: the tag took the rest of the label. The usual floor (8 characters) no longer fits, so the number would show.
+  assert.deepEqual(fitBoardLabel(parts, 50, mono, '2', LABEL_MIN_CHARS), { mode: 'number' })
+  const tagged = fitBoardLabel(parts, 50, mono, '2', LABEL_MIN_CHARS_TAGGED)
+  assert.equal(tagged.mode, 'text')
+  assert.ok(tagged.mode === 'text' && tagged.title.endsWith('…') && tagged.title.length >= 4 && !tagged.size, 'a few characters and an ellipsis')
+  // Only when even those few characters do not fit is it the number.
+  assert.deepEqual(fitBoardLabel(parts, 20, mono, '2', LABEL_MIN_CHARS_TAGGED), { mode: 'number' })
+  // A short name stays whole.
+  assert.deepEqual(fitBoardLabel({ title: 'Mobile', size: '390' }, 60, mono, '4', LABEL_MIN_CHARS_TAGGED), { mode: 'text', title: 'Mobile', size: false })
 })
 
 test('at the fit zoom of 12 boards (8 phones), no two adjacent labels overlap', () => {

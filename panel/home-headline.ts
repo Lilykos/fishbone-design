@@ -36,6 +36,10 @@ function agentFact(status: WorkspaceStatus, now: number): string {
   return t("headlineAgentIdle", { agent: name });
 }
 
+/** How long the list has been out of date, as a follow-on fact; under a minute there is no number to give. */
+const staleFact = (since: number, now: number): string =>
+  now - since < 60_000 ? t("headlineStaleNow") : t("headlineStale", { when: ago(since, now).replace(/ ago$/, "") });
+
 /** The headline for a workspace; null when there is nothing to say (no designs yet, or nothing known). */
 export function headlineFor(input: HeadlineInput): Headline | null {
   const { status, designs } = input;
@@ -44,7 +48,7 @@ export function headlineFor(input: HeadlineInput): Headline | null {
   const { agent, drawing, banner } = status;
   const name = agent.name || t("bannerAgentFallback");
   const count = designs.length;
-  if (input.staleSince != null) return { pill: counted("bannerDesigns", count), rest: t("headlineStale", { when: ago(input.staleSince, now).replace(/ ago$/, "") }), warn: true };
+  if (input.staleSince != null) return { pill: counted("bannerDesigns", count), rest: staleFact(input.staleSince, now), warn: true };
   const toSend = designs.reduce((sum, design) => sum + design.state.reasons.unsent, 0);
   const ready = designs.filter((design) => design.state.state !== "working").length;
   const readyFact = ready > 0 ? counted("headlineReady", ready) : "";
@@ -68,6 +72,14 @@ export function headlineFor(input: HeadlineInput): Headline | null {
   return { pill: counted("bannerDesigns", count), rest: agentFact(status, now) };
 }
 
+/** The comma that joins the pill to its facts is hidden when the facts wrap onto the next line, so it never sits alone at a line end. It keeps its room, so hiding it cannot change the wrapping. */
+export function markWrapped(host: HTMLElement): void {
+  const lead = host.querySelector<HTMLElement>(".hl-lead");
+  const rest = host.querySelector<HTMLElement>(".hl-rest");
+  host.classList.toggle("wrapped", Boolean(lead && rest && rest.offsetTop > lead.offsetTop + 2));
+}
+const watched = new WeakSet<HTMLElement>();
+
 /** Paints the headline into `host` (an aria-live region): the pill and its facts; empty when there is none. */
 export function paintHeadline(host: HTMLElement, headline: Headline | null): void {
   host.hidden = headline === null;
@@ -84,9 +96,15 @@ export function paintHeadline(host: HTMLElement, headline: Headline | null): voi
   lead.append(pill);
   if (!headline.rest) {
     host.replaceChildren(lead);
+    host.classList.remove("wrapped");
     return;
   }
-  lead.append(",");
+  lead.append(el("span", "hl-sep", ","));
   const rest = el("span", `hl-rest${headline.warn ? " warn" : ""}`, headline.rest);
   host.replaceChildren(lead, " ", rest);
+  markWrapped(host);
+  if (!watched.has(host) && typeof ResizeObserver !== "undefined") {
+    watched.add(host);
+    new ResizeObserver(() => markWrapped(host)).observe(host);
+  }
 }

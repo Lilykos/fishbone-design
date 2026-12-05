@@ -2,8 +2,9 @@
 // muted, a problem in them is warning ink, and at ~220 px the pill truncates rather than break in two.
 import { Window } from 'happy-dom'
 import { assert, test } from 'orca/testing'
+import { installDom } from '../editor/test-dom.ts'
 import { css } from './home-css.ts'
-import { headlineFor, needsReview } from './home-headline.ts'
+import { headlineFor, markWrapped, needsReview, paintHeadline } from './home-headline.ts'
 import { calm, design, loadHome, stateOf, statusFor } from './test-home.ts'
 
 const NOW = Date.UTC(2026, 11, 5, 12, 0, 0)
@@ -43,6 +44,37 @@ test('a stale list says how long, in warning ink; and there is no headline befor
   assert.deepEqual(stale, { pill: '3 designs', rest: 'not refreshed for 12m', warn: true })
   assert.equal(headlineFor({ status: statusFor('w1', []), designs: [], now: NOW }), null)
   assert.equal(headlineFor({ status: null, designs: quiet, now: NOW }), null)
+})
+
+test('under a minute stale never says "not refreshed for just now"', () => {
+  for (const gap of [0, 5_000, 59_000]) {
+    const stale = headlineFor({ status: statusFor('w1', quiet), designs: quiet, staleSince: NOW - gap, now: NOW })
+    assert.deepEqual(stale, { pill: '3 designs', rest: 'not refreshed for under a minute', warn: true })
+  }
+  assert.equal(headlineFor({ status: statusFor('w1', quiet), designs: quiet, staleSince: NOW - MIN, now: NOW })!.rest, 'not refreshed for 1m', 'from a minute on it is a number')
+})
+
+test('the comma that joins the pill to its facts is hidden when the facts wrap below, so it never sits alone at a line end', async () => {
+  const dom = installDom(Window, { width: 220, height: 400 })
+  const doc = dom.document
+  // happy-dom has no layout: the facts sit on a second line (offsetTop 18) exactly when the test says so.
+  let wrapped = false
+  Object.defineProperty(dom.win.HTMLElement.prototype, 'offsetTop', { configurable: true, get(this: HTMLElement) { return wrapped && this.classList.contains('hl-rest') ? 18 : 0 } })
+  const host = doc.createElement('div') as unknown as HTMLElement
+  host.className = 'headline'
+  doc.body.append(host as never)
+  paintHeadline(host, { pill: '1 comment to send', rest: 'no agent running' })
+  assert.equal(host.querySelector('.hl-sep')!.textContent, ',', 'the comma is its own piece, inside the pill\'s no-wrap lead')
+  assert.equal(host.querySelector('.hl-sep')!.parentElement!.className, 'hl-lead')
+  assert.equal(host.classList.contains('wrapped'), false, 'on one line the comma shows')
+  wrapped = true
+  markWrapped(host)
+  assert.equal(host.classList.contains('wrapped'), true, 'the facts wrapped: the comma is hidden')
+  assert.match(css, /\.headline\.wrapped \.hl-sep \{ visibility: hidden/)
+  assert.ok(!/\.headline\.wrapped \.hl-sep \{[^}]*display: none/.test(css), 'it keeps its room, so hiding it cannot change where the line breaks')
+  wrapped = false
+  markWrapped(host)
+  assert.equal(host.classList.contains('wrapped'), false, 'and it comes back when the panel is wide again')
 })
 
 test('the pill is the accent and never breaks in two: it truncates and the facts wrap below', async () => {

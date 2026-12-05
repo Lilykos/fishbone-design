@@ -2,7 +2,9 @@
 import { type Anchor, type Comment, type CommentStatus, DESIGN_DIR, type DesignKind, isOpen, type MoveStyle, type Rect, type TextTarget } from "../shared/design";
 import { applyTweaksPrompt, commentsPrompt, fixDesignPrompt, tweaksPrompt } from "../shared/prompts";
 import { commentsSummary, pickedName, sheetModel } from "./send-sheet";
-import type { AgentRow, RequestKind } from "../shared/protocol";
+import type { AgentRow, HomeDesign, RequestKind } from "../shared/protocol";
+import { short } from "../panel/home-dom";
+import { stateOfRow } from "../panel/home-lines";
 import type { CommentRound, CommentRounds, DesignState, WorkspaceStatus } from "../shared/inbox";
 import { createKindControl, DEFAULT_KIND, KIND_PLACEHOLDER_KEY, promptKind, type StartKind } from "../shared/kinds";
 import type { ArtboardView, DesignList, DesignSummary, DesignView } from "../shared/views";
@@ -38,6 +40,8 @@ import {
   LABEL_HEIGHT,
   type FittedLabel,
   fitBoardLabel,
+  LABEL_MIN_CHARS,
+  LABEL_MIN_CHARS_TAGGED,
   type BoardLabelFit,
   type GroupHeading,
   fitLabel,
@@ -72,6 +76,10 @@ export type { DesignList };
 /** Everything the canvas needs from Paseo, so it can run against fakes in tests. */
 export interface CanvasApi {
   listDesigns(): Promise<DesignList>;
+  /** This workspace's designs as the panel lists them (state, age) and the workspace's name; absent where the host cannot say. */
+  homeDesigns?(): Promise<{ label: string | null; designs: HomeDesign[] }>;
+  /** A design's first page, for its thumbnail in the picker (the panel's cover); null when it has none. */
+  cover?(slug: string): Promise<{ text: string; width: number } | null>;
   getDesign(slug: string): Promise<DesignView>;
   getDesignVersion(slug: string): Promise<string>;
   addComment(slug: string, body: string, anchor: Anchor): Promise<Comment>;
@@ -263,6 +271,8 @@ const BOARD_OPEN_SHARE = 0.4;
 const BADGE_SPACE = 25;
 /** The "Changed" tag and the gap before it, in a label. */
 const CHANGED_SPACE = 78;
+/** The room a tagged board's name gets at least (px) when nothing follows it: about four letters and an ellipsis. */
+const TAGGED_NAME_PX = 48;
 /** The "Changed" tags and the "Claude resolved" pill go away by themselves this long after the design was opened. */
 const CHANGED_MS = 10 * 60_000;
 /** `dc.opened` waits this long after the last change of the design. */
@@ -944,6 +954,16 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     frame = win!.requestAnimationFrame(step);
   }
 
+  /** True from a design's first layout until its stage has stopped changing size (and the person has not moved the view). */
+  let openFitSettling = false;
+  let openFitTimer: ReturnType<typeof setTimeout> | null = null;
+  const OPEN_FIT_SETTLE_MS = 600;
+  function holdOpenFit(): void {
+    openFitSettling = true;
+    if (openFitTimer) clearTimeout(openFitTimer);
+    openFitTimer = setTimeout(() => (openFitSettling = false), OPEN_FIT_SETTLE_MS);
+  }
+
   /** The Fit button glides; afterwards the view follows the window again, as Fit always did. */
   function fitGlide(): void {
     const { width, height } = visibleSize();
@@ -1009,6 +1029,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     // A window or side-panel resize of more than 25 % wraps again; a zoom never does.
     const resized = settledLayout?.sized && vw > 0 && Math.abs(vw - settledLayout.vw) / settledLayout.vw > 0.25;
     if (!settledLayout || settledLayout.key !== key || (!settledLayout.sized && vw > 0 && vh > 0) || resized) {
+      if (!settledLayout || settledLayout.key !== key) holdOpenFit();
       settledLayout = { key, vw, sized: vw > 0 && vh > 0, ...settleLayout(boardSizes, vw, vh) };
     }
     laidOutSpace = settledLayout.labelSpace;
@@ -1130,7 +1151,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const tagged = changedBoards.has(artboard.id);
     const reserved = (board.tweakCounts ? BADGE_SPACE : 0) + (mode === "move" ? GRIP_SPACE : 0) + (tagged ? CHANGED_SPACE : 0);
     // Orca: a label takes at least LABEL_MIN_PX, overflowing into the gap, but stops short of the next label in its row.
-    const room = Math.max(0, labelRoom(onScreen, nextLabelPx(placedNow(), artboard.id, view.zoom)) - reserved - LABEL_PAD);
+    const nextPx = nextLabelPx(placedNow(), artboard.id, view.zoom);
+    // A tagged board with no label after it (the last in its row) may run on into the empty space, so a few letters of its name still show beside the tag.
+    const room = Math.max(tagged && nextPx === undefined ? TAGGED_NAME_PX : 0, labelRoom(onScreen, nextPx) - reserved - LABEL_PAD);
     const statusShape = stuck ? (numberOnly || fullStatus > room ? "icon" : "full") : null;
     let nameText: string;
     let showSize = false;
@@ -1144,6 +1167,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         statusShape === "full" ? room - fullStatus : room,
         measure,
         String(index + 1),
+        tagged ? LABEL_MIN_CHARS_TAGGED : LABEL_MIN_CHARS,
       );
       // Too little room for the title: only the board's number; too little for that: nothing, but the label stays focusable.
       board.fit = fitted;
@@ -1998,18 +2022,17 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       const head = el("div", "dc-popover-head");
       const target = elementName(t, state.picked);
       const boardTitle = design?.artboards.find((candidate) => candidate.id === state.boardId)?.title ?? state.boardId;
-      const where = el("span", "dc-popover-where", boardTitle);
-      where.title = boardTitle;
-      head.append(el("b", "", t("newComment")), where);
+      // The place leads as one label, as in the family mockup: the artboard, then the element ("DESKTOP, PRICING VARIANT › HEADING"). The ↑ ↓ that step to the parent or the child sit at its end, so nothing overlaps.
+      const where = el("span", "dc-popover-where", `${boardTitle} › ${target}`);
+      where.title = [boardTitle, ...(state.crumbs.length ? crumbNames(t, state.crumbs, state.picked) : [target])].join(" › ");
       // Orca: step to the parent (↑) or back to the child (↓), also with Alt+↑/↓ while typing.
       const board = boards.get(state.boardId);
       const step = (dir: "parent" | "child") => {
         if (board) post(board, { type: "pick-step", dir });
       };
-      const crumbs = el("div", "dc-crumbs");
-      crumbs.append(
-        // LTR marks keep the reading order under the right-to-left ellipsis trick in the CSS.
-        el("span", "dc-crumb-path", `\u200e${state.crumbs.length ? crumbNames(t, state.crumbs, state.picked).join(" › ") : target}\u200e`),
+      head.append(
+        el("b", "", t("newComment")),
+        where,
         button(t("pickParent"), "arrowUp", () => step("parent"), "dc-btn dc-icon dc-mini"),
         button(t("pickChild"), "arrowDown", () => step("child"), "dc-btn dc-icon dc-mini"),
       );
@@ -2040,7 +2063,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         event.preventDefault();
         step(event.key === "ArrowUp" ? "parent" : "child");
       });
-      node.append(head, crumbs, box);
+      node.append(head, box);
       area?.focus();
     } else {
       const comment = comments.find((candidate) => candidate.id === state.id);
@@ -2186,6 +2209,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       sending = false;
       refreshComments();
       renderStatus();
+      // The side panel was drawn again while the sheet was open, so focus fell to the page: it goes back to the Send button that opened the sheet.
+      const active = doc.activeElement;
+      if (!active || active === doc.body || active === root) root.querySelector<HTMLElement>('[data-testid="design-canvas-send"]')?.focus();
     }
   }
 
@@ -3259,7 +3285,14 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     menu.addEventListener("pointerdown", (event) => event.stopPropagation());
     menu.addEventListener("keydown", menuKey);
     root.append(menu);
+    // Thumbnails load as their rows come into view.
+    thumbWatch = win!.IntersectionObserver
+      ? new win!.IntersectionObserver((entries) => {
+          for (const entry of entries) if (entry.isIntersecting) loadMenuThumb(entry.target as HTMLElement);
+        }, { root: menu })
+      : null;
     renderMenu();
+    void refreshHome();
     const at = picker.getBoundingClientRect();
     const box = root.getBoundingClientRect();
     menu.style.left = `${at.left - box.left}px`;
@@ -3275,6 +3308,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (!menu) return;
     menu.remove();
     menu = null;
+    thumbWatch?.disconnect();
+    thumbWatch = null;
     menuRenaming = null;
     menuAsking = null;
     picker.classList.remove("dc-on");
@@ -3354,7 +3389,16 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     pick.setAttribute("aria-checked", String(current));
     const label = el("span", "dc-menu-title", titleOf(summary));
     label.title = titleOf(summary);
-    pick.append(mark, label);
+    const info = home?.designs.get(summary.slug);
+    pick.append(mark);
+    if (info) pick.append(menuThumb(summary, info));
+    pick.append(label);
+    if (info && !summary.error) {
+      // The state tag ("1 to send", "To review"), or else how long ago it changed.
+      const row = stateOfRow(info, wsStatus?.drawing ?? null);
+      if (row.pill) pick.append(el("span", `dc-menu-tag dc-tag-${row.pill.tone}`, row.pill.text));
+      else pick.append(el("span", "dc-menu-age", short(info.updatedAt)));
+    }
     if (summary.error) {
       pick.title = t("designHasError");
       pick.setAttribute("aria-label", `${titleOf(summary)}: ${t("designHasError")}`);
@@ -3433,6 +3477,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   /** The agent picked beside the Send button (null: the send sheet asks), with its name for the label. */
   let chosenAgent: string | null = null;
   let chosenName: string | null = null;
+  /** The person picked "Choose in the next step" on purpose: the menu then keeps its check there instead of on the agent that would be preselected. */
+  let askFirst = false;
   /** Orca's native agent picker is offered, and the send sheet has no agent chosen yet (so Send asks first). */
   let pickFirst = false;
   /** The send sheet's own pick, read when the list is refreshed: a running agent or a single one counts as chosen. */
@@ -3575,6 +3621,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (!chosenAgent || !model || model.options.some((option) => option.terminalId === chosenAgent)) return;
     chosenAgent = null;
     chosenName = null;
+    askFirst = false;
     renderSide();
   }
 
@@ -3590,7 +3637,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (destroyed || popup?.anchor === sendCaret) return;
     const model = found ? sheetModel(found.rows, found.preferred) : null;
     dropGoneAgent(model);
-    const current = chosenAgent ?? null;
+    // Nothing picked by hand: the check sits where the sheet would start, the agent that drew the design (or the only one), and on "Choose in the next step" when no agent qualifies.
+    const current = chosenAgent ?? (askFirst ? null : model?.selected ?? null);
     const kindOf = (terminalId: string) => found?.rows.find((row) => row.terminalId === terminalId)?.agent ?? null;
     const entries: PopupItem[] = [{ head: t("sendMenuHeading") }];
     for (const option of model?.options ?? []) entries.push({
@@ -3600,6 +3648,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       checked: current === option.terminalId,
       onPick() {
         chosenAgent = option.terminalId;
+        askFirst = false;
         chosenName = found ? pickedName(model!, found.rows, option.terminalId) : null;
         renderSide();
       },
@@ -3609,6 +3658,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       checked: current === null,
       onPick() {
         chosenAgent = null;
+        askFirst = true;
         chosenName = null;
         renderSide();
       },
@@ -3660,12 +3710,77 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** The filter text of the design menu (shown with more than 10 designs). */
   let menuFilter = "";
+  /** What the panel knows of this workspace's designs (age, state) and its name: the picker's heading, order, tags and ages. */
+  let home: { label: string | null; designs: Map<string, HomeDesign> } | null = null;
+  /** Thumbnails fetched, by design and update time; at most MENU_COVER_CAP. */
+  const MENU_COVER_CAP = 40;
+  const menuCovers = new Map<string, Promise<{ text: string; width: number } | null>>();
+  let thumbWatch: IntersectionObserver | null = null;
+
+  async function refreshHome(): Promise<void> {
+    if (!api.homeDesigns) return;
+    try {
+      const found = await api.homeDesigns();
+      if (destroyed) return;
+      home = { label: found.label, designs: new Map(found.designs.map((design) => [design.slug, design])) };
+      if (menu && !menuRenaming && !menuAsking) {
+        // The rows are drawn again in their new order: focus stays on the same design.
+        const focused = (doc.activeElement as HTMLElement | null)?.closest<HTMLElement>("[data-design]")?.dataset.design;
+        renderMenu();
+        if (focused) menu.querySelector<HTMLElement>(`[data-design="${focused}"] .dc-menu-pick`)?.focus();
+      }
+    } catch {
+      // The extras are a convenience: the picker works without them.
+    }
+  }
+
+  const THUMB_W = 36;
+  const THUMB_H = 24;
+  function loadMenuThumb(thumb: HTMLElement): void {
+    const { design: slugOf, key } = thumb.dataset;
+    if (!slugOf || !key || thumb.querySelector("iframe") || !api.cover) return;
+    let cover = menuCovers.get(key);
+    if (!cover) {
+      cover = api.cover(slugOf).catch(() => null);
+      menuCovers.set(key, cover);
+      for (const old of menuCovers.keys()) {
+        if (menuCovers.size <= MENU_COVER_CAP) break;
+        menuCovers.delete(old);
+      }
+      void cover.then((found) => {
+        if (!found) menuCovers.delete(key);
+      });
+    }
+    void cover.then((found) => {
+      if (!found || !thumb.isConnected || thumb.querySelector("iframe")) return;
+      const frame = el("iframe");
+      frame.setAttribute("sandbox", "allow-scripts");
+      frame.setAttribute("scrolling", "no");
+      frame.tabIndex = -1;
+      // Scaled to the thumbnail's width, as the panel's thumbnails are; a narrow page is not scaled up.
+      const scale = Math.min(1, THUMB_W / found.width);
+      frame.style.cssText = `width:${found.width}px;height:${Math.ceil(THUMB_H / scale)}px;transform:scale(${scale});left:${Math.max(0, (THUMB_W - found.width * scale) / 2)}px`;
+      frame.addEventListener("load", () => frame.classList.add("dc-on"));
+      frame.srcdoc = buildSrcdoc(found.text).replace(/<\/head>/i, "<style>html,body{overflow:hidden!important}</style></head>");
+      thumb.append(frame);
+    });
+  }
+
+  function menuThumb(summary: DesignSummary, info: HomeDesign): HTMLElement {
+    const thumb = el("span", "dc-menu-thumb");
+    thumb.dataset.design = summary.slug;
+    thumb.dataset.key = `${summary.slug}/${info.updatedAt}`;
+    if (!summary.error && api.cover) thumbWatch?.observe(thumb);
+    return thumb;
+  }
 
   function renderMenu(): void {
     if (!menu) return;
     // The filter input stays in place while the rows are rebuilt, so typing (and IME composition) is not interrupted.
     const existing = menu.querySelector<HTMLInputElement>(".dc-menu-filter");
-    const all = [...(list?.designs ?? [])].sort((a, b) => COLLATOR.compare(titleOf(a), titleOf(b)));
+    // Newest first once the panel's data is in (a design it does not list yet counts as oldest); by name until then.
+    const changed = (summary: DesignSummary) => home?.designs.get(summary.slug)?.updatedAt ?? 0;
+    const all = [...(list?.designs ?? [])].sort((a, b) => (home ? changed(b) - changed(a) : 0) || COLLATOR.compare(titleOf(a), titleOf(b)));
     const needFilter = all.length > 10;
     for (const child of [...menu.children]) if (child !== existing || !needFilter) child.remove();
     // Orca: sorted by title, not by folder name. The current design is still checked.
@@ -3683,7 +3798,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
     const needle = all.length > 10 ? menuFilter.trim().toLowerCase() : "";
     const designs = needle ? all.filter((summary) => titleOf(summary).toLowerCase().includes(needle)) : all;
-    if (designs.length) menu.append(el("div", "dc-menu-head", t("designsHeading")));
+    // The heading is the workspace, as the panel names it ("tea-shop · main").
+    if (designs.length) menu.append(el("div", "dc-menu-head", home?.label || t("designsHeading")));
     for (const summary of designs) menu.append(menuRow(summary));
     if (needle && designs.length === 0) menu.append(el("div", "dc-side-empty", t("noMatchingDesigns")));
     const foot = el("div", "dc-menu-foot");
@@ -4040,6 +4156,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     design = null;
     chosenAgent = null;
     chosenName = null;
+    askFirst = false;
     comments = [];
     unseen.clear();
     resetNews();
@@ -4440,7 +4557,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     stopGlide();
     const size = viewportSize();
     const shown = [...boards.values()].some((board) => board.placed);
-    if (shown && fitFollows) fit();
+    // The first fit of a design waits for the stage's final size: while the stage is still settling (Orca lays the editor out in steps), each size fits again, with the same function the Fit button uses.
+    if (shown && openFitSettling && !userMoved) {
+      holdOpenFit();
+      settledLayout = null;
+      relayout();
+    } else if (shown && fitFollows) fit();
     else if (shown && (lastSize.width > 0 || lastSize.height > 0)) {
       setView(keepCentered(view, contentBounds(), lastSize, size), true);
     } else if (!userMoved) fit();
@@ -4673,6 +4795,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       resizeObserver.disconnect();
       for (const board of boards.values()) stopStall(board);
       if (unmountTimer) clearTimeout(unmountTimer);
+      if (openFitTimer) clearTimeout(openFitTimer);
       win.removeEventListener("message", onMessage);
       doc.removeEventListener("pointerdown", closeMenuOutside, true);
       win.removeEventListener("blur", closeMenu);
