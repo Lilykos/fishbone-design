@@ -1161,8 +1161,8 @@ export const RUNTIME_SOURCE = String.raw`(function () {
 })();`;
 
 /**
- * Blocks loading from the network: designs may use inline and data: resources only. It does not stop
- * a page from navigating itself, and markup before <head> runs before it; the overviews say so.
+ * Blocks loading from the network: designs may use inline and data: resources only. It comes before
+ * all of the page (see `withPolicy`). It does not stop a page from navigating itself; the overviews say so.
  */
 export const DESIGN_CSP = [
   "default-src 'none'",
@@ -1180,7 +1180,6 @@ function escapeScript(code: string): string {
   return code.replace(/<\/script/gi, "<\\/script");
 }
 
-/** The artboard document: the CSP first, then the runtime, then the design's own page. */
 /** The same policy as a design, with no script at all: a preview is drawn, never run. Nothing loads from the network either. */
 export const PREVIEW_CSP = [
   "default-src 'none'",
@@ -1193,28 +1192,30 @@ export const PREVIEW_CSP = [
   "base-uri 'none'",
 ].join("; ");
 
-/** Puts `head` where a document's own head goes: inside <head>, else after <html>, else after the doctype. */
-function withHead(html: string, head: string): string {
-  const headTag = /<head\b[^>]*>/i.exec(html);
-  if (headTag) {
-    const at = headTag.index + headTag[0].length;
-    return `${html.slice(0, at)}${head}${html.slice(at)}`;
-  }
-  const htmlTag = /<html\b[^>]*>/i.exec(html);
-  if (htmlTag) {
-    const at = htmlTag.index + htmlTag[0].length;
-    return `${html.slice(0, at)}<head>${head}</head>${html.slice(at)}`;
-  }
-  const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
-  const at = doctype ? doctype[0].length : 0;
-  return `${html.slice(0, at)}<head>${head}</head>${html.slice(at)}`;
+/**
+ * What may stay in front of the policy: whitespace, complete comments and a doctype, none of which loads or runs
+ * anything. A comment counts only up to where HTML ends it (the first `-->` or `--!>`); `<!-->` and `<!--->`
+ * end at once in HTML, so they are not skipped. Keeping the doctype first keeps the page in standards mode.
+ */
+const LEAD = /^\s*(?:<!--(?!-?>)[\s\S]*?--!?>\s*)*(?:<!doctype[^>]*>)?/i;
+
+/**
+ * Puts `trusted` before all of the page's own markup, wherever its <head> is or whether it has one. The parser
+ * opens the document's head for it; the page's own <html> attributes are kept, its <head> tag is ignored, and
+ * what it put in its head still goes there. Nothing of the page's is searched for, so markup that looks like a
+ * <head> inside a comment, a script or an attribute can't take the policy's place.
+ */
+function withPolicy(html: string, trusted: string): string {
+  const at = LEAD.exec(html)![0].length;
+  return `${html.slice(0, at)}${trusted}${html.slice(at)}`;
 }
 
+/** The artboard document: the CSP first, then the runtime, then the design's own page. */
 export function buildSrcdoc(html: string): string {
-  return withHead(html, `<meta http-equiv="Content-Security-Policy" content="${DESIGN_CSP}"><script>${escapeScript(RUNTIME_SOURCE)}</script>`);
+  return withPolicy(html, `<meta http-equiv="Content-Security-Policy" content="${DESIGN_CSP}"><script>${escapeScript(RUNTIME_SOURCE)}</script>`);
 }
 
 /** A preview of an artboard for the panel: no runtime, no script, and no scrolling. Load it in an iframe with an empty sandbox. */
 export function buildPreviewSrcdoc(html: string): string {
-  return withHead(html, `<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}"><style>html,body{overflow:hidden!important}</style>`);
+  return withPolicy(html, `<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}"><style>html,body{overflow:hidden!important}</style>`);
 }
