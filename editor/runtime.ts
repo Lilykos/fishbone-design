@@ -1162,7 +1162,7 @@ export const RUNTIME_SOURCE = String.raw`(function () {
 
 /**
  * Blocks loading from the network: designs may use inline and data: resources only. It comes before
- * all of the page (see `withPolicy`). It does not stop a page from navigating itself; the overviews say so.
+ * all of the page (see `inShell`). It does not stop a page from navigating itself; the overviews say so.
  */
 export const DESIGN_CSP = [
   "default-src 'none'",
@@ -1193,29 +1193,24 @@ export const PREVIEW_CSP = [
 ].join("; ");
 
 /**
- * What may stay in front of the policy: whitespace, complete comments and a doctype, none of which loads or runs
- * anything. A comment counts only up to where HTML ends it (the first `-->` or `--!>`); `<!-->` and `<!--->`
- * end at once in HTML, so they are not skipped. Keeping the doctype first keeps the page in standards mode.
+ * Every artboard and preview is a document of our own: our doctype (standards mode), <html> and <head>, with
+ * `trusted` (the policy first) as the head's first children. Nothing of the agent's page is searched or
+ * rewritten: its markup follows, and the browser's own HTML parser places it. A second doctype is ignored, the
+ * page's <html> and <body> attributes are kept, its <head> tag is ignored and what it put in its head still goes
+ * there. However the page begins (a quoted doctype, comments, a script, no tags at all), it comes after the policy.
  */
-const LEAD = /^\s*(?:<!--(?!-?>)[\s\S]*?--!?>\s*)*(?:<!doctype[^>]*>)?/i;
-
-/**
- * Puts `trusted` before all of the page's own markup, wherever its <head> is or whether it has one. The parser
- * opens the document's head for it; the page's own <html> attributes are kept, its <head> tag is ignored, and
- * what it put in its head still goes there. Nothing of the page's is searched for, so markup that looks like a
- * <head> inside a comment, a script or an attribute can't take the policy's place.
- */
-function withPolicy(html: string, trusted: string): string {
-  const at = LEAD.exec(html)![0].length;
-  return `${html.slice(0, at)}${trusted}${html.slice(at)}`;
+function inShell(html: string, trusted: string): string {
+  // A byte-order mark would be text in our head, which ends the head early.
+  const page = html.charCodeAt(0) === 0xfeff ? html.slice(1) : html;
+  return `<!DOCTYPE html><html><head>${trusted}${page}`;
 }
 
 /** The artboard document: the CSP first, then the runtime, then the design's own page. */
 export function buildSrcdoc(html: string): string {
-  return withPolicy(html, `<meta http-equiv="Content-Security-Policy" content="${DESIGN_CSP}"><script>${escapeScript(RUNTIME_SOURCE)}</script>`);
+  return inShell(html, `<meta http-equiv="Content-Security-Policy" content="${DESIGN_CSP}"><script>${escapeScript(RUNTIME_SOURCE)}</script>`);
 }
 
 /** A preview of an artboard for the panel: no runtime, no script, and no scrolling. Load it in an iframe with an empty sandbox. */
 export function buildPreviewSrcdoc(html: string): string {
-  return withPolicy(html, `<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}"><style>html,body{overflow:hidden!important}</style>`);
+  return inShell(html, `<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}"><style>html,body{overflow:hidden!important}</style>`);
 }

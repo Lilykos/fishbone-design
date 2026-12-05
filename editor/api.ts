@@ -8,6 +8,7 @@ import type { TweakValues } from "../shared/tweaks";
 import type { ArtboardView, DesignView } from "../shared/views";
 import type { CanvasApi } from "./canvas";
 import { newDesignPrompt } from "../shared/prompts";
+import { t } from "./i18n";
 
 export type Requester = (name: string, input: unknown) => Promise<any>;
 
@@ -34,8 +35,6 @@ export function cancelled(): Error {
 }
 
 export interface ApiHooks {
-  /** The design the canvas shows, for messages to the agent. */
-  currentSlug(): string | null;
   /**
    * Shows the person the exact request and lets them pick (or start) the agent; resolves true once
    * it was sent, false when they cancelled. Without it, requests go straight to dc.send.
@@ -43,8 +42,8 @@ export interface ApiHooks {
   confirm?(request: SendRequest, onConfirm?: () => void): Promise<boolean>;
   /** Where a new design would go ("New Claude in <workspace>"), by the same agent choice as the send sheet. */
   target?(): Promise<string | null>;
-  /** The agents a request could go to, as the send sheet lists them (for the Send button's menu). */
-  agents?(): Promise<{ rows: AgentRow[]; preferred: string | null; nativePicker?: boolean }>;
+  /** The agents a request about `slug` could go to, as the send sheet lists them (for the Send button's menu). */
+  agents?(slug: string | null): Promise<{ rows: AgentRow[]; preferred: string | null; nativePicker?: boolean }>;
   /** Saves a file the person exported. */
   saveFile?(fileName: string, bytes: Uint8Array): Promise<void>;
   pickZip?(): Promise<Blob | null>;
@@ -52,32 +51,36 @@ export interface ApiHooks {
 
 const PARALLEL_PAGES = 3;
 
+/** Thrown when a chunked read could not get one whole transfer within its tries (see `readChunks`). */
+export const TRANSFER_CHANGED = "[transfer_changed] The file changed while it was loading";
+
 /**
- * Reads a chunked answer. When the pieces carry a `version` and it changes mid-read (the file was
- * written meanwhile, or another load re-rendered it), the read starts over, so pieces of two
- * versions are never joined.
+ * Reads a chunked answer as one transfer (re-review C6). The first piece names the snapshot it was cut from
+ * (`transfer`, or `version` from an older worker); every later piece asks for that one. A piece from another
+ * snapshot (it changed or the worker no longer has it) starts the read over; after `attempts` tries, or on a
+ * piece that is not the end and does not move on, the read fails. Pieces of two snapshots are never joined
+ * and a read that did not reach `done` is never returned.
  */
-export async function readChunks<T extends { chunk: string; offset: number; done: boolean; version?: string }>(
-  fetch: (offset: number) => Promise<T>,
+export async function readChunks<T extends { chunk: string; offset: number; done: boolean; version?: string; transfer?: string }>(
+  fetch: (offset: number, transfer: string | undefined) => Promise<T>,
   attempts = 4,
 ): Promise<{ text: string; last: T }> {
-  for (let attempt = 1; ; attempt++) {
+  for (let attempt = 1; attempt <= attempts; attempt++) {
     let offset = 0;
     const parts: string[] = [];
-    let first: string | undefined;
-    let mixed = false;
+    let name: string | undefined;
     for (;;) {
-      const part = await fetch(offset);
-      if (offset === 0) first = part.version;
-      else if (part.version !== first) mixed = true;
+      const part = await fetch(offset, offset === 0 ? undefined : name);
+      const named = part.transfer ?? part.version;
+      if (offset === 0) name = named;
+      else if (named !== name) break;
       parts.push(part.chunk);
-      if (part.done || mixed) {
-        if (!mixed || attempt >= attempts) return { text: parts.join(""), last: part };
-        break;
-      }
+      if (part.done) return { text: parts.join(""), last: part };
+      if (part.offset <= offset) throw new Error(TRANSFER_CHANGED);
       offset = part.offset;
     }
   }
+  throw new Error(TRANSFER_CHANGED);
 }
 
 async function inBatches<T, R>(items: readonly T[], size: number, fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -101,10 +104,32 @@ function base64ToBytes(base64: string): Uint8Array {
   return bytes;
 }
 
-export function createApi(ws: string, request: Requester, hooks: ApiHooks = { currentSlug: () => null }): CanvasApi {
+/** The pages the editor keeps between loads, in characters: a few designs' worth of the biggest pages (S4). */
+export const PAGE_CACHE_CHARS = 128 * 1024 * 1024;
+
+export function createApi(ws: string, request: Requester, hooks: ApiHooks = {}, options: { pageCacheChars?: number } = {}): CanvasApi {
   const call = (name: string, input: Record<string, unknown> = {}) => request(name, { ws, ...input });
-  /** Each board's page as it last came whole, by its version: a page whose version has not changed is not fetched again. */
+  const budget = options.pageCacheChars ?? PAGE_CACHE_CHARS;
+  /**
+   * Each board's page as it last came whole, by its version: a page whose version has not changed is not
+   * fetched again. Oldest used first out, so what is kept stays within `budget`.
+   */
   const pages = new Map<string, { version: string; html: string }>();
+  let kept = 0;
+  const forgetPage = (key: string) => {
+    const page = pages.get(key);
+    if (page) kept -= page.html.length;
+    pages.delete(key);
+  };
+  const keepPage = (key: string, page: { version: string; html: string }) => {
+    forgetPage(key);
+    for (const oldest of pages.keys()) {
+      if (kept + page.html.length <= budget) break;
+      forgetPage(oldest);
+    }
+    pages.set(key, page);
+    kept += page.html.length;
+  };
 
   async function deliver(request: SendRequest, onConfirm?: () => void): Promise<void> {
     if (hooks.confirm) {
@@ -112,11 +137,20 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = { cu
       return;
     }
     onConfirm?.();
-    await call("dc.send", { ...(request.slug ? { slug: request.slug } : {}), kind: request.kind, text: request.text });
+    await call("dc.send", {
+      ...(request.slug ? { slug: request.slug } : {}),
+      kind: request.kind,
+      text: request.text,
+      ...(request.terminalId ? { terminalId: request.terminalId } : {}),
+    });
   }
 
-  async function sendToAgent(text: string, kind: RequestKind = "comments", onConfirm?: () => void, summary?: string, terminalId?: string, facts?: Array<[string, string]>): Promise<void> {
-    await deliver({ text, kind, slug: kind === "new" ? null : hooks.currentSlug(), ...(summary ? { summary } : {}), ...(terminalId ? { terminalId } : {}), ...(facts?.length ? { facts } : {}) }, onConfirm);
+  /**
+   * The request names its own design, agent and facts: the caller captures them before any await, so
+   * a design opened while the request waits never becomes its owner (re-review N1).
+   */
+  async function sendToAgent(request: SendRequest, onConfirm?: () => void): Promise<void> {
+    await deliver(request.kind === "new" ? { ...request, slug: null } : request, onConfirm);
   }
 
   return {
@@ -128,7 +162,7 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = { cu
       return { label: row ? workspaceLabel(row.project, row.name) : null, designs: home.designs.filter((design) => design.ws === ws) };
     },
     async cover(slug) {
-      const { text, last } = await readChunks((offset) => call("dc.cover", { slug, offset }));
+      const { text, last } = await readChunks((offset, transfer) => call("dc.cover", { slug, offset, ...(transfer ? { transfer } : {}) }));
       return text && last.width ? { text, width: last.width } : null;
     },
     async getDesign(slug) {
@@ -136,15 +170,26 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = { cu
       const artboards = await inBatches(meta.artboards, PARALLEL_PAGES, async (board): Promise<ArtboardView> => {
         const key = `${slug}\0${board.id}`;
         const known = pages.get(key);
-        if (known && known.version === board.version) return { ...board, html: known.html };
-        const { text, last } = await readChunks((offset) => call("dc.artboard", { slug, artboardId: board.id, offset }));
+        if (known && known.version === board.version) {
+          keepPage(key, known);
+          return { ...board, html: known.html };
+        }
+        let read: { text: string; last: { error: string | null; version: string; source: string } };
+        try {
+          read = await readChunks((offset, transfer) => call("dc.artboard", { slug, artboardId: board.id, offset, ...(transfer ? { transfer } : {}) }));
+        } catch (error) {
+          // A page that kept changing while it loaded shows as one that could not load; the next change loads it again.
+          if (error instanceof Error && error.message === TRANSFER_CHANGED) return { ...board, html: null, error: t("pageChanging") };
+          throw error;
+        }
+        const { text, last } = read;
         const html = last.error ? null : text;
-        if (html !== null) pages.set(key, { version: last.version, html });
+        if (html !== null) keepPage(key, { version: last.version, html });
         return { ...board, html, error: last.error, version: last.version, source: last.source };
       });
       // Pages of artboards this design no longer has are dropped; other designs' pages stay.
       const live = new Set(meta.artboards.map((board) => `${slug}\0${board.id}`));
-      for (const key of pages.keys()) if (key.startsWith(`${slug}\0`) && !live.has(key)) pages.delete(key);
+      for (const key of [...pages.keys()]) if (key.startsWith(`${slug}\0`) && !live.has(key)) forgetPage(key);
       return { ...meta, artboards };
     },
     getDesignVersion: async (slug) => (await call("dc.version", { slug })).version,
@@ -168,7 +213,7 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = { cu
       await call("dc.moveArtboard", { slug, artboardId, position });
     },
     sendToAgent,
-    sendAgents: () => (hooks.agents ? hooks.agents() : Promise.resolve(null)),
+    sendAgents: (slug) => (hooks.agents ? hooks.agents(slug) : Promise.resolve(null)),
     sendTarget: () => (hooks.target ? hooks.target() : Promise.resolve(null)),
     async openManifest(slug) {
       await call("dc.openManifest", { slug });
@@ -182,7 +227,7 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = { cu
     },
     deleteDesign: async (slug) => (await call("dc.trash", { slug })).trashedTo,
     async exportDesign(slug) {
-      const { text, last } = await readChunks((offset) => call("dc.export", { slug, offset }));
+      const { text, last } = await readChunks((offset, transfer) => call("dc.export", { slug, offset, ...(transfer ? { transfer } : {}) }));
       if (hooks.saveFile) await hooks.saveFile(last.fileName, base64ToBytes(text));
       return { fileName: last.fileName, base64: text };
     },

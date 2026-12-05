@@ -3,7 +3,8 @@ import { type Anchor, type Comment, type CommentStatus, DESIGN_DIR, type DesignK
 import { applyTweaksPrompt, commentsPrompt, fixDesignPrompt, tweaksPrompt } from "../shared/prompts";
 import { holdModal } from "./modal";
 import { commentsSummary, pickedName, sheetModel } from "./send-sheet";
-import type { AgentRow, HomeDesign, RequestKind } from "../shared/protocol";
+import type { AgentRow, HomeDesign } from "../shared/protocol";
+import type { SendRequest } from "./api";
 import { short } from "../panel/home-dom";
 import { stateOfRow } from "../panel/home-lines";
 import type { CommentRound, CommentRounds, DesignState, WorkspaceStatus } from "../shared/inbox";
@@ -29,7 +30,7 @@ import {
   type TweakValues,
   usesVariable,
 } from "../shared/tweaks";
-import { describeDesignError, describeFailure } from "./errors";
+import { describeDesignError, describeFailure, describePageError } from "./errors";
 import { fileToBase64 } from "./files";
 import { claudeMark, icon, type IconName, PLUGIN_ICON_SVG } from "./icons";
 import {
@@ -101,10 +102,13 @@ export interface CanvasApi {
   saveTweaks(slug: string, values: TweakValues): Promise<{ values: TweakValues; versions: Record<string, string> }>;
   /** Pins an artboard on the canvas, or with null returns it to the automatic layout. */
   moveArtboard(slug: string, artboardId: string, position: { x: number; y: number } | null): Promise<void>;
-  /** Sends a message to the design's agent (Orca: a request file and one line in its terminal). */
-  sendToAgent(text: string, kind?: RequestKind, onConfirm?: () => void, summary?: string, terminalId?: string, facts?: Array<[string, string]>): Promise<void>;
-  /** The agents the Send button's menu offers (the send sheet's own list); null where the host cannot say. */
-  sendAgents?(): Promise<{ rows: AgentRow[]; preferred: string | null; nativePicker?: boolean } | null>;
+  /**
+   * Sends a message to the agent of the design the request names (Orca: a request file and one line in
+   * its terminal). The request carries its design, agent and facts, captured before anything is awaited.
+   */
+  sendToAgent(request: SendRequest, onConfirm?: () => void): Promise<void>;
+  /** The agents the Send button's menu offers for `slug` (the send sheet's own list); null where the host cannot say. */
+  sendAgents?(slug: string | null): Promise<{ rows: AgentRow[]; preferred: string | null; nativePicker?: boolean } | null>;
   /** Where a new design would go, for the New design card; null when it is not known. */
   sendTarget?(): Promise<string | null>;
   /** Opens the design's design.json in an editor tab; absent where the host cannot. */
@@ -1306,7 +1310,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       board.idle?.remove();
       board.idle = null;
       board.ready = false;
-      const error = el("div", "dc-board-error", board.view.error ?? t("pageMissing"));
+      const error = el("div", "dc-board-error", board.view.error ? describePageError(board.view.error) : t("pageMissing"));
       board.error = error;
       board.wrap.append(error);
       markLoad(board);
@@ -1671,6 +1675,15 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
    * oldest first. The cards are the live comments (the rounds only say how they were grouped), so a
    * status that changed since the rounds were read shows at once.
    */
+  /** A warning card for a design file that can't be read, saying what to do (C9). */
+  function storageCallout(message: string): HTMLElement {
+    const card = el("section", "dc-group dc-callout dc-warning dc-storage-error");
+    const row = el("div", "dc-side-empty", message);
+    row.insertAdjacentHTML("afterbegin", icon("alert"));
+    card.append(row);
+    return card;
+  }
+
   /** One card of the thread: a title row (icon, name, a count or a note), optional fact labels, then its comments. */
   function threadCard(
     mark: IconName,
@@ -1793,8 +1806,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       const same = [...sideList.querySelectorAll<HTMLElement>(".dc-item")].find((node) => node.dataset.comment === focused);
       (same?.querySelector<HTMLElement>(`.${refocus.split(" ")[0]}`) ?? null)?.focus({ preventScroll: true });
     }
+    if (design?.manifest && design.commentsError) sideList.prepend(storageCallout(t("commentsUnreadable")));
     if (shown === 0 && design && !design.manifest) sideList.append(el("div", "dc-side-empty", t("sideUnreadable")));
-    else if (shown === 0 && design?.manifest) sideList.append(el("div", "dc-side-empty", t(mode === "comment" ? "noCommentsYetComment" : "noCommentsYet")));
+    else if (shown === 0 && design?.manifest && !design.commentsError) sideList.append(el("div", "dc-side-empty", t(mode === "comment" ? "noCommentsYetComment" : "noCommentsYet")));
     const count = pending().length;
     const running = agentStatus === "running" || agentStatus === "initializing";
     const name = agentName();
@@ -1832,13 +1846,15 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** Reads whether the Send button must say it will ask for an agent; the label follows once it is known. */
   async function refreshAgentChoice(): Promise<void> {
+    const asked = slug;
     let found: Awaited<ReturnType<NonNullable<typeof api.sendAgents>>> = null;
     try {
-      found = (await api.sendAgents?.()) ?? null;
+      found = (await api.sendAgents?.(asked)) ?? null;
     } catch {
       // Without the list the label keeps the agent's name.
     }
-    if (destroyed) return;
+    // Another design opened meanwhile asks for its own list.
+    if (destroyed || slug !== asked) return;
     const nextPick = found?.nativePicker === true;
     const nextSheet = found ? sheetModel(found.rows, found.preferred).selected !== null : false;
     if (nextPick === pickFirst && nextSheet === sheetPicks) return;
@@ -2182,28 +2198,33 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   async function sendComments(): Promise<void> {
     const batch = pending();
-    // The batch belongs to this design even when another is shown before delivery ends.
+    // Everything the request says is fixed here, before anything is awaited: the batch, its design, the
+    // agent picked for it and the sheet's facts stay this design's even when another is shown meanwhile.
     const owner = slug;
     const manifest = design?.manifest ?? null;
     if (!owner || batch.length === 0 || sending) return;
+    let target = chosenAgent;
+    const facts = sendFacts(batch);
+    const text = commentsPrompt(owner, manifest, batch);
+    const summary = commentsSummary(manifest, batch, (anchor) => elementName(t, anchor));
     sending = true;
     sendConfirmed = false;
     renderSide();
     try {
-      if (chosenAgent) {
-        const found = await api.sendAgents?.().catch(() => null);
-        if (found) dropGoneAgent(sheetModel(found.rows, found.preferred));
+      if (target) {
+        const found = await api.sendAgents?.(owner).catch(() => null);
+        if (found) {
+          const model = sheetModel(found.rows, found.preferred);
+          if (!model.options.some((option) => option.terminalId === target)) target = null;
+          if (slug === owner) dropGoneAgent(model);
+        }
       }
       await api.sendToAgent(
-        commentsPrompt(owner, manifest, batch),
-        "comments",
+        { text, kind: "comments", slug: owner, summary, ...(target ? { terminalId: target } : {}), facts },
         () => {
           sendConfirmed = true;
           renderSide();
         },
-        commentsSummary(manifest, batch, (anchor) => elementName(t, anchor)),
-        chosenAgent ?? undefined,
-        sendFacts(batch),
       );
       await api.markSent(owner, batch.map((comment) => comment.id));
       const sentIds = new Set(batch.map((comment) => comment.id));
@@ -2810,7 +2831,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const empty = tweaks.length === 0;
     placeChildren(tweakActions, [changed || empty ? applyButton : suggestButton]);
     placeChildren(tweakQuiet, changed ? [resetButton, suggestButton] : empty ? [suggestButton] : []);
-    applyButton.disabled = !changed;
+    applyButton.disabled = !changed || Boolean(design?.tweaksError);
+    resetButton.disabled = Boolean(design?.tweaksError);
     suggestButton.classList.toggle("dc-primary", !changed && !empty);
     suggestButton.classList.toggle("dc-ghost", changed || empty);
     suggestButton.disabled = !slug || !design?.manifest;
@@ -2828,7 +2850,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   /** Rebuilds the panel when the tweaks or their values changed; a control being dragged is left alone. */
   function renderTweaks(force = false): void {
     const tweaks = declaredTweaks();
-    const signature = JSON.stringify([tweaks, tweakValues]);
+    const signature = JSON.stringify([tweaks, tweakValues, design?.tweaksError ?? null]);
     // A control being dragged is left alone until it is let go.
     if (tweakDragging && !force) {
       renderTweakButtons();
@@ -2839,8 +2861,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       const scrollTop = tweakList.scrollTop;
       tweakList.innerHTML = "";
       tweakRows.clear();
-      if (tweaks.length === 0) tweakList.append(el("div", "dc-side-empty", t("tweaksEmpty")));
-      for (const tweak of tweaks) tweakList.append(tweakRow(tweak));
+      // Controls would show the defaults as if they were the saved values, and a change would overwrite the file (C9).
+      if (design?.tweaksError) tweakList.append(storageCallout(t("tweaksUnreadable")));
+      else if (tweaks.length === 0) tweakList.append(el("div", "dc-side-empty", t("tweaksEmpty")));
+      else for (const tweak of tweaks) tweakList.append(tweakRow(tweak));
       renderUses();
       tweakList.scrollTop = scrollTop;
     }
@@ -2918,11 +2942,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   function setTweak(tweak: Tweak, value: TweakValue): TweakValue | null {
+    if (design?.tweaksError) return null;
     const checked = checkValue(tweak, value);
     if (checked === null) return null;
     tweakValues = { ...tweakValues, [tweak.id]: checked };
     // The panel shows this value already; don't rebuild it under the pointer.
-    tweaksRendered = JSON.stringify([declaredTweaks(), tweakValues]);
+    tweaksRendered = JSON.stringify([declaredTweaks(), tweakValues, design?.tweaksError ?? null]);
     sendTweaks();
     renderTweakButtons();
     if (tweakSave) clearTimeout(tweakSave.timer);
@@ -3011,10 +3036,14 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   /** The page's CSS is the agent's, so writing values into the design is the agent's job. */
   async function applyTweaks(): Promise<void> {
     if (!slug || !design?.manifest || !Object.keys(prune(declaredTweaks(), tweakValues)).length) return;
+    // The request is this design's even if another is opened while the values are saved.
+    const owner = slug;
+    const manifest = design.manifest;
+    const values = { ...tweakValues };
     applyButton.disabled = true;
     try {
       await persistTweaks();
-      await api.sendToAgent(applyTweaksPrompt(slug, design.manifest, tweakValues), "apply-tweaks");
+      await api.sendToAgent({ text: applyTweaksPrompt(owner, manifest, values), kind: "apply-tweaks", slug: owner });
       toast(t("tweaksApplying"));
     } catch (error) {
       fail(error);
@@ -3027,7 +3056,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (!slug) return;
     suggestButton.disabled = true;
     try {
-      await api.sendToAgent(tweaksPrompt(slug, design?.manifest ?? null), "tweaks");
+      await api.sendToAgent({ text: tweaksPrompt(slug, design?.manifest ?? null), kind: "tweaks", slug });
       toast(t("tweaksAsked"));
     } catch (error) {
       fail(error);
@@ -3049,6 +3078,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     for (const { node } of headings) node.remove();
     headings = [];
     closePopover();
+  }
+
+  /** What the canvas says about a comments.json or tweaks.json that can't be read, with what to do; null when both read. */
+  function storageNotice(view: DesignView): string | null {
+    const parts = [view.commentsError ? t("commentsUnreadable") : "", view.tweaksError ? t("tweaksUnreadable") : ""].filter(Boolean);
+    return parts.length ? parts.join(" ") : null;
   }
 
   function showBanner(message: string | null): void {
@@ -3118,7 +3153,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   async function askToFix(reason: string): Promise<void> {
     if (!slug) return;
     try {
-      await api.sendToAgent(fixDesignPrompt(slug, reason), "fix");
+      await api.sendToAgent({ text: fixDesignPrompt(slug, reason), kind: "fix", slug });
     } catch (error) {
       fail(error);
     }
@@ -3695,13 +3730,14 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   /** The agents the send sheet would list, so the person can pick one before pressing Send. */
   async function toggleSendMenu(): Promise<void> {
     if (popup?.anchor === sendCaret) return closePopup();
+    const asked = slug;
     let found: { rows: AgentRow[]; preferred: string | null } | null = null;
     try {
-      found = (await api.sendAgents?.()) ?? null;
+      found = (await api.sendAgents?.(asked)) ?? null;
     } catch {
       // The list is a convenience: the sheet still asks.
     }
-    if (destroyed || popup?.anchor === sendCaret) return;
+    if (destroyed || popup?.anchor === sendCaret || slug !== asked) return;
     const model = found ? sheetModel(found.rows, found.preferred) : null;
     dropGoneAgent(model);
     // Nothing picked by hand: the check sits where the sheet would start, the agent that drew the design (or the only one), and on "Choose in the next step" when no agent qualifies.
@@ -4271,18 +4307,22 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       const next = await api.getDesign(wanted);
       if (destroyed || slug !== wanted) return;
       design = next;
-      if (design && design.slug === next.slug) noteResolutions(comments, next.comments);
-      comments = next.comments;
+      // A comments.json or tweaks.json that can't be read is not "no comments" or the defaults: what was last
+      // read of this design stays (switching designs empties both), and the notice says why (C9).
+      if (!next.commentsError) {
+        if (design && design.slug === next.slug) noteResolutions(comments, next.comments);
+        comments = next.comments;
+      }
       noteOpened(wanted, next);
       if (finishTimer) summarizeFinish();
       else maybeFinished();
       // Values the user is still changing win over the saved ones.
-      if (!savingTweaks(wanted)) tweakValues = next.tweakValues;
+      if (!savingTweaks(wanted) && !next.tweaksError) tweakValues = next.tweakValues;
       // A design that can't be read replaces the canvas with an empty state; the poll brings the
       // canvas back by itself once the file is fixed.
       if (next.manifest) {
         showUnreadable(null);
-        showBanner(null);
+        showBanner(storageNotice(next));
         syncBoards(next);
       } else {
         showBanner(null);

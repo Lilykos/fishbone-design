@@ -3,6 +3,7 @@
 // short tag in brackets, such as "[no_agent] …". The tag picks the wording here and is never shown;
 // without a known tag the message is shown as the worker wrote it, which reads on its own.
 import { t } from "./i18n";
+import { MAX_INLINED_BYTES, MAX_INLINED_FILES, MAX_PAGE_SOURCE, megabytes, type PageBudgetTag } from "../shared/page-budget";
 
 const TAG = /^\[([a-z_]+)\]\s*/;
 
@@ -20,6 +21,8 @@ export function friendlyError(code: string | undefined, message: string): string
     case "agent_launch":
       // The worker's sentence says what failed; the editor adds what to do next.
       return t("errLaunch", { reason: detail ? `${detail} ` : "" });
+    case "transfer_changed":
+      return t("errTransferChanged");
     case "agent_not_ready":
     case "input_not_accepted":
       // The worker's message is already a full, self-explanatory sentence.
@@ -30,6 +33,22 @@ export function friendlyError(code: string | undefined, message: string): string
   const limit = /Too big: expected .*?<=\s*(\d+)/.exec(detail);
   if (limit) return t("errTooLong", { max: limit[1]!.replace(/\B(?=(\d{3})+(?!\d))/g, " ") });
   return detail || t("errGeneric");
+}
+
+/**
+ * A page's error as its board shows it. The worker tags a page over its rendering budget
+ * (worker/inline.ts PageBudgetError) and names the limit; any other error reads on its own.
+ */
+export function describePageError(raw: string): string {
+  switch (TAG.exec(raw.trim())?.[1] as PageBudgetTag | undefined) {
+    case "page_source_too_big":
+      return t("pageSourceTooBig", { max: megabytes(MAX_PAGE_SOURCE) });
+    case "page_assets_too_big":
+      return t("pageAssetsTooBig", { max: megabytes(MAX_INLINED_BYTES) });
+    case "page_too_many_files":
+      return t("pageTooManyFiles", { max: String(MAX_INLINED_FILES) });
+  }
+  return raw;
 }
 
 /** The friendly sentence for a thrown value, whatever its shape. */

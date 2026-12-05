@@ -2,10 +2,32 @@
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { resolveInside } from "./paths";
+import { MAX_INLINED_BYTES, MAX_INLINED_FILES, MAX_PAGE_CHARS, MAX_PAGE_SOURCE, megabytes, type PageBudgetTag } from "../shared/page-budget";
+
+export { MAX_INLINED_BYTES, MAX_INLINED_FILES, MAX_PAGE_CHARS, MAX_PAGE_SOURCE };
 
 /** An asset bigger than this keeps its URL, which the canvas then blocks. */
 export const MAX_ASSET_BYTES = 8 * 1024 * 1024;
 const MAX_IMPORT_DEPTH = 4;
+
+/*
+ * One page's rendering work, bounded as a whole (re-review S4), on top of the per-file MAX_ASSET_BYTES:
+ * - its own HTML is at most MAX_PAGE_SOURCE characters;
+ * - the files it inlines add up to at most MAX_INLINED_BYTES, counting every copy (an image used 300 times
+ *   counts 300 times, as it is in the page 300 times) and the CSS that imports bring in;
+ * - it refers to local files (images, stylesheets, imports, url()s) at most MAX_INLINED_FILES times.
+ * Each file is read once however often it is used. So a page is at most about MAX_PAGE_CHARS characters
+ * (base64 makes files a third bigger), which the worker's caches are sized for (worker/handlers.ts).
+ * The numbers are in shared/page-budget.ts.
+ * Past a limit the page is not shown; its error says which limit, and the canvas words it.
+ */
+/** A page over one of the limits above. The tag in brackets picks the canvas's wording (editor/errors.ts). */
+export class PageBudgetError extends Error {
+  constructor(readonly tag: PageBudgetTag, detail: string) {
+    super(`[${tag}] ${detail}`);
+  }
+}
+
 
 const MIME: Record<string, string> = {
   ".png": "image/png",
@@ -83,29 +105,58 @@ function escapeAttribute(value: string): string {
  * can reach nothing. Only files inside `allowedRoot` are read; anything else keeps its URL.
  */
 export async function inlineHtml(html: string, htmlFile: string, allowedRoot: string): Promise<InlineResult> {
+  const name = path.basename(htmlFile);
+  if (html.length > MAX_PAGE_SOURCE) throw new PageBudgetError("page_source_too_big", `${name} is over ${megabytes(MAX_PAGE_SOURCE)} of HTML`);
   const files = new Set<string>();
+  /** Each file is read (and encoded) once, however often the page uses it. */
+  const reads = new Map<string, Promise<Buffer | null>>();
+  const encoded = new Map<string, string>();
+  let references = 0;
+  let inlined = 0;
 
   async function load(fromDir: string, reference: string): Promise<{ file: string; bytes: Buffer } | null> {
     if (!isLocalReference(reference)) return null;
+    if (++references > MAX_INLINED_FILES) throw new PageBudgetError("page_too_many_files", `${name} refers to files more than ${MAX_INLINED_FILES} times`);
     const relative = decodeURI(stripQuery(reference));
+    let file: string;
     try {
-      const file = await resolveInside(allowedRoot, fromDir, relative);
-      files.add(file);
-      const info = await stat(file);
-      if (!info.isFile() || info.size > MAX_ASSET_BYTES) return null;
-      return { file, bytes: await readFile(file) };
+      file = await resolveInside(allowedRoot, fromDir, relative);
     } catch (error) {
       // A missing file inside the root is still tracked, so the page reloads once it appears (tweaks.css).
       if ((error as NodeJS.ErrnoException).code === "ENOENT") files.add(path.resolve(fromDir, relative));
       return null;
     }
+    files.add(file);
+    let read = reads.get(file);
+    if (!read) {
+      read = (async () => {
+        try {
+          const info = await stat(file);
+          if (!info.isFile() || info.size > MAX_ASSET_BYTES) return null;
+          return await readFile(file);
+        } catch {
+          return null;
+        }
+      })();
+      reads.set(file, read);
+    }
+    const bytes = await read;
+    if (!bytes) return null;
+    inlined += bytes.length;
+    if (inlined > MAX_INLINED_BYTES) throw new PageBudgetError("page_assets_too_big", `the files ${name} uses add up to over ${megabytes(MAX_INLINED_BYTES)}`);
+    return { file, bytes };
   }
 
   async function dataUrl(fromDir: string, reference: string): Promise<string | null> {
     const loaded = await load(fromDir, reference);
     if (!loaded) return null;
-    const mime = MIME[path.extname(loaded.file).toLowerCase()] ?? "application/octet-stream";
-    return `data:${mime};base64,${loaded.bytes.toString("base64")}`;
+    let url = encoded.get(loaded.file);
+    if (url === undefined) {
+      const mime = MIME[path.extname(loaded.file).toLowerCase()] ?? "application/octet-stream";
+      url = `data:${mime};base64,${loaded.bytes.toString("base64")}`;
+      encoded.set(loaded.file, url);
+    }
+    return url;
   }
 
   async function inlineCss(css: string, fromDir: string, depth: number): Promise<string> {
@@ -185,5 +236,7 @@ export async function inlineHtml(html: string, htmlFile: string, allowedRoot: st
     return ` style=${quote}${css.replace(new RegExp(quote, "g"), quote === '"' ? "&quot;" : "&#39;")}${quote}`;
   });
 
+  // The limits above already keep a page within this; it guards what they do not foresee.
+  if (out.length > MAX_PAGE_CHARS) throw new PageBudgetError("page_assets_too_big", `the files ${name} uses add up to over ${megabytes(MAX_INLINED_BYTES)}`);
   return { html: out, files: [...files] };
 }

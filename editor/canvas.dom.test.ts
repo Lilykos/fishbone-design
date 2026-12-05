@@ -297,7 +297,7 @@ test('leaving Comment mode keeps a popover that holds a draft; Cancel and Close 
 /** Routes the canvas's sends through the real send sheet, as main.ts does, with one agent running. */
 function withSheet(c: Mounted, onSend: () => Promise<void> = async () => {}) {
   const sheetTexts: string[] = []
-  c.fake.api.sendToAgent = async (text, kind, onConfirm, summary) => {
+  c.fake.api.sendToAgent = async ({ text, kind, summary }, onConfirm) => {
     sheetTexts.push(text)
     const sent = await openSendSheet({
       host: c.root,
@@ -512,6 +512,22 @@ test('a workspace whose project has the same name shows that name once (R13)', a
   c.handle.startNew()
   await c.settle(20)
   assert.equal(c.$('[data-testid="design-canvas-target"]')!.textContent, 'New Claude in design · orca')
+})
+
+test('S4: a page over the rendering budget shows on its board what happened and what to do', async () => {
+  const c = await mount()
+  const cases: Array<[string, string]> = [
+    ['[page_assets_too_big] the files pricing.html uses add up to over 24 MB', "Couldn't show this page: the images, fonts and styles it uses add up to over 24 MB. Ask the agent to use smaller files, or fewer copies of them."],
+    ['[page_source_too_big] pricing.html is over 8 MB of HTML', "Couldn't show this page: its HTML is over 8 MB. Ask the agent to make it smaller, or split it into more artboards."],
+    ['[page_too_many_files] pricing.html refers to files more than 2000 times', "Couldn't show this page: it uses files more than 2000 times. Ask the agent to use fewer images and stylesheet imports."],
+  ]
+  for (const [error, shown] of cases) {
+    c.fake.state.artboards = [c.fake.state.artboards[0]!, { ...c.fake.state.artboards[1]!, html: null, error, version: `v-${error.length}` }]
+    c.fake.state.version++
+    c.handle.refresh(['landing'], true)
+    await c.settle(20)
+    assert.equal(c.$('[data-board="pricing"] .dc-board-error')!.textContent, shown)
+  }
 })
 
 test('an artboard whose page cannot be read shows the reason on the board', async () => {
@@ -1080,7 +1096,7 @@ test('Export: a Save As the person cancels says nothing, one that saved says Exp
   const files = { async saveAs() { return { status: answer } } }
   // The real api and the real save step; only the worker's answer and Orca's dialog are stand-ins.
   const request = async (name: string) => (name === 'dc.export' ? { chunk: btoa('zip'), offset: 3, done: true, fileName: 'landing.zip' } : {})
-  c.fake.api.exportDesign = createApi('w1', request as never, { currentSlug: () => 'landing', saveFile: (name, bytes) => saveZip(files, name, bytes) }).exportDesign
+  c.fake.api.exportDesign = createApi('w1', request as never, { saveFile: (name, bytes) => saveZip(files, name, bytes) }).exportDesign
   const exportIt = async () => {
     click(c.byName('More'))
     click(c.$$('.dc-popup .dc-menu-pick').find((b) => b.textContent!.trim() === 'Export')!)

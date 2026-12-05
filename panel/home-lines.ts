@@ -33,6 +33,12 @@ export function workingLine(slug: string, drawing: DrawingProgress | null): Line
   return { dot: null, spin: true, text: t("panelLineWorking") };
 }
 
+/** What the panel says about a design file that can't be read, and what to do (C9); null when there is none to show. */
+export function storageLine(design: HomeDesign): string | null {
+  if (!design.storageError || design.state.state === "working") return null;
+  return t(design.storageError.file === "comments.json" ? "panelCommentsUnreadable" : "panelTweaksUnreadable");
+}
+
 /** A reason as a sentence: capital first, full stop last. */
 export const sentence = (text: string): string => (text ? text.charAt(0).toUpperCase() + text.slice(1) + (/[.?!]$/.test(text) ? "" : ".") : text);
 
@@ -47,6 +53,10 @@ export type RowMark = "rest" | "review" | "unsent" | "working" | "error";
 /** A design's state as the row shows it: the mark in the 16px column, and the pill on line 2 (none for a design at rest). */
 export function stateOfRow(design: HomeDesign, drawing: DrawingProgress | null): { mark: RowMark; pill: StatePill | null } {
   if (design.error) return { mark: "error", pill: { text: t("panelState_unreadable"), tone: "danger" } };
+  // A comments.json or tweaks.json that can't be read (C9); a design its agent is writing is left to it.
+  if (design.storageError && design.state.state !== "working") {
+    return { mark: "error", pill: { text: t(design.storageError.file === "comments.json" ? "panelState_commentsUnreadable" : "panelState_tweaksUnreadable"), tone: "danger" } };
+  }
   const { state, reasons } = design.state;
   if (state === "working") {
     const mine = drawing && drawing.slug === design.slug ? drawing : null;

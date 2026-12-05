@@ -1,4 +1,5 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import { randomBytes } from 'node:crypto'
 import { existsSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { makeRoot, workspaces } from '../tests/helpers.ts'
@@ -43,8 +44,10 @@ test('artboard chunks reassemble a 2 MiB page', async () => {
   const worker = await boot(root)
   let offset = 0
   let joined = ''
+  let transfer: string | undefined
   for (;;) {
-    const part = await worker.request('dc.artboard', { ws: 'w1', slug: 'minimal', artboardId: 'a', offset })
+    const part = await worker.request('dc.artboard', { ws: 'w1', slug: 'minimal', artboardId: 'a', offset, ...(transfer ? { transfer } : {}) })
+    transfer = part.transfer
     assert.ok(JSON.stringify(part).length < 1024 * 1024)
     joined += part.chunk
     offset = part.offset
@@ -203,5 +206,71 @@ test('dc.openManifest opens design.json, and refuses a design folder that links 
   assert.equal((host.callsOf('editor.open') as any[])[0].path, 'fishbone-design/minimal/design.json')
   await assert.rejects(worker.request('dc.openManifest', { ws: 'w1', slug: 'linked' }), (e: any) => e.code === 'invalid_params')
   assert.equal(host.callsOf('editor.open').length, 1)
+  await worker.deactivate()
+})
+
+/** Reads a chunked answer piece by piece, as one load: `first` is its offset-0 piece, already read. */
+async function readRest(worker: Awaited<ReturnType<typeof boot>>, name: string, input: Record<string, unknown>, first: any): Promise<string> {
+  let joined = first.chunk
+  let part = first
+  while (!part.done) {
+    part = await worker.request(name as never, { ...input, offset: part.offset, ...(first.transfer ? { transfer: first.transfer } : {}) } as never)
+    joined += part.chunk
+  }
+  return joined
+}
+
+/** Fills the minimal design's page with ~2 MB of incompressible text, so it travels in several pieces. */
+async function bigPage(root: string, fill: number): Promise<string> {
+  const bytes = randomBytes(1_500_000)
+  const page = `<!doctype html><html><body><p data-dc-id="p">${fill}</p><pre>${bytes.toString('base64')}</pre></body></html>`
+  const file = path.join(root, 'fishbone-design/minimal/a.html')
+  writeFileSync(file, page)
+  return (await inlineHtml(page, file, path.join(root, 'fishbone-design'))).html
+}
+
+test('C6: two loads of a page that changes between them each get one whole version, never pieces of both', async () => {
+  const root = makeRoot(['minimal'])
+  const oldPage = await bigPage(root, 1)
+  const worker = await boot(root)
+  const input = { ws: 'w1', slug: 'minimal', artboardId: 'a' }
+  const firstA = await worker.request('dc.artboard', { ...input, offset: 0 })
+  assert.equal(firstA.done, false)
+  const newPage = await bigPage(root, 2)
+  const firstB = await worker.request('dc.artboard', { ...input, offset: 0 })
+  const a = await readRest(worker, 'dc.artboard', input, firstA)
+  const b = await readRest(worker, 'dc.artboard', input, firstB)
+  assert.ok(a === oldPage || a === newPage ? true : false, `load A is one whole page (${a.length} chars, starts ${JSON.stringify(a.slice(0, 50))})`)
+  assert.equal(a, oldPage, 'load A keeps the version it started on')
+  assert.equal(b, newPage)
+  await worker.deactivate()
+})
+
+test('C6: two exports of one design at once each get their own whole zip', async () => {
+  const root = makeRoot(['minimal'])
+  await bigPage(root, 1)
+  const worker = await boot(root)
+  const input = { ws: 'w1', slug: 'minimal' }
+  const firstA = await worker.request('dc.export', { ...input, offset: 0 })
+  assert.equal(firstA.done, false)
+  await bigPage(root, 2)
+  const firstB = await worker.request('dc.export', { ...input, offset: 0 })
+  const a = await readRest(worker, 'dc.export', input, firstA)
+  const b = await readRest(worker, 'dc.export', input, firstB)
+  const { readZip } = await import('./zip.ts')
+  const page = (base64: string) => readZip(Buffer.from(base64, 'base64')).find((entry) => entry.name.endsWith('a.html'))!.data.toString('utf8')
+  assert.match(page(a), /data-dc-id="p">1</, 'export A holds the page as it was when A began')
+  assert.match(page(b), /data-dc-id="p">2</)
+  await worker.deactivate()
+})
+
+test('C6: a piece asked for by a transfer the worker no longer has says so, rather than serving another render', async () => {
+  const root = makeRoot(['minimal'])
+  await bigPage(root, 1)
+  const worker = await boot(root)
+  const part = await worker.request('dc.artboard', { ws: 'w1', slug: 'minimal', artboardId: 'a', offset: 262_144, transfer: 'gone' } as never)
+  assert.equal(part.chunk, '')
+  assert.equal(part.done, false)
+  assert.notEqual(part.transfer, 'gone', 'the reader sees a different transfer and starts over')
   await worker.deactivate()
 })
