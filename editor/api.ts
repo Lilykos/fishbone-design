@@ -34,8 +34,6 @@ export function cancelled(): Error {
 }
 
 export interface ApiHooks {
-  /** The design the canvas shows, for messages to the agent. */
-  currentSlug(): string | null;
   /**
    * Shows the person the exact request and lets them pick (or start) the agent; resolves true once
    * it was sent, false when they cancelled. Without it, requests go straight to dc.send.
@@ -43,8 +41,8 @@ export interface ApiHooks {
   confirm?(request: SendRequest, onConfirm?: () => void): Promise<boolean>;
   /** Where a new design would go ("New Claude in <workspace>"), by the same agent choice as the send sheet. */
   target?(): Promise<string | null>;
-  /** The agents a request could go to, as the send sheet lists them (for the Send button's menu). */
-  agents?(): Promise<{ rows: AgentRow[]; preferred: string | null; nativePicker?: boolean }>;
+  /** The agents a request about `slug` could go to, as the send sheet lists them (for the Send button's menu). */
+  agents?(slug: string | null): Promise<{ rows: AgentRow[]; preferred: string | null; nativePicker?: boolean }>;
   /** Saves a file the person exported. */
   saveFile?(fileName: string, bytes: Uint8Array): Promise<void>;
   pickZip?(): Promise<Blob | null>;
@@ -101,7 +99,7 @@ function base64ToBytes(base64: string): Uint8Array {
   return bytes;
 }
 
-export function createApi(ws: string, request: Requester, hooks: ApiHooks = { currentSlug: () => null }): CanvasApi {
+export function createApi(ws: string, request: Requester, hooks: ApiHooks = {}): CanvasApi {
   const call = (name: string, input: Record<string, unknown> = {}) => request(name, { ws, ...input });
   /** Each board's page as it last came whole, by its version: a page whose version has not changed is not fetched again. */
   const pages = new Map<string, { version: string; html: string }>();
@@ -112,11 +110,20 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = { cu
       return;
     }
     onConfirm?.();
-    await call("dc.send", { ...(request.slug ? { slug: request.slug } : {}), kind: request.kind, text: request.text });
+    await call("dc.send", {
+      ...(request.slug ? { slug: request.slug } : {}),
+      kind: request.kind,
+      text: request.text,
+      ...(request.terminalId ? { terminalId: request.terminalId } : {}),
+    });
   }
 
-  async function sendToAgent(text: string, kind: RequestKind = "comments", onConfirm?: () => void, summary?: string, terminalId?: string, facts?: Array<[string, string]>): Promise<void> {
-    await deliver({ text, kind, slug: kind === "new" ? null : hooks.currentSlug(), ...(summary ? { summary } : {}), ...(terminalId ? { terminalId } : {}), ...(facts?.length ? { facts } : {}) }, onConfirm);
+  /**
+   * The request names its own design, agent and facts: the caller captures them before any await, so
+   * a design opened while the request waits never becomes its owner (re-review N1).
+   */
+  async function sendToAgent(request: SendRequest, onConfirm?: () => void): Promise<void> {
+    await deliver(request.kind === "new" ? { ...request, slug: null } : request, onConfirm);
   }
 
   return {
@@ -168,7 +175,7 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = { cu
       await call("dc.moveArtboard", { slug, artboardId, position });
     },
     sendToAgent,
-    sendAgents: () => (hooks.agents ? hooks.agents() : Promise.resolve(null)),
+    sendAgents: (slug) => (hooks.agents ? hooks.agents(slug) : Promise.resolve(null)),
     sendTarget: () => (hooks.target ? hooks.target() : Promise.resolve(null)),
     async openManifest(slug) {
       await call("dc.openManifest", { slug });

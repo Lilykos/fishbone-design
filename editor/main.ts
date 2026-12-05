@@ -97,7 +97,6 @@ async function boot(): Promise<void> {
   const side = await orca.storage.get(`side:${ws}`).catch(() => null);
   const settings = await readSettings(orca);
   const api = createApi(ws, request, {
-    currentSlug: () => currentSlug,
     async target() {
       const { rows, workspaceName, nativePicker } = (await request("dc.agents", { ws })) as {
         rows: AgentRow[];
@@ -107,8 +106,8 @@ async function boot(): Promise<void> {
       const defaultAgent = nativePicker ? "ask" : (await readSettings(orca)).defaultAgent;
       return newDesignTarget(rows, workspaceName ?? null, defaultAgent);
     },
-    async agents() {
-      const { rows, preferred, nativePicker } = (await request("dc.agents", { ws, ...(currentSlug ? { slug: currentSlug } : {}) })) as {
+    async agents(slug) {
+      const { rows, preferred, nativePicker } = (await request("dc.agents", { ws, ...(slug ? { slug } : {}) })) as {
         rows: AgentRow[];
         preferred: string | null;
         nativePicker?: boolean;

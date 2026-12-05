@@ -3,7 +3,7 @@
 // write sent with the wrong slug would land. The fake API can hold a call to answer it late.
 import { Window } from 'happy-dom'
 import { assert, afterEach, test } from 'orca/testing'
-import { cancelled } from './api.ts'
+import { cancelled, createApi } from './api.ts'
 import { openSendSheet } from './send-sheet.ts'
 import type { DesignView } from '../shared/views.ts'
 import { fromPage, makeComment, mountFake, press, type Mounted, unmount } from './test-dom.ts'
@@ -139,7 +139,7 @@ test('C1: a tweak save still in flight for the old design does not keep the new 
 test('C1: a send that is delivered after the switch marks the first design\'s comments sent, not the second\'s', async () => {
   const c = await mountTwo()
   let deliver!: () => void
-  c.fake.api.sendToAgent = async (text, kind, onConfirm, summary) => {
+  c.fake.api.sendToAgent = async ({ text, kind, summary }, onConfirm) => {
     const sent = await openSendSheet({
       host: c.root, text, kind, ...(onConfirm ? { onConfirm } : {}), ...(summary ? { summary } : {}),
       rows: [{ terminalId: 't1', title: 'Claude', agent: 'claude', state: 'waiting', sessionId: 's1' }],
@@ -176,4 +176,51 @@ test('C1: a comment added just before the switch is not listed on the new design
   await c.settle(20)
   assert.deepEqual(slugsOf(c, 'addComment'), ['landing'])
   assert.deepEqual(c.$$('.dc-item .dc-item-body').map((n) => n.textContent), ['Other comment'])
+})
+
+test('N1: Send on one design while the agent list is still loading delivers that design, to its chosen agent, after another is opened', async () => {
+  const c = await mountTwo()
+  // The real send API (editor/api.ts), as main.ts builds it: the shown design is whatever the canvas last reported.
+  const sent: Array<Record<string, unknown>> = []
+  // While held, every agent-list request waits until released.
+  let held: Array<() => void> | null = null
+  const rows = [
+    { terminalId: 't1', title: 'Claude', agent: 'claude' as const, state: 'waiting' as const, sessionId: 's1' },
+    { terminalId: 't2', title: 'Reviewer', agent: 'claude' as const, state: 'working' as const, sessionId: 's2' },
+  ]
+  const asked: Array<string | null | undefined> = []
+  const real = createApi('w1', async (name, input) => {
+    if (name === 'dc.send') return void sent.push(input as Record<string, unknown>)
+    throw new Error(`unexpected ${name}`)
+  }, {
+    agents: async (slug) => {
+      asked.push(slug)
+      if (held) await new Promise<void>((resolve) => held!.push(resolve))
+      return { rows, preferred: null }
+    },
+  })
+  c.fake.api.sendToAgent = real.sendToAgent
+  c.fake.api.sendAgents = real.sendAgents
+  // Pick the second agent beside Send.
+  ;(c.$('[data-testid="design-canvas-send-menu"]') as HTMLButtonElement).click()
+  await c.settle(20)
+  ;(c.$$('.dc-popup .dc-menu-pick').find((b) => b.textContent!.includes('#t2')) as HTMLButtonElement).click()
+  // From here the agent list waits: Send is pressed on landing, then other is opened.
+  held = []
+  const before = asked.length
+  ;(c.$('[data-testid="design-canvas-send"]') as HTMLButtonElement).click()
+  await c.settle()
+  assert.equal(asked[before], 'landing', 'Send asks for the agents of the design it sends')
+  c.handle.select('other')
+  await c.settle(20)
+  const waiting = held
+  held = null
+  for (const release of waiting) release()
+  await c.settle(20)
+  assert.equal(sent.length, 1, 'one request went out')
+  assert.equal(sent[0]!.slug, 'landing', 'the worker is told the design the comments belong to')
+  assert.equal(sent[0]!.kind, 'comments')
+  assert.equal(sent[0]!.terminalId, 't2', 'to the agent picked on landing')
+  assert.match(String(sent[0]!.text), /landing/)
+  assert.deepEqual(c.fake.called('markSent').map((call) => call.args), [['landing', ['c-test1']]])
 })

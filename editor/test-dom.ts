@@ -275,7 +275,7 @@ export function makeFake(overrides: Partial<FakeState> = {}): Fake {
       return { values, versions: {} }
     },
     moveArtboard: async (...args) => record('moveArtboard', ...args),
-    sendToAgent: async (text, kind, onConfirm, summary, terminalId) => (onConfirm?.(), record('sendToAgent', text, kind, summary, terminalId)),
+    sendToAgent: async ({ text, kind, summary, terminalId, slug }, onConfirm) => (onConfirm?.(), record('sendToAgent', text, kind, summary, terminalId, slug)),
     sendAgents: async () => ({
       rows: [
         { terminalId: 't1', title: 'Claude', agent: 'claude', state: 'waiting', sessionId: 's1' },

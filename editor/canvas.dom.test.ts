@@ -296,7 +296,7 @@ test('leaving Comment mode keeps a popover that holds a draft; Cancel and Close 
 /** Routes the canvas's sends through the real send sheet, as main.ts does, with one agent running. */
 function withSheet(c: Mounted, onSend: () => Promise<void> = async () => {}) {
   const sheetTexts: string[] = []
-  c.fake.api.sendToAgent = async (text, kind, onConfirm, summary) => {
+  c.fake.api.sendToAgent = async ({ text, kind, summary }, onConfirm) => {
     sheetTexts.push(text)
     const sent = await openSendSheet({
       host: c.root,
