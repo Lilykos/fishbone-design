@@ -3,7 +3,8 @@
 import path from "node:path";
 import type { OrcaWorkerApi } from "orca/worker";
 import { CANVAS_ENTRY } from "../shared/design";
-import { designRoot, migrateCanvas } from "./paths";
+import { designRoot } from "./paths";
+import { migrateOnOpen } from "./migrate";
 import { openPanel, pluginRoot } from "./open-panel";
 import * as store from "./store";
 import { resolveWorkspace, type HostCaller } from "./workspace";
@@ -20,7 +21,7 @@ async function focused(host: HostCaller): Promise<string> {
 export async function openCanvas(host: HostCaller, workspaceId: string): Promise<void> {
   const { root, cwd } = await resolveWorkspace(host, workspaceId);
   // An explicit open: the one place (with New design and opening the entry) a canvas under an older name moves.
-  await migrateCanvas(root, cwd);
+  await migrateOnOpen(host, workspaceId, root, cwd);
   await store.initCanvas(root);
   const entry = path.relative(cwd, path.join(designRoot(root), CANVAS_ENTRY)).split(path.sep).join("/");
   await host.call("editor.open", { workspaceId, path: entry });

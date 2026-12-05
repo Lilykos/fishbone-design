@@ -8,7 +8,8 @@ import { CLI_FILE, DESIGN_DIR, REQUESTS_DIR } from "../shared/design";
 import type { AgentRow, LaunchChoice, LaunchResult, RequestKind } from "../shared/protocol";
 import * as store from "./store";
 import { watchRoot } from "./watch";
-import { designRoot, migrateCanvas } from "./paths";
+import { designRoot } from "./paths";
+import { migrateOnOpen } from "./migrate";
 import type { HostCaller } from "./workspace";
 import { markCreate } from "../shared/prompts";
 import { clearWork, dropCreated, noteBrief, noteRun, noteWork } from "./focus";
@@ -392,8 +393,8 @@ export async function start(
     host,
     input,
     async () => {
-      // New design: a canvas under an older name moves first (see migrateCanvas).
-      await migrateCanvas(input.root, input.cwd ?? input.root);
+      // New design: a canvas under an older name moves first, when that is safe (see migrateOnOpen).
+      await migrateOnOpen(host, input.workspaceId, input.root, input.cwd ?? input.root);
       await store.initCanvas(input.root);
       return prepare({ root: input.root, cwd: input.cwd ?? input.root }, null, "new", input.text, now, requestId);
     },
@@ -494,6 +495,11 @@ function trackCreation(host: HostCaller, creation: Creation): void {
     if (waiting.size === 0 && creating.get(creation.workspaceId) === waiting) creating.delete(creation.workspaceId);
   }
   trackers.add(finish);
+}
+
+/** Whether a new-design request in the workspace still waits for its design. */
+export function awaitingDesign(workspaceId: string): boolean {
+  return (creating.get(workspaceId)?.size ?? 0) > 0;
 }
 
 /** Stops waiting for new designs (the worker is stopping). */

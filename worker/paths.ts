@@ -60,12 +60,25 @@ export function olderCanvas(workspaceRoot: string): { folder: string; designs: n
   return null;
 }
 
-/** What migrateCanvas did with a canvas under an older name: moved it, or why it left it where it is. */
-export type Migration =
-  | { moved: true; from: string }
-  | { moved: false; kept?: string; reason?: "workspace-is-canvas" | "name-taken" | "not-only-canvas" | "rename-failed" };
+/** Why migrateCanvas left a canvas under an older name where it is. */
+export type KeptReason =
+  | "workspace-is-canvas"
+  | "name-taken"
+  | "not-only-canvas"
+  | "rename-failed"
+  /** An agent that may write to it is in the middle of a turn. */
+  | "agent-working"
+  /** A request sent from it is not finished: comments sent and not resolved, or a brief awaiting its design. */
+  | "request-outstanding"
+  /** Another Orca workspace is opened at it, or inside it. */
+  | "open-elsewhere"
+  /** Orca could not say whether an agent uses it. */
+  | "use-unknown";
 
-/** Whether an older design/ folder holds nothing but what the canvas put there, so it can move whole. */
+/** What migrateCanvas did with a canvas under an older name: moved it, or why it left it where it is. */
+export type Migration = { moved: true; from: string } | { moved: false; kept?: string; reason?: KeptReason };
+
+/** Whether an older canvas folder holds nothing but what the canvas put there, so it can move whole. */
 async function onlyCanvasMaterial(folder: string): Promise<boolean> {
   for (const entry of await readdir(folder, { withFileTypes: true })) {
     const full = path.join(folder, entry.name);
@@ -84,19 +97,26 @@ async function onlyCanvasMaterial(folder: string): Promise<boolean> {
 
 /**
  * Renames a canvas still under an older name to fishbone-design/. Only for an explicit open or create
- * (Open canvas, opening its canvas.design.json, New design), never from a lookup. orcanvas/ was only
- * ever ours, so it moves whole; design/ moves whole only when it holds nothing but canvas material, and
- * is otherwise used where it is. Nothing moves when the workspace is the canvas folder itself (`cwd`,
- * the workspace's own folder, is not `workspaceRoot`) or when fishbone-design/ already exists.
+ * (Open canvas, opening its canvas.design.json, New design), never from a lookup, and only when that is
+ * safe for both names (review N6): the folder holds nothing but canvas material, the workspace is not
+ * the canvas folder itself (`cwd`, the workspace's own folder, is not `workspaceRoot`), fishbone-design/
+ * doesn't exist, and `inUse` (worker/migrate.ts: agents, requests, other workspaces) finds nothing using
+ * it. Otherwise the canvas is used where it is.
  */
-export async function migrateCanvas(workspaceRoot: string, cwd: string): Promise<Migration> {
+export async function migrateCanvas(
+  workspaceRoot: string,
+  cwd: string,
+  inUse: (folder: string) => Promise<KeptReason | null> = async () => null,
+): Promise<Migration> {
   const found = designRoot(workspaceRoot);
   const name = path.basename(found);
   const current = path.join(workspaceRoot, DESIGN_DIR);
   if (found === current || !(LEGACY_DESIGN_DIRS as readonly string[]).includes(name)) return { moved: false };
   if (path.resolve(cwd) !== path.resolve(workspaceRoot)) return { moved: false, kept: name, reason: "workspace-is-canvas" };
   if (lstatSync(current, { throwIfNoEntry: false })) return { moved: false, kept: name, reason: "name-taken" };
-  if (name === "design" && !(await onlyCanvasMaterial(found).catch(() => false))) return { moved: false, kept: name, reason: "not-only-canvas" };
+  if (!(await onlyCanvasMaterial(found).catch(() => false))) return { moved: false, kept: name, reason: "not-only-canvas" };
+  const busy = await inUse(found).catch((): KeptReason => "use-unknown");
+  if (busy) return { moved: false, kept: name, reason: busy };
   try {
     await rename(found, current);
     return { moved: true, from: name };
@@ -109,7 +129,7 @@ export function designDir(workspaceRoot: string, slug: string): string {
   return path.join(designRoot(workspaceRoot), slug);
 }
 
-function within(base: string, target: string): boolean {
+export function within(base: string, target: string): boolean {
   const relative = path.relative(base, target);
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
