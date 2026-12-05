@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { commentsPrompt, newDesignPrompt } from '../shared/prompts.ts'
 import { addComment, deleteComment, initCanvas } from './store.ts'
 import * as main from './index.ts'
-import { launch, pickTarget, pointerLine, start, typing, writeRequest } from './agents.ts'
+import { launch, pickTarget, pointerLine, send, start, typing, writeRequest } from './agents.ts'
 import { resetWorkspaceCache } from './workspace.ts'
 import type { AgentRow } from '../shared/protocol.ts'
 
@@ -39,7 +39,13 @@ test('writeRequest keeps the text exactly and returns a workspace-relative path'
 
 async function boot(root: string, results: Record<string, unknown>) {
   resetWorkspaceCache()
-  const host = mockHost({ results: { ...workspaces({ w1: root }), 'terminal.sendText': { accepted: true }, ...results } })
+  // Unless a test says otherwise, the workspace is the focused one: Orca lists the agents' terminals as its own.
+  const inFront = () => {
+    const answer = results['agents.list']
+    const agents = ((typeof answer === 'function' ? answer() : answer) as { agents?: AgentRow[] } | undefined)?.agents ?? []
+    return { workspaceId: 'w1', branch: 'main', displayName: 'x', terminals: agents.map((agent) => ({ id: agent.terminalId })) }
+  }
+  const host = mockHost({ results: { ...workspaces({ w1: root }), 'workspace.readContext': inFront, 'terminal.sendText': { accepted: true }, ...results } })
   return { host, worker: await mountWorker(main, { host }) }
 }
 
@@ -224,7 +230,7 @@ test('in a workspace opened at fishbone-design/, the pointer and CLI are relativ
   const root = makeRoot(['minimal'])
   writeFileSync(path.join(root, 'fishbone-design/canvas.design.json'), '{"version":1,"id":"x"}')
   resetWorkspaceCache()
-  const host = mockHost({ results: { ...workspaces({ wd: path.join(root, 'fishbone-design') }), 'terminal.sendText': { accepted: true }, 'agents.list': listed([row({ terminalId: 'T' })]) } })
+  const host = mockHost({ results: { ...workspaces({ wd: path.join(root, 'fishbone-design') }), 'workspace.readContext': { workspaceId: 'wd', branch: 'main', displayName: 'x', terminals: [{ id: 'T' }] }, 'terminal.sendText': { accepted: true }, 'agents.list': listed([row({ terminalId: 'T' })]) } })
   const worker = await mountWorker(main, { host })
   const out = await worker.request('dc.send', { ws: 'wd', slug: 'minimal', kind: 'comments', text: 'Then run: node fishbone-design/.canvas/dc.mjs resolve minimal 1 "<what you changed>"' })
   const typed = (host.callsOf('terminal.sendText') as any[])[0].text
@@ -537,6 +543,101 @@ test('a line that Orca refuses does not hold up the next one for that terminal',
   assert.deepEqual(outcomes.map((outcome) => outcome.status).sort(), ['fulfilled', 'rejected'])
   assert.equal(calls, 2)
   await worker.deactivate()
+})
+
+// ---- Send reaches an agent in another workspace (RR2-4; Orca 1.4.287 types only into the focused workspace) ----
+
+/** A host where terminal `term-9` is in a workspace that is in front only once terminal.focus has run (when it works). */
+function awayHost(options: { focusWorks?: boolean; focusAnswer?: boolean; infront?: boolean } = {}) {
+  let infront = options.infront === true
+  const order: string[] = []
+  const results = {
+    'agents.list': listed([row({ terminalId: 'term-9' })]),
+    'workspace.readContext': () => ({ workspaceId: 'w1', branch: 'main', displayName: 'x', terminals: infront ? [{ id: 'term-9' }] : [{ id: 'elsewhere' }] }),
+    'terminal.focus': () => {
+      order.push('focus')
+      if (options.focusWorks !== false) infront = true
+      return { focused: options.focusAnswer ?? options.focusWorks !== false }
+    },
+    'terminal.sendText': () => {
+      order.push('sendText')
+      // As Orca 1.4.287 does for a terminal outside the focused workspace.
+      if (!infront) throw hostError('invalid_request', 'terminal is outside the active worktree')
+      return { accepted: true }
+    },
+  }
+  return { results, order }
+}
+const notInFront = (e: any) => e.code === 'action_failed' && /\[workspace_not_focused\]/.test(e.message) && /\.requests\//.test(e.message)
+const quickFocus = () => { typing.focusWait = { stepMs: 1, maxMs: 30 } }
+
+test('RR2-4: a send to an agent in an unfocused workspace brings that workspace to the front first, then types once', async () => {
+  quickFocus()
+  try {
+    const root = makeRoot(['minimal'])
+    const { results, order } = awayHost()
+    const { worker } = await boot(root, results)
+    const out = await worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'Fix it' })
+    assert.equal(out.terminalId, 'term-9')
+    assert.deepEqual(order, ['focus', 'sendText'])
+    await worker.deactivate()
+  } finally { restoreTyping() }
+})
+
+test('RR2-4: a send to an agent in the focused workspace does not switch anything', async () => {
+  const root = makeRoot(['minimal'])
+  const { results, order } = awayHost({ infront: true })
+  const { worker } = await boot(root, results)
+  await worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'Fix it' })
+  assert.deepEqual(order, ['sendText'])
+  await worker.deactivate()
+})
+
+for (const [name, options] of [
+  ['Orca does not switch (focused: false)', { focusWorks: false, focusAnswer: false }],
+  ['the workspace never shows as focused before the wait ends', { focusWorks: false, focusAnswer: true }],
+] as const) {
+  test(`RR2-4: when ${name}, the send says so, types nothing, and keeps the request`, async () => {
+    quickFocus()
+    try {
+      const root = makeRoot(['minimal'])
+      const { results, order } = awayHost(options)
+      const { worker } = await boot(root, results)
+      await assert.rejects(worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'Fix it' }), notInFront)
+      assert.ok(!order.includes('sendText'), 'nothing was typed into a workspace that is not in front')
+      assert.equal(requestsIn(root).length, 1, 'the request file is kept')
+      await worker.deactivate()
+    } finally { restoreTyping() }
+  })
+}
+
+test('RR2-4: on a host with no terminal.focus the text is still tried once, and Orca\'s refusal is reported, never success', async () => {
+  const root = makeRoot(['minimal'])
+  const { results, order } = awayHost()
+  const host = {
+    has: () => false,
+    async call(method: string, params?: unknown): Promise<unknown> {
+      const answer = (results as Record<string, unknown>)[method]
+      if (answer === undefined) throw new Error('unexpected ' + method)
+      return typeof answer === 'function' ? answer(params) : answer
+    },
+  }
+  await assert.rejects(send(host, { workspaceId: 'w1', root, slug: 'minimal', kind: 'comments', text: 'Fix it' }), (e: any) => /\[input_not_accepted\]/.test(e.message))
+  assert.deepEqual(order, ['sendText'])
+})
+
+test('RR2-4: a launched agent that Orca will not bring to the front is reported blocked too', async () => {
+  quickFocus()
+  refusedFast()
+  try {
+    const root = makeRoot(['minimal'])
+    let launched = false
+    const { results, order } = awayHost({ focusWorks: false })
+    const { worker } = await boot(root, { ...results, 'agents.list': () => listed(launched ? [row({ terminalId: 'term-9' })] : []), 'agent.launch': () => { launched = true; return { terminalId: 'term-9' } } })
+    await assert.rejects(worker.request('dc.launch', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'x', agent: 'claude' }), notInFront)
+    assert.ok(!order.includes('sendText'))
+    await worker.deactivate()
+  } finally { restoreTyping() }
 })
 
 // ---- Which agent created a design (review C8) ----

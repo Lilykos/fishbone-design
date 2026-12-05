@@ -13,6 +13,7 @@ import { migrateOnOpen } from "./migrate";
 import type { HostCaller } from "./workspace";
 import { markCreate } from "../shared/prompts";
 import { clearWork, dropCreated, noteBrief, noteRun, noteWork } from "./focus";
+import { FOCUS_WAIT, focusTerminal, isFocused } from "./front";
 import { isOwned, markOwned, ownedReady } from "./owned";
 
 export type Target = { kind: "one"; row: AgentRow } | { kind: "choose"; rows: AgentRow[] } | { kind: "none" };
@@ -188,7 +189,7 @@ async function resume(host: HostCaller, workspaceId: string, recorded: { agent: 
  * How long a just-started agent's refusals are retried, and how long a terminal is left alone after a
  * line before the next one is typed into it; tests shorten them.
  */
-export const typing = { retryMs: 1_000, waitMs: 20_000, settleMs: 500 };
+export const typing = { retryMs: 1_000, waitMs: 20_000, settleMs: 500, focusWait: FOCUS_WAIT };
 
 /** Per terminal, the end of the last line typed (or being typed) into it. */
 const typingQueue = new Map<string, Promise<void>>();
@@ -220,6 +221,14 @@ function notAccepted(pointer: Pointer): Error {
   );
 }
 
+/** The agent's workspace is not the one in front and Orca would not switch to it; the request is saved. */
+function notInFront(pointer: Pointer): Error {
+  return coded(
+    "action_failed",
+    `[workspace_not_focused] Couldn't reach the agent: its workspace isn't the one in front, and Orca wouldn't switch to it. Open that workspace, then send again. Your request is saved in ${pointer.path}.`,
+  );
+}
+
 /** Host refusals that will not change by waiting: the text is not tried again. */
 const LASTING = new Set(["invalid_request", "invalid_params", "unknown_method", "capability_denied", "not_permitted", "cancelled", "too_large"]);
 
@@ -235,6 +244,11 @@ function deliver(host: HostCaller, terminalId: string, pointer: Pointer, startin
 }
 
 async function typeLine(host: HostCaller, terminalId: string, pointer: Pointer, starting: boolean): Promise<void> {
+  // On Orca 1.4.287 only the focused workspace's terminals take text, so an agent in another workspace is brought to the front
+  // first, as Stop does; when Orca will not, nothing is typed and the send is not reported as delivered.
+  if ((await isFocused(host, terminalId)) === false && host.has?.("terminal.focus") === true && !(await focusTerminal(host, terminalId, typing.focusWait))) {
+    throw notInFront(pointer);
+  }
   const end = Date.now() + (starting ? typing.waitMs : 0);
   for (;;) {
     let lasting = false;

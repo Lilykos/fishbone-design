@@ -450,6 +450,7 @@ const en = {
   "errNoAgent": "No agent is running here. Start one from the Send sheet, or open an agent's terminal in this workspace.",
   "errChooseAgent": "More than one agent is running here. Pick which one should get this.",
   "errTerminalNotAgent": "That terminal isn't running an agent. Pick another one.",
+  "errWorkspaceNotInFront": "Couldn't reach the agent: its workspace isn't the one in front, and Orca wouldn't switch to it. Open that workspace, then send again. Your request is saved.",
   "errLaunch": "{{reason}}Try another agent from the list.",
   "errTooLong": "That's too long: {{max}} characters at most.",
   "errGeneric": "That didn't work. Try again.",

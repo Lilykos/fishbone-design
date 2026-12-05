@@ -24,7 +24,8 @@ async function boot(root: string, options: Boot = {}) {
   const host = mockHost({
     results: {
       ...workspaces({ w1: root }),
-      'workspace.readContext': ctx(options.focused ?? 'w1'),
+      // The agent's terminal is in the focused workspace, so a request typed into it goes straight there.
+      'workspace.readContext': { ...ctx(options.focused ?? 'w1'), terminals: [{ id: 't1' }] },
       'agents.list': { agents: options.agents ?? [] },
       'notifications.show': { shown: true },
       'statusBar.update': {},

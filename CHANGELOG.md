@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Fixes from the second re-review (canvas and worker):**
+  - Keys pressed while the New design dialog is open stay in it: Undo, Redo, tool and zoom keys, Delete and the arrows change nothing in the design behind it, and the Escape that closes it doesn't also leave the tool you were in.
+  - A design's recorded author gets Stop only when it is the one agent working. With another agent working too, nobody can tell whose turn this is, so Stop isn't shown.
+  - Send brings the agent's workspace to the front first when it isn't the one in front (as Stop does). When Orca won't switch, nothing is typed, the request stays saved, and the message says to open that workspace and send again.
 - **Fixes from the independent review (worker and storage):**
   - A request counts as sent only when Orca accepts the line typed into the agent's terminal. When it is refused, the comments stay unsent, the request file stays, and the message says how to hand it over by hand.
   - The worker and the agents' CLI read and write only inside the workspace's canvas folder, also when a design folder, a design.json, a comments.json, .trash or the canvas folder itself is a link that leads out.
