@@ -348,13 +348,15 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     // The design the agent is on right now, else the one its last request or last drawing was about.
     if (drawing) noteWork(ws, drawing.slug, now);
     const focus = drawing?.slug ?? (await workedOn(ws))?.slug ?? null;
-    const banner = bannerFor({ agent, fallbackName: agentDisplayName(drew?.agent), drawing, focus, created: await createdIn(ws, now), designs: designs.map((design) => ({ slug: design.slug, title: design.summary.title, state: design.state, updatedAt: design.updatedAt })) }, t);
-    if (banner.slug) banner.round = (await rounds(root, banner.slug)).rounds.length || null;
     // Stop is for the agent on this design, never the workspace's most urgent agent.
     const target = stopTarget(rows, now, drawing, await followedRun(ws, rows, now), recorded);
+    const run = target ? summarizeAgents([target], now) : drawing ? summarizeAgents(rows.filter((row) => agentStateOf(row, now) === "working"), now) : null;
+    const banner = bannerFor({ agent, run, fallbackName: agentDisplayName(drew?.agent), drawing, focus, created: await createdIn(ws, now), designs: designs.map((design) => ({ slug: design.slug, title: design.summary.title, state: design.state, updatedAt: design.updatedAt })) }, t);
+    if (banner.slug) banner.round = (await rounds(root, banner.slug)).rounds.length || null;
     const status: WorkspaceStatus = {
       ws,
       agent,
+      run,
       drawing,
       counts: {
         designs: designs.length,

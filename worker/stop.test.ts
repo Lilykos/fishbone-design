@@ -379,3 +379,23 @@ test('Stop does not send when the agent\'s workspace never shows as focused befo
   assert.deepEqual(await stopAgent(host, [row('ours')], Date.now(), fail, quick), { stopped: false, blocked: true })
   assert.ok(!calls.includes('terminal.sendText'), 'no Escape into a workspace that is not shown')
 })
+
+test('the status keeps the design run (Claude, drawing, Stop) apart from the workspace\'s attention (Codex needs an answer)', async () => {
+  const { root, worker, setState } = await stopWorker([
+    { terminalId: 'codex', agent: 'codex', state: 'waiting', sessionId: 'sx' },
+    { terminalId: 'claude', agent: 'claude', state: 'done', sessionId: 'sc' },
+  ])
+  await worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'Fix it', terminalId: 'claude' })
+  setState('claude', 'working')
+  writeFileSync(path.join(root, 'fishbone-design/minimal/a.html'), '<h1 data-dc-id="title">Changed by the agent</h1>')
+  const status = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(status.drawing?.slug, 'minimal')
+  assert.equal(status.agent.state, 'needs-answer')
+  assert.equal(status.agent.terminalId, 'codex', 'the workspace summary is still about who needs the person')
+  assert.equal(status.run?.terminalId, 'claude')
+  assert.equal(status.run?.name, 'Claude')
+  assert.equal(status.canStop, true)
+  assert.equal(status.banner.kind, 'needs-answer')
+  assert.equal(status.banner.slug, null, 'Codex\'s question is not about the design Claude draws')
+  await worker.deactivate()
+})

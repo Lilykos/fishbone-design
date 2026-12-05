@@ -6,7 +6,7 @@ import type { HomeDesign, HomeWorkspace, WorkspaceStatus } from "../shared/proto
 import { describeFailure } from "../editor/errors";
 import { t } from "../editor/i18n";
 import { pinColor, readSettings, writeSetting, type SettingKey, type Settings } from "../shared/settings";
-import { bannerKey, renderBanner, titleRow, workingMark } from "./home-banner";
+import { bannerKey, renderBanner, runnerOf, titleRow, workingMark } from "./home-banner";
 import { createComposer } from "./home-composer";
 import { css } from "./home-css";
 import { agentLabel, ago, el, icon } from "./home-dom";
@@ -280,7 +280,7 @@ function settleStarted(status: WorkspaceStatus | null): void {
 function paintBanner(): void {
   const status = statusOf();
   if (started && started.ws === chosenWs) settleStarted(status);
-  const working = status !== null && status.drawing !== null && status.agent.state === "working";
+  const working = status !== null && status.drawing !== null && runnerOf(status)?.state === "working";
   if (started && started.ws === chosenWs && !working) {
     // Kept while the same request is waiting, so the card is not made (and does not enter) again on every status.
     if (bannerHost.firstElementChild instanceof HTMLElement && bannerHost.firstElementChild.dataset.sent === String(started.at)) return;
@@ -635,7 +635,7 @@ orca.plugin.on("dc.workspaces", () => {
 // The agent's state, the drawing in progress and the banner: pushed whenever they change.
 orca.plugin.on("dc.status", ({ ws, status }) => {
   statuses.set(ws, status);
-  if (status.agent.state !== "working") {
+  if (runnerOf(status)?.state !== "working") {
     clearTimeout(stopping.get(ws)?.timer);
     stopping.delete(ws);
   }

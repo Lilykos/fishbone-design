@@ -1119,6 +1119,15 @@ test('the pill follows dc.status: revising with the comments done, then the unse
   assert.equal(pill.textContent, '3 not sent yet')
 })
 
+test('the pill names the agent revising the design, not another agent of the workspace that waits for an answer', async () => {
+  const c = await mount({ comments: [makeComment(1, 'pending', 'a'), makeComment(2, 'pending', 'b'), makeComment(3, 'pending', 'c')] })
+  const pill = c.$('.dc-toolbar .dc-pill:not(.dc-chip)') as HTMLElement
+  const drawing = { slug: 'landing', title: 'Landing page', mode: 'revising', artboards: [], position: 1, total: 2, comments: { done: 1, total: 3 } }
+  const codex = { state: 'needs-answer', agent: 'codex', name: 'Codex', terminalId: 'tx', since: 1 }
+  c.handle.setWorkspaceStatus(status({ drawing, agent: codex, run: { state: 'working', agent: 'claude', name: 'Claude', terminalId: 't', since: 1 } }))
+  assert.equal(pill.textContent, 'Claude is revising · 1 of 3')
+})
+
 test('the pill is empty when idle and clean', async () => {
   const c = await mount({ comments: [] })
   assert.equal((c.$('.dc-toolbar .dc-pill:not(.dc-chip)') as HTMLElement).hidden, true)

@@ -317,3 +317,26 @@ test('when Stop could not bring the agent\'s workspace to the front, the message
   await home.dom.settle()
   assert.equal(banner(home)!.querySelector('.stopfail')!.textContent, "Couldn't stop the agent. Try again", 'any other failure keeps the plain message')
 })
+
+// ---- The design run and the workspace's attention are separate (review U2, re-review N7) ----
+
+test('Claude drawing while an unrelated Codex waits: the Working card names Claude with Stop, and a separate callout says Codex needs an answer', async () => {
+  const home = await panel()
+  home.state.failing = []
+  home.state.stopped = true
+  await home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('done', Date.now()), banner: review }))
+  const codex = { state: 'needs-answer' as const, agent: 'codex', name: 'Codex', terminalId: 'term-2', since: Date.now() - 5000 }
+  await home.pushStatus({
+    ...statusFor('w1', home.state.designs, { agent: codex, drawing: drawing(), canStop: true, banner: { kind: 'needs-answer', tone: 'needs', text: 'Codex needs an answer', short: 'Codex needs an answer', slug: null, round: null } }),
+    run: agent('working', Date.now() - 90_000),
+  })
+  const cards = home.$$('.bannerhost .card')
+  assert.deepEqual(cards.map(kind), ['card working', 'card callout tone warning'])
+  assert.equal(cards[0]!.querySelector('.st .push')!.textContent, 'Claude', 'the drawing is Claude\'s')
+  assert.deepEqual(home.$$('.bannerhost .acts button').map((b) => b.textContent!.trim()), ['Watch on canvas', 'Stop'])
+  assert.equal(cards[1]!.querySelector('.st .push')!.textContent, 'Codex')
+  assert.equal(cards[1]!.querySelector('.say')!.textContent, 'Codex needs an answer')
+  button(home, 'Stop')!.click()
+  await home.dom.settle()
+  assert.deepEqual(home.requests.filter((r) => r.name === 'dc.stop').at(-1), { name: 'dc.stop', input: { ws: 'w1' } })
+})
