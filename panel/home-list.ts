@@ -7,7 +7,7 @@ import { t } from "../editor/i18n";
 import { KIND_LABEL_KEY, START_KINDS, type StartKind } from "../shared/kinds";
 import { workspaceLabel } from "../shared/workspace-label";
 import { ago, counted, el, icon, short } from "./home-dom";
-import { needsLine, sentence, stateOfRow, type RowMark, type StatePill } from "./home-lines";
+import { needsLine, sentence, stateOfRow, storageLine, type RowMark, type StatePill } from "./home-lines";
 import { needsReview } from "./home-headline";
 import { workingMark } from "./home-banner";
 import { dropThumb, makeThumb, unreadableLine, updateThumb, watchSize } from "./home-thumbs";
@@ -250,7 +250,9 @@ export function createList(actions: ListActions, deps: { newButton: HTMLElement 
       // The workspace (when no heading names it) and the age, each on a line of their own, so two designs with one title can be told apart.
       row.line.className = "s";
       if (pill) add(pillNode(pill));
-      const bits = [...(spec.where ? [spec.where] : []), `${ago(design.updatedAt)}${design.openComments ? ` · ${counted("openComments", design.openComments)}` : ""}`];
+      // A count read from a comments.json that failed is no count at all (C9).
+      const count = design.openComments && !design.storageError ? ` · ${counted("openComments", design.openComments)}` : "";
+      const bits = [...(spec.where ? [spec.where] : []), `${ago(design.updatedAt)}${count}`];
       add(fact(bits.join(" · ")));
       row.line.title = bits.join(" · ");
     } else {
@@ -258,7 +260,9 @@ export function createList(actions: ListActions, deps: { newButton: HTMLElement 
       if (pill) add(pillNode(pill));
       const artboards = counted("artboards", design.artboards);
       const kindText = kindName(design);
+      const storage = storageLine(design);
       if (design.error) add(fact(describeDesignError(design.error)));
+      else if (storage) add(fact(storage));
       else if (mark === "working") kindText && add(fact(kindText));
       else if (pill) add(fact(artboards));
       else {
@@ -271,8 +275,9 @@ export function createList(actions: ListActions, deps: { newButton: HTMLElement 
     row.when.hidden = kind === "tile";
     row.when.textContent = kind === "tile" ? "" : short(design.updatedAt);
     row.when.title = ago(design.updatedAt);
-    row.root.title = design.error ?? `${design.workspaceName} · ${design.slug}`;
-    row.open.setAttribute("aria-label", [t("panelOpenAria", { title: design.title }), design.error ? t("designUnreadable") : detail, kind !== "item" && design.openComments ? counted("openComments", design.openComments) : ""].filter(Boolean).join(", "));
+    row.root.title = design.error ?? design.storageError?.detail ?? `${design.workspaceName} · ${design.slug}`;
+    const counts = kind !== "item" && design.openComments && !design.storageError ? counted("openComments", design.openComments) : "";
+    row.open.setAttribute("aria-label", [t("panelOpenAria", { title: design.title }), design.error ? t("designUnreadable") : detail, counts].filter(Boolean).join(", "));
 
     // The actions of a row in Needs you. They are made again only when they change, so a button keeps its focus through a refresh.
     const wanted = spec.actions;
@@ -324,7 +329,8 @@ export function createList(actions: ListActions, deps: { newButton: HTMLElement 
     const hasCurrent = current.length > 0;
 
     // Needs you: every design that waits for the person, newest first as the worker sorted them. A review put off with Later leaves; a design with comments to send stays.
-    const waiting = current.filter((design) => design.state.state === "needs-you");
+    // A design whose comments.json or tweaks.json can't be read waits for the person too (C9).
+    const waiting = current.filter((design) => design.state.state === "needs-you" || storageLine(design) !== null);
     const shown = waiting.filter((design) => !view.later || !needsReview(design) || design.state.reasons.unsent > 0 || design.error);
     const firstReview = shown.find((design) => needsReview(design) && !view.later);
     needs.box.hidden = shown.length === 0;
@@ -333,12 +339,13 @@ export function createList(actions: ListActions, deps: { newButton: HTMLElement 
       shown.map((design): Spec => {
         const review = needsReview(design) && !view.later;
         // A design that can't be read has nothing to send: its reason is the error, and its action is Open.
-        const unreadable = Boolean(design.error);
+        const storage = storageLine(design);
+        const unreadable = Boolean(design.error) || storage !== null;
         return {
           kind: "item",
           design,
           drawing: view.drawing,
-          say: unreadable ? unreadableLine(design.error!) : sentence(needsLine(design.state).text),
+          say: design.error ? unreadableLine(design.error) : storage ?? sentence(needsLine(design.state).text),
           actions: { review: review && !unreadable, send: !unreadable && design.state.reasons.unsent > 0, open: unreadable, later: design === firstReview },
           ...where(design),
         };
