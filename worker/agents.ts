@@ -181,8 +181,33 @@ async function resume(host: HostCaller, workspaceId: string, recorded: { agent: 
   return terminalId;
 }
 
-/** How long a just-started agent's refusals are retried; tests shorten it. */
-export const typing = { retryMs: 1_000, waitMs: 20_000 };
+/**
+ * How long a just-started agent's refusals are retried, and how long a terminal is left alone after a
+ * line before the next one is typed into it; tests shorten them.
+ */
+export const typing = { retryMs: 1_000, waitMs: 20_000, settleMs: 500 };
+
+/** Per terminal, the end of the last line typed (or being typed) into it. */
+const typingQueue = new Map<string, Promise<void>>();
+
+/**
+ * Runs `type` once every earlier line for this terminal is typed and has had a moment to settle, so two
+ * requests sent at once reach the agent as two lines, each with its own Enter. Seen live: typed together,
+ * they arrived as one line ("…do what it asks.Read …").
+ */
+function inTurn<T>(terminalId: string, type: () => Promise<T>): Promise<T> {
+  const previous = typingQueue.get(terminalId) ?? Promise.resolve();
+  const result = previous.then(type);
+  const settled = result.then(
+    () => new Promise<void>((resolve) => setTimeout(resolve, typing.settleMs)),
+    () => undefined,
+  );
+  typingQueue.set(terminalId, settled);
+  void settled.then(() => {
+    if (typingQueue.get(terminalId) === settled) typingQueue.delete(terminalId);
+  });
+  return result;
+}
 
 /** The request is saved even when its pointer can't be typed, so the message names the file to paste. */
 function notAccepted(pointer: Pointer): Error {
@@ -202,7 +227,11 @@ const LASTING = new Set(["invalid_request", "invalid_params", "unknown_method", 
  * { accepted: false }), so those refusals are retried for a while; a running agent gets one try.
  * On a final refusal the request file stays and the error says how to hand it over by hand.
  */
-async function deliver(host: HostCaller, terminalId: string, pointer: Pointer, starting: boolean): Promise<void> {
+function deliver(host: HostCaller, terminalId: string, pointer: Pointer, starting: boolean): Promise<void> {
+  return inTurn(terminalId, () => typeLine(host, terminalId, pointer, starting));
+}
+
+async function typeLine(host: HostCaller, terminalId: string, pointer: Pointer, starting: boolean): Promise<void> {
   const end = Date.now() + (starting ? typing.waitMs : 0);
   for (;;) {
     let lasting = false;

@@ -422,3 +422,47 @@ test('a pin number no request sent still resolves the comment with that number',
   assert.equal(cli(root, ['resolve', 'minimal', '1', 'Done']), 0)
   assert.equal(commentsOf(root).find((c) => c.id === one.id).status, 'resolved')
 })
+
+// ---- Typing into one terminal, one line at a time (live check finding A) ----
+
+test('two requests sent at once to one agent are typed one after the other, each with its own Enter', async () => {
+  const root = makeRoot(['minimal'])
+  // What Orca does with sendText, as the PTY sees it: the text, a moment later its Enter.
+  const pty: string[] = []
+  let typing = 0
+  let overlapped = false
+  const { worker } = await boot(root, {
+    'agents.list': listed([row({ terminalId: 'term-9' })]),
+    'terminal.sendText': async (params: any) => {
+      if (typing++ > 0) overlapped = true
+      pty.push(params.text)
+      await new Promise((resolve) => setTimeout(resolve, 40))
+      if (params.enter) pty.push('<Enter>')
+      typing--
+      return { accepted: true }
+    },
+  })
+  const [a, b] = await Promise.all([
+    worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'First' }),
+    worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'Second' }),
+  ])
+  assert.equal(overlapped, false, 'the second line is not typed while the first is')
+  assert.deepEqual(pty, [pointerLine(a.request), '<Enter>', pointerLine(b.request), '<Enter>'])
+  await worker.deactivate()
+})
+
+test('a line that Orca refuses does not hold up the next one for that terminal', async () => {
+  const root = makeRoot(['minimal'])
+  let calls = 0
+  const { worker } = await boot(root, {
+    'agents.list': listed([row({ terminalId: 'term-9' })]),
+    'terminal.sendText': () => (++calls === 1 ? { accepted: false } : { accepted: true }),
+  })
+  const outcomes = await Promise.allSettled([
+    worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'First' }),
+    worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'Second' }),
+  ])
+  assert.deepEqual(outcomes.map((outcome) => outcome.status).sort(), ['fulfilled', 'rejected'])
+  assert.equal(calls, 2)
+  await worker.deactivate()
+})
