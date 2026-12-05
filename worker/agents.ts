@@ -2,13 +2,13 @@
 // line pointing at it: multi-line text typed into an agent's terminal is unreliable, and the file
 // keeps a record of what was asked.
 import { randomBytes } from "node:crypto";
-import { link, mkdir, rm, writeFile } from "node:fs/promises";
+import { link, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { CLI_FILE, DESIGN_DIR, REQUESTS_DIR } from "../shared/design";
 import type { AgentRow, LaunchChoice, LaunchResult, RequestKind } from "../shared/protocol";
 import * as store from "./store";
 import { watchRoot } from "./watch";
-import { assertInsideDesign, designRoot, migrateCanvas } from "./paths";
+import { designRoot, migrateCanvas } from "./paths";
 import type { HostCaller } from "./workspace";
 import { clearWork, dropCreated, noteBrief, noteRun, noteWork } from "./focus";
 import { isOwned, markOwned, ownedReady } from "./owned";
@@ -45,16 +45,11 @@ function stamp(now: number): string {
 /** Writes the prompt to design/[<slug>/].requests/<stamp>-<kind>.md; returns the workspace-relative path. */
 export async function writeRequest(root: string, slug: string | null, kind: RequestKind, text: string, now = Date.now()): Promise<string> {
   const base = designRoot(root);
-  await mkdir(base, { recursive: true });
-  await assertInsideDesign(root, base);
   const parent = slug ? path.join(base, slug) : base;
-  // The parent is checked before .requests is created, so nothing is made through a link out of design/.
-  await mkdir(parent, { recursive: true });
-  await assertInsideDesign(root, parent);
   const folder = path.join(parent, REQUESTS_DIR);
   const dir = path.relative(root, folder);
-  await mkdir(folder, { recursive: true });
-  await assertInsideDesign(root, folder);
+  // Each folder on the way is checked before it is made, so nothing is made through a link out of the canvas.
+  await store.mkdirInside(root, folder);
   // The request history is a record, not something to commit by default. A .gitignore the person edited stays.
   const ignore = path.join(folder, ".gitignore");
   if (!(await exists(ignore))) await store.writeFileAtomic(ignore, "*\n");

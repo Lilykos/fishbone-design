@@ -3,7 +3,7 @@
 
 // tools/dc.ts
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir as mkdir2, stat as stat3, writeFile as writeFile2 } from "node:fs/promises";
+import { stat as stat3, writeFile as writeFile2 } from "node:fs/promises";
 import path4 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
@@ -9344,6 +9344,22 @@ async function inDesign(root, slug, name) {
   await assertInsideDesign(root, target);
   return target;
 }
+async function mkdirInside(root, dir) {
+  await assertInsideDesign(root, dir);
+  const missing = [];
+  for (let at2 = path3.resolve(dir); !await exists(at2); at2 = path3.dirname(at2)) {
+    missing.unshift(at2);
+    if (path3.dirname(at2) === at2) break;
+  }
+  for (const folder of missing) {
+    await assertInsideDesign(root, path3.dirname(folder));
+    await mkdir(folder).catch((error) => {
+      if (error.code !== "EEXIST") throw error;
+    });
+    await assertInsideDesign(root, folder);
+  }
+  await assertInsideDesign(root, dir);
+}
 var locks = /* @__PURE__ */ new Map();
 function serialize(key, task) {
   const previous = locks.get(key) ?? Promise.resolve();
@@ -9380,8 +9396,7 @@ async function stale(lock, text) {
   }
 }
 async function acquire(root, lock) {
-  await mkdir(path3.dirname(lock), { recursive: true });
-  await assertInsideDesign(root, path3.dirname(lock));
+  await mkdirInside(root, path3.dirname(lock));
   const mine = JSON.stringify({ pid: process.pid, at: Date.now(), id: randomBytes(4).toString("hex") });
   for (; ; ) {
     try {
@@ -9417,8 +9432,7 @@ function withFileLock(root, file, task) {
 }
 async function initCanvas(root) {
   const dir = designRoot(root);
-  await mkdir(dir, { recursive: true });
-  await assertInsideDesign(root, dir);
+  await mkdirInside(root, dir);
   await refreshGuide(root);
   const marker = path3.join(dir, CANVAS_ENTRY);
   try {
@@ -9448,16 +9462,13 @@ async function readOrNull(file) {
 }
 async function writeIfChanged(file, text) {
   if (await readOrNull(file) === text) return;
-  await mkdir(path3.dirname(file), { recursive: true });
   await writeFileAtomic(file, text);
 }
 async function refreshGuide(root) {
   const base2 = designRoot(root);
-  await mkdir(base2, { recursive: true });
-  await assertInsideDesign(root, base2);
+  await mkdirInside(root, base2);
   const canvas = path3.join(base2, ".canvas");
-  await mkdir(canvas, { recursive: true });
-  await assertInsideDesign(root, canvas);
+  await mkdirInside(root, canvas);
   const guide = DESIGN_GUIDE(path3.basename(base2));
   await writeIfChanged(path3.join(canvas, "GUIDE.md"), guide);
   const ignore = path3.join(canvas, ".gitignore");
@@ -9667,6 +9678,14 @@ async function unusedVariables(root, slug, manifest) {
   const views = await Promise.all(manifest.artboards.map((artboard) => renderArtboard(root, slug, artboard)));
   return manifest.tweaks.map((tweak) => tweak.var).filter((name) => !views.some((view) => usesVariable(view.html ?? "", name)));
 }
+async function exists(file) {
+  try {
+    await lstat(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 // tools/dc.ts
 var USAGE = `node ${DESIGN_DIR}/${CLI_FILE} <command>
@@ -9757,7 +9776,7 @@ async function create(root, args) {
   const checked = manifestSchema.safeParse(manifest);
   if (!checked.success) throw invalid(`Invalid design: ${issues(checked.error)}`);
   await initCanvas(root);
-  await mkdir2(dir, { recursive: true });
+  await mkdirInside(root, dir);
   await writeManifest(root, slug, checked.data);
   for (const artboard of checked.data.artboards) {
     await writeFile2(path4.join(dir, artboard.file), placeholderPage(checked.data.title, artboard.title), "utf8");

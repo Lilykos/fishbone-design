@@ -82,6 +82,27 @@ async function inCanvas(root: string, name: string): Promise<string> {
   return target;
 }
 
+/**
+ * Makes `dir` and any missing folder above it, but only inside the canvas folder: each folder is checked
+ * before anything is made in it, so nothing is ever created through a link that leads out (review N5).
+ */
+export async function mkdirInside(root: string, dir: string): Promise<void> {
+  await assertInsideDesign(root, dir);
+  const missing: string[] = [];
+  for (let at = path.resolve(dir); !(await exists(at)); at = path.dirname(at)) {
+    missing.unshift(at);
+    if (path.dirname(at) === at) break;
+  }
+  for (const folder of missing) {
+    await assertInsideDesign(root, path.dirname(folder));
+    await mkdir(folder).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    });
+    await assertInsideDesign(root, folder);
+  }
+  await assertInsideDesign(root, dir);
+}
+
 const locks = new Map<string, Promise<unknown>>();
 
 /** Runs `task` after every earlier task on the same key, in this process. */
@@ -133,8 +154,7 @@ async function stale(lock: string, text: string): Promise<boolean> {
 }
 
 async function acquire(root: string, lock: string): Promise<string> {
-  await mkdir(path.dirname(lock), { recursive: true });
-  await assertInsideDesign(root, path.dirname(lock));
+  await mkdirInside(root, path.dirname(lock));
   const mine = JSON.stringify({ pid: process.pid, at: Date.now(), id: randomBytes(4).toString("hex") });
   for (;;) {
     try {
@@ -189,8 +209,7 @@ export async function isInitialized(root: string): Promise<boolean> {
  */
 export async function initCanvas(root: string): Promise<boolean> {
   const dir = designRoot(root);
-  await mkdir(dir, { recursive: true });
-  await assertInsideDesign(root, dir);
+  await mkdirInside(root, dir);
   await refreshGuide(root);
   const marker = path.join(dir, CANVAS_ENTRY);
   try {
@@ -232,7 +251,6 @@ async function readOrNull(file: string): Promise<string | null> {
 
 export async function writeIfChanged(file: string, text: string): Promise<void> {
   if ((await readOrNull(file)) === text) return;
-  await mkdir(path.dirname(file), { recursive: true });
   await writeFileAtomic(file, text);
 }
 
@@ -243,11 +261,9 @@ export async function writeIfChanged(file: string, text: string): Promise<void> 
  */
 export async function refreshGuide(root: string): Promise<void> {
   const base = designRoot(root);
-  await mkdir(base, { recursive: true });
-  await assertInsideDesign(root, base);
+  await mkdirInside(root, base);
   const canvas = path.join(base, ".canvas");
-  await mkdir(canvas, { recursive: true });
-  await assertInsideDesign(root, canvas);
+  await mkdirInside(root, canvas);
   const guide = DESIGN_GUIDE(path.basename(base));
   await writeIfChanged(path.join(canvas, "GUIDE.md"), guide);
   // Generated files stay out of git status: the CLI bundle is rewritten on every plugin update. A .gitignore
@@ -1042,8 +1058,7 @@ export function trashDesign(root: string, slug: string, now: number): Promise<{ 
     if (!info.isDirectory() && !info.isSymbolicLink()) throw new Error("That design no longer exists.");
     // The design folder moves as it is (a link moves as the link), but only into a .trash inside the canvas folder.
     const trash = await inCanvas(root, TRASH_DIR);
-    await mkdir(trash, { recursive: true });
-    await assertInsideDesign(root, trash);
+    await mkdirInside(root, trash);
     const stamp = new Date(now).toISOString().replace(/\.\d+Z$/, "Z").replace(/[:]/g, "-");
     let target = path.join(trash, `${slug}-${stamp}`);
     for (let n = 2; await exists(target); n++) target = path.join(trash, `${slug}-${stamp}-${n}`);

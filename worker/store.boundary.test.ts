@@ -2,12 +2,13 @@
 // through and whatever links the canvas folder, a design folder or a file in it is (review S1).
 import { assert, test } from 'orca/testing'
 import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { makeRoot } from '../tests/helpers.ts'
 import { PathError } from './paths.ts'
 import * as store from './store.ts'
+import { writeRequest } from './agents.ts'
 
 const anchor = { artboardId: 'a', dcId: 'title', path: 'h1', tag: 'h1', text: 'T', html: '<h1>', rect: { x: 0, y: 0, width: 1, height: 1 } }
 const COMMENTS = JSON.stringify({ version: 1, nextNumber: 2, comments: [{ id: 'c-0001', number: 1, body: 'Outside', status: 'sent', createdAt: 1, anchor }] })
@@ -20,12 +21,12 @@ function outside(): string {
   return dir
 }
 
-/** Every file under `dir` with its text, to show nothing outside changed. */
+/** Every file under `dir` with its text, and every folder, to show nothing outside changed or was made (review N5). */
 function snapshot(dir: string): Record<string, string> {
   const out: Record<string, string> = {}
   for (const name of readdirSync(dir, { recursive: true }) as string[]) {
     const file = path.join(dir, name)
-    try { out[name] = readFileSync(file, 'utf8') } catch { /* a folder */ }
+    out[name] = statSync(file).isDirectory() ? '<folder>' : readFileSync(file, 'utf8')
   }
   return out
 }
@@ -127,5 +128,56 @@ test('the agents’ CLI refuses a design folder that links out of the canvas fol
     }
     assert.equal(code, 2, args.join(' '))
   }
+  assert.deepEqual(snapshot(away), before)
+})
+
+test('a .canvas folder that links out of the canvas folder gets no locks/ folder made in it (review N5)', async () => {
+  const root = makeRoot(['minimal'])
+  const away = realpathSync(mkdtempSync(path.join(tmpdir(), 'dc-dotcanvas-')))
+  writeFileSync(path.join(away, 'GUIDE.md'), 'theirs')
+  symlinkSync(away, path.join(root, 'fishbone-design/.canvas'))
+  const before = snapshot(away)
+  await assert.rejects(store.addComment(root, 'minimal', 'x', anchor, 5), refused)
+  await assert.rejects(store.moveArtboard(root, 'minimal', 'a', { x: 1, y: 2 }), refused)
+  await assert.rejects(store.renameDesign(root, 'minimal', 'Hijacked'), refused)
+  await assert.rejects(store.rememberDesignAgent(root, 'minimal', 'claude:s'), refused)
+  await assert.rejects(store.trashDesign(root, 'minimal', 5), refused)
+  await assert.rejects(store.refreshGuide(root), refused)
+  assert.deepEqual(snapshot(away), before)
+  assert.ok(!existsSync(path.join(away, 'locks')), 'no locks/ folder outside')
+  assert.ok(existsSync(path.join(root, 'fishbone-design/minimal/design.json')), 'the design stays')
+})
+
+test('a request is never filed through a .requests folder that links out, and nothing is made there (review N5)', async () => {
+  const root = makeRoot(['minimal'])
+  const away = realpathSync(mkdtempSync(path.join(tmpdir(), 'dc-requests-')))
+  symlinkSync(away, path.join(root, 'fishbone-design/minimal/.requests'))
+  const before = snapshot(away)
+  await assert.rejects(writeRequest(root, 'minimal', 'comments', 'text', 5), refused)
+  assert.deepEqual(snapshot(away), before)
+})
+
+test('a request for a design folder that links out makes no .requests folder there (review N5)', async () => {
+  const root = makeRoot([])
+  const away = outside()
+  symlinkSync(path.join(away, 'minimal'), path.join(root, 'fishbone-design/minimal'))
+  const before = snapshot(away)
+  await assert.rejects(writeRequest(root, 'minimal', 'comments', 'text', 5), refused)
+  assert.deepEqual(snapshot(away), before)
+})
+
+test('the agents’ CLI makes nothing through a .canvas folder that links out (review N5)', () => {
+  const root = makeRoot(['minimal'])
+  const away = realpathSync(mkdtempSync(path.join(tmpdir(), 'dc-clicanvas-')))
+  // The CLI runs from where an agent has it; a copy outside the canvas reaches the workspace by its cwd.
+  symlinkSync(away, path.join(root, 'fishbone-design/.canvas'))
+  const before = snapshot(away)
+  let code = 0
+  try {
+    execFileSync(process.execPath, [path.resolve('assets/dc.mjs'), 'resolve', 'minimal', '1', 'Done'], { cwd: root, encoding: 'utf8' })
+  } catch (error: any) {
+    code = error.status
+  }
+  assert.equal(code, 2)
   assert.deepEqual(snapshot(away), before)
 })

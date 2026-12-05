@@ -3,7 +3,7 @@
 // shell. Orca plugins cannot add agent tools yet. Bundled to assets/dc.mjs and copied to
 // design/.canvas/dc.mjs by the canvas. Prints JSON; exits 0 ok, 1 usage, 2 invalid.
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "../vendor/zod.js";
@@ -113,7 +113,7 @@ async function create(root: string, args: string[]) {
   const checked = manifestSchema.safeParse(manifest);
   if (!checked.success) throw invalid(`Invalid design: ${issues(checked.error)}`);
   await store.initCanvas(root);
-  await mkdir(dir, { recursive: true });
+  await store.mkdirInside(root, dir);
   await store.writeManifest(root, slug, checked.data);
   for (const artboard of checked.data.artboards) {
     await writeFile(path.join(dir, artboard.file), placeholderPage(checked.data.title, artboard.title), "utf8");
