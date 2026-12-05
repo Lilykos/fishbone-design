@@ -9163,8 +9163,25 @@ import { fileURLToPath } from "node:url";
 // worker/inline.ts
 import { readFile as readFile2, stat } from "node:fs/promises";
 import path2 from "node:path";
+
+// shared/page-budget.ts
+var MAX_PAGE_SOURCE = 8 * 1024 * 1024;
+var MAX_INLINED_BYTES = 24 * 1024 * 1024;
+var MAX_INLINED_FILES = 2e3;
+var MAX_PAGE_CHARS = MAX_PAGE_SOURCE + Math.ceil(MAX_INLINED_BYTES / 3) * 4 + MAX_INLINED_FILES * 256;
+function megabytes(bytes) {
+  return `${Math.round(bytes / (1024 * 1024))} MB`;
+}
+
+// worker/inline.ts
 var MAX_ASSET_BYTES = 8 * 1024 * 1024;
 var MAX_IMPORT_DEPTH = 4;
+var PageBudgetError = class extends Error {
+  constructor(tag, detail) {
+    super(`[${tag}] ${detail}`);
+    this.tag = tag;
+  }
+};
 var MIME = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
@@ -9219,26 +9236,54 @@ function escapeAttribute(value) {
   return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
 }
 async function inlineHtml(html, htmlFile, allowedRoot) {
+  const name = path2.basename(htmlFile);
+  if (html.length > MAX_PAGE_SOURCE) throw new PageBudgetError("page_source_too_big", `${name} is over ${megabytes(MAX_PAGE_SOURCE)} of HTML`);
   const files = /* @__PURE__ */ new Set();
+  const reads = /* @__PURE__ */ new Map();
+  const encoded = /* @__PURE__ */ new Map();
+  let references = 0;
+  let inlined = 0;
   async function load(fromDir, reference) {
     if (!isLocalReference(reference)) return null;
+    if (++references > MAX_INLINED_FILES) throw new PageBudgetError("page_too_many_files", `${name} refers to files more than ${MAX_INLINED_FILES} times`);
     const relative = decodeURI(stripQuery(reference));
+    let file;
     try {
-      const file = await resolveInside(allowedRoot, fromDir, relative);
-      files.add(file);
-      const info = await stat(file);
-      if (!info.isFile() || info.size > MAX_ASSET_BYTES) return null;
-      return { file, bytes: await readFile2(file) };
+      file = await resolveInside(allowedRoot, fromDir, relative);
     } catch (error) {
       if (error.code === "ENOENT") files.add(path2.resolve(fromDir, relative));
       return null;
     }
+    files.add(file);
+    let read2 = reads.get(file);
+    if (!read2) {
+      read2 = (async () => {
+        try {
+          const info = await stat(file);
+          if (!info.isFile() || info.size > MAX_ASSET_BYTES) return null;
+          return await readFile2(file);
+        } catch {
+          return null;
+        }
+      })();
+      reads.set(file, read2);
+    }
+    const bytes = await read2;
+    if (!bytes) return null;
+    inlined += bytes.length;
+    if (inlined > MAX_INLINED_BYTES) throw new PageBudgetError("page_assets_too_big", `the files ${name} uses add up to over ${megabytes(MAX_INLINED_BYTES)}`);
+    return { file, bytes };
   }
   async function dataUrl(fromDir, reference) {
     const loaded = await load(fromDir, reference);
     if (!loaded) return null;
-    const mime = MIME[path2.extname(loaded.file).toLowerCase()] ?? "application/octet-stream";
-    return `data:${mime};base64,${loaded.bytes.toString("base64")}`;
+    let url = encoded.get(loaded.file);
+    if (url === void 0) {
+      const mime = MIME[path2.extname(loaded.file).toLowerCase()] ?? "application/octet-stream";
+      url = `data:${mime};base64,${loaded.bytes.toString("base64")}`;
+      encoded.set(loaded.file, url);
+    }
+    return url;
   }
   async function inlineCss(css, fromDir, depth) {
     let out2 = css;
@@ -9315,6 +9360,7 @@ ${code}
     const css = await inlineCss(quoted.slice(1, -1), pageDir, MAX_IMPORT_DEPTH);
     return ` style=${quote}${css.replace(new RegExp(quote, "g"), quote === '"' ? "&quot;" : "&#39;")}${quote}`;
   });
+  if (out.length > MAX_PAGE_CHARS) throw new PageBudgetError("page_assets_too_big", `the files ${name} uses add up to over ${megabytes(MAX_INLINED_BYTES)}`);
   return { html: out, files: [...files] };
 }
 
@@ -9335,6 +9381,13 @@ function describe(error) {
 }
 function isMissing(error) {
   return error?.code === "ENOENT";
+}
+function parseJson(text, name) {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new Error(`${name} is not valid JSON: ${describe(error)}`);
+  }
 }
 function formatZodError(error) {
   return error.issues.map((issue) => issue.path.length ? `${issue.path.map(String).join(".")}: ${issue.message}` : issue.message).join("; ");
@@ -9567,7 +9620,7 @@ async function readComments(root, slug) {
     if (isMissing(error)) return EMPTY_COMMENTS;
     throw error;
   }
-  const parsed = commentsFileSchema.safeParse(JSON.parse(text));
+  const parsed = commentsFileSchema.safeParse(parseJson(text, `${slug}/${COMMENTS_FILE}`));
   if (!parsed.success) throw new Error(`${slug}/${COMMENTS_FILE}: ${formatZodError(parsed.error)}`);
   return parsed.data;
 }
@@ -9696,7 +9749,7 @@ async function readTweakValues(root, slug) {
     if (isMissing(error)) return {};
     throw error;
   }
-  const parsed = tweaksFileSchema.safeParse(JSON.parse(text));
+  const parsed = tweaksFileSchema.safeParse(parseJson(text, `${slug}/${TWEAKS_FILE}`));
   if (!parsed.success) throw new Error(`${slug}/${TWEAKS_FILE}: ${formatZodError(parsed.error)}`);
   return parsed.data.values;
 }
@@ -9713,8 +9766,9 @@ function setTweaks(root, slug, tweaks2) {
     if (!read2.manifest) throw new Error(read2.error);
     const { tweaks: _old, ...rest } = read2.manifest;
     const manifest = tweaks2.length ? { ...rest, tweaks: tweaks2 } : rest;
+    const values = await readTweakValues(root, slug);
     await writeManifest(root, slug, manifest);
-    await writeTweakFiles(root, slug, tweaks2, await readTweakValues(root, slug).catch(() => ({})));
+    await writeTweakFiles(root, slug, tweaks2, values);
     return { unused: await unusedVariables(root, slug, manifest) };
   });
 }
@@ -9760,7 +9814,7 @@ function findRoot(from) {
     if (path4.dirname(dir) === dir) return path4.resolve(from);
   }
 }
-function parseJson(arg, what) {
+function parseJson2(arg, what) {
   if (!arg) throw usage(`Missing ${what}`);
   const text = arg.startsWith("@") ? readFileSync(arg.slice(1), "utf8") : arg;
   try {
@@ -9810,7 +9864,7 @@ async function create(root, args) {
   const flag = args.indexOf("--request");
   const requestId = flag >= 2 ? args[flag + 1] : void 0;
   if (flag >= 0 && (flag < 2 || !requestId || !REQUEST_ID.test(requestId))) throw usage("--request takes the id your request gives, after the slug and the JSON");
-  const input = createInput.safeParse(parseJson(args[1], "the design JSON"));
+  const input = createInput.safeParse(parseJson2(args[1], "the design JSON"));
   if (!input.success) throw invalid(`Invalid design: ${issues(input.error)}`);
   const dir = designDir(root, slug);
   const folder = path4.basename(designRoot(root));
@@ -9877,7 +9931,7 @@ async function resolve(root, args) {
 }
 async function tweaks(root, args) {
   const slug = slugArg(args[0]);
-  const parsed = tweaksListSchema.safeParse(parseJson(args[1], "the tweaks JSON"));
+  const parsed = tweaksListSchema.safeParse(parseJson2(args[1], "the tweaks JSON"));
   if (!parsed.success) throw invalid(`Invalid tweaks: ${issues(parsed.error)}`);
   const manifest = await readManifest(root, slug);
   if (!manifest.manifest) throw invalid(manifest.error);

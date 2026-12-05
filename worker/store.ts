@@ -58,6 +58,15 @@ function isMissing(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
 }
 
+/** JSON.parse, with the file named in its error ("<slug>/comments.json is not valid JSON: …"). */
+function parseJson(text: string, name: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new Error(`${name} is not valid JSON: ${describe(error)}`);
+  }
+}
+
 function formatZodError(error: { issues: ReadonlyArray<{ path: PropertyKey[]; message: string }> }): string {
   return error.issues
     .map((issue) => (issue.path.length ? `${issue.path.map(String).join(".")}: ${issue.message}` : issue.message))
@@ -393,7 +402,7 @@ export async function readComments(root: string, slug: string): Promise<Comments
     if (isMissing(error)) return EMPTY_COMMENTS;
     throw error;
   }
-  const parsed = commentsFileSchema.safeParse(JSON.parse(text));
+  const parsed = commentsFileSchema.safeParse(parseJson(text, `${slug}/${COMMENTS_FILE}`));
   if (!parsed.success) throw new Error(`${slug}/${COMMENTS_FILE}: ${formatZodError(parsed.error)}`);
   return parsed.data;
 }
@@ -1074,7 +1083,7 @@ export async function readTweakValues(root: string, slug: string): Promise<Tweak
     if (isMissing(error)) return {};
     throw error;
   }
-  const parsed = tweaksFileSchema.safeParse(JSON.parse(text));
+  const parsed = tweaksFileSchema.safeParse(parseJson(text, `${slug}/${TWEAKS_FILE}`));
   if (!parsed.success) throw new Error(`${slug}/${TWEAKS_FILE}: ${formatZodError(parsed.error)}`);
   return parsed.data.values;
 }
@@ -1113,8 +1122,11 @@ export function setTweaks(root: string, slug: string, tweaks: Tweak[]): Promise<
     if (!read.manifest) throw new Error(read.error);
     const { tweaks: _old, ...rest } = read.manifest;
     const manifest: Manifest = tweaks.length ? { ...rest, tweaks } : rest;
+    // Read first: a tweaks.json that can't be read refuses the change, rather than being rewritten with the
+    // defaults and losing the saved values (C9). Nothing is written then, design.json included.
+    const values = await readTweakValues(root, slug);
     await writeManifest(root, slug, manifest);
-    await writeTweakFiles(root, slug, tweaks, await readTweakValues(root, slug).catch(() => ({})));
+    await writeTweakFiles(root, slug, tweaks, values);
     return { unused: await unusedVariables(root, slug, manifest) };
   });
 }
