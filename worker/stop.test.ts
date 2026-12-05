@@ -6,7 +6,8 @@ import { initCanvas } from './store.ts'
 import { makeRoot, workspaces } from '../tests/helpers.ts'
 import * as main from './index.ts'
 import { markOwned } from './owned.ts'
-import { canStop, stopAgent } from './stop.ts'
+import { canStop, followRun, stopAgent, stopTarget } from './stop.ts'
+import type { Run } from './focus.ts'
 import type { AgentRow } from '../shared/protocol.ts'
 import { resetWorkspaceCache } from './workspace.ts'
 
@@ -294,4 +295,87 @@ test('when the agent on the design is not known, Stop is not offered and sends n
   await assert.rejects(worker.request('dc.stop', { ws: 'w1' }), (e: any) => /\[agent_stop\]/.test(e.message))
   assert.deepEqual(escapes(host), [])
   await worker.deactivate()
+})
+
+// ---- Stop is for the turn the request started, not a later one in the same terminal (re-review N7) ----
+
+const DAY = 86_400_000
+const working = (terminalId: string, since: number): AgentRow => ({ terminalId, title: 'Claude', agent: 'claude', state: 'working', sessionId: 's1', stateStartedAt: since } as AgentRow)
+
+test('a design request from a day ago gives no Stop for a fresh, unrelated turn in the same terminal', () => {
+  const now = Date.now()
+  const run = { terminalId: 'ours', slug: 'landing', at: now - DAY }
+  assert.equal(stopTarget([working('ours', now - 1000)], now, null, run, {}), null)
+})
+
+test('the turn that followed the request, or the one it was typed into, has Stop', () => {
+  const now = Date.now()
+  assert.equal(stopTarget([working('ours', now - 1000)], now, null, { terminalId: 'ours', slug: 'landing', at: now - 3000 }, {})?.terminalId, 'ours')
+  assert.equal(stopTarget([working('ours', now - 60_000)], now, null, { terminalId: 'ours', slug: 'landing', at: now - 3000 }, {})?.terminalId, 'ours', 'already working when the request was typed')
+})
+
+test('followRun: the turn that followed is recorded and kept through a question, and retired when it ends', () => {
+  const at = 1_000_000
+  let run: Run | null = { terminalId: 't', slug: 'x', at }
+  run = followRun(run, { terminalId: 't', state: 'done', since: at - 5000 }, at + 10)
+  assert.ok(run, 'the turn before the request ending is not the request\'s turn ending')
+  run = followRun(run!, { terminalId: 't', state: 'working', since: at + 500 }, at + 600)
+  assert.deepEqual(run?.seen, { state: 'working', since: at + 500 })
+  run = followRun(run!, { terminalId: 'other', state: 'done', since: at + 700 }, at + 700)
+  assert.ok(run, 'another terminal says nothing about this run')
+  run = followRun(run!, { terminalId: 't', state: 'waiting', since: at + 800 }, at + 800)
+  run = followRun(run!, { terminalId: 't', state: 'working', since: at + 900 }, at + 900)
+  assert.deepEqual(run?.seen, { state: 'working', since: at + 900 }, 'answering a question goes on with the same turn')
+  assert.equal(followRun(run!, { terminalId: 't', state: 'done', since: at + 2000 }, at + 2000), null, 'the turn ended')
+  assert.equal(followRun(run!, { terminalId: 't', state: 'working', since: at + 5000 }, at + 5000), null, 'another working spell without the end seen in between is not trusted')
+  assert.equal(followRun({ terminalId: 't', slug: 'x', at }, { terminalId: 't', state: 'working', since: at + DAY }, at + DAY), null, 'a turn that began long after the request')
+})
+
+test('Stop goes away when the request\'s turn ends, and a later turn in the same terminal gets none', async () => {
+  resetWorkspaceCache()
+  const root = makeRoot(['minimal'])
+  await initCanvas(root)
+  let listed = [{ terminalId: 'claude', title: 'Claude', agent: 'claude', state: 'done', stateStartedAt: Date.now() - 60_000, sessionId: 'sc', task: null }]
+  const set = (state: string, since: number) => { listed = [{ ...listed[0]!, state, stateStartedAt: since }] }
+  const host = mockHost({
+    storage: { owned: { claude: { ws: 'w1', at: Date.now() } } } as never,
+    results: {
+      ...workspaces({ w1: root }),
+      'workspace.readContext': { workspaceId: 'w1', branch: 'main', displayName: 'x', terminals: [{ id: 'claude' }] },
+      'agents.list': () => ({ agents: listed }),
+      'terminal.sendText': { accepted: true },
+      'notifications.show': { shown: true },
+      'statusBar.update': {},
+    },
+  })
+  const worker = await mountWorker(main, { host })
+  await worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'Fix it', terminalId: 'claude' })
+  set('working', Date.now())
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).canStop, true, 'the request\'s turn')
+  set('done', Date.now())
+  assert.equal((await worker.request('dc.status', { ws: 'w1' })).canStop, false)
+  // Later on, the person uses the same agent for something else: it touches no design.
+  set('working', Date.now() + 3_600_000)
+  const later = await worker.request('dc.status', { ws: 'w1' })
+  assert.equal(later.drawing, null)
+  assert.equal(later.canStop, false, 'an unrelated turn later')
+  await assert.rejects(worker.request('dc.stop', { ws: 'w1' }), (e: any) => /\[agent_stop\]/.test(e.message))
+  assert.deepEqual(escapes(host), [])
+  await worker.deactivate()
+})
+
+test('Stop does not send when the agent\'s workspace never shows as focused before the wait runs out', async () => {
+  markOwned('ours')
+  const calls: string[] = []
+  const host = {
+    has: (method: string) => method === 'terminal.focus',
+    async call(method: string) {
+      calls.push(method)
+      if (method === 'workspace.readContext') return { branch: 'm', displayName: 'x', terminals: [{ id: 'other' }] }
+      if (method === 'terminal.focus') return { focused: true }
+      return { accepted: true }
+    },
+  }
+  assert.deepEqual(await stopAgent(host, [row('ours')], Date.now(), fail, quick), { stopped: false, blocked: true })
+  assert.ok(!calls.includes('terminal.sendText'), 'no Escape into a workspace that is not shown')
 })

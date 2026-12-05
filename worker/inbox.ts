@@ -29,9 +29,10 @@ import { readSettings } from "../shared/settings";
 import type { DesignSummary } from "../shared/views";
 import type { AgentRow } from "../shared/protocol";
 import { listAgents, parseRecorded } from "./agents";
-import { briefed, createdIn, forgetWorkspace, lastRun as lastRequestRun, noteCreated, noteWork, workedOn } from "./focus";
+import type { Run } from "./focus";
+import { briefed, createdIn, forgetWorkspace, lastRun as lastRequestRun, noteCreated, noteWork, updateRun, workedOn } from "./focus";
 import { pruneOwned, ownedReady } from "./owned";
-import { canStop, stopTarget } from "./stop";
+import { canStop, followRows, followRun, stopTarget } from "./stop";
 import { STATUS_ITEM } from "./commands";
 import { focusedWorkspace } from "./home";
 import { TWEAKS_FILE } from "../shared/tweaks";
@@ -298,6 +299,13 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     return found;
   }
 
+  /** The last request's run after a look at the workspace's agents: its turn followed, or retired once it ended. */
+  async function followedRun(ws: string, rows: readonly AgentRow[], now: number): Promise<Run | null> {
+    const run = followRows(await lastRequestRun(ws), rows, now);
+    updateRun(ws, run);
+    return run;
+  }
+
   /** `touched`: the only designs whose files changed since the last snapshot, so the others are taken from it. */
   async function snapshot(ws: string, root: string, touched?: ReadonlySet<string>): Promise<WorkspaceSnapshot> {
     const now = deps.now();
@@ -343,7 +351,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     const banner = bannerFor({ agent, fallbackName: agentDisplayName(drew?.agent), drawing, focus, created: await createdIn(ws, now), designs: designs.map((design) => ({ slug: design.slug, title: design.summary.title, state: design.state, updatedAt: design.updatedAt })) }, t);
     if (banner.slug) banner.round = (await rounds(root, banner.slug)).rounds.length || null;
     // Stop is for the agent on this design, never the workspace's most urgent agent.
-    const target = stopTarget(rows, now, drawing, await lastRequestRun(ws), recorded);
+    const target = stopTarget(rows, now, drawing, await followedRun(ws, rows, now), recorded);
     const status: WorkspaceStatus = {
       ws,
       agent,
@@ -514,6 +522,11 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     orca.events.on("agent.status.changed", async (event) => {
       // `workspaceListId` is the id workspace.list uses; `workspaceId` is another form of it that is only used when that one is absent.
       const id = event.workspaceListId ?? event.workspaceId;
+      // A turn that ended retires the request's run at once, even if the next look at the agents comes after a new turn began.
+      if (id && event.terminalId && event.state === "done") {
+        const run = await lastRequestRun(id);
+        if (run) updateRun(id, followRun(run, { terminalId: event.terminalId, state: event.state, since: event.mainAgent?.stateStartedAt ?? event.receivedAt }, deps.now()));
+      }
       if (id) await refresh(id, "event");
     }),
     orca.events.on("workspace.changed", async ({ context }) => {
@@ -550,7 +563,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
       const rows = await listAgents(host, ws);
       const drawing = await drawingNow(ws, root, seen);
       const recorded = await store.readDesignAgents(root).catch(() => ({}) as Record<string, string>);
-      return stopTarget(rows, now, drawing, await lastRequestRun(ws), recorded);
+      return stopTarget(rows, now, drawing, await followedRun(ws, rows, now), recorded);
     },
     async designState(ws, root, slug, since) {
       const seen = await loadSeen(ws);
