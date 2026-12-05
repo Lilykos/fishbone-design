@@ -1096,7 +1096,7 @@ test('Export: a Save As the person cancels says nothing, one that saved says Exp
   const files = { async saveAs() { return { status: answer } } }
   // The real api and the real save step; only the worker's answer and Orca's dialog are stand-ins.
   const request = async (name: string) => (name === 'dc.export' ? { chunk: btoa('zip'), offset: 3, done: true, fileName: 'landing.zip' } : {})
-  c.fake.api.exportDesign = createApi('w1', request as never, { currentSlug: () => 'landing', saveFile: (name, bytes) => saveZip(files, name, bytes) }).exportDesign
+  c.fake.api.exportDesign = createApi('w1', request as never, { saveFile: (name, bytes) => saveZip(files, name, bytes) }).exportDesign
   const exportIt = async () => {
     click(c.byName('More'))
     click(c.$$('.dc-popup .dc-menu-pick').find((b) => b.textContent!.trim() === 'Export')!)
