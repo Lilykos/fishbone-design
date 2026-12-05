@@ -43,7 +43,7 @@ import { DESIGN_GUIDE, GUIDE_START, LEGACY_GUIDE_STARTS } from "./guide";
 import { sentComments } from "../shared/prompts";
 import { fileURLToPath } from "node:url";
 import { findByDcId, replaceText, setInlineStyle } from "./html-patch";
-import { inlineHtml } from "./inline";
+import { inlineHtml, readPageSource } from "./inline";
 import { assertInsideDesign, designDir, designRoot, resolveInside } from "./paths";
 import { readZip, writeZip, type ZipEntry } from "./zip";
 
@@ -994,7 +994,7 @@ async function renderArtboard(root: string, slug: string, artboard: Artboard): P
     // The page is checked against its design folder, which is first checked against the canvas folder.
     await assertInsideDesign(root, dir);
     const file = await resolveInside(dir, dir, artboard.file);
-    const source = await readFile(file, "utf8");
+    const source = await readPageSource(file);
     const { html, files } = await inlineHtml(source, file, designRoot(root));
     const keys = await Promise.all([file, ...files].map(statKey));
     return { ...artboard, html, error: null, version: hash(keys), source: contentHash(source) };
@@ -1025,10 +1025,10 @@ function patchPage(
     const artboard = read.manifest.artboards.find((candidate) => candidate.id === artboardId);
     if (!artboard) throw new Error(`No artboard ${artboardId}`);
     const file = await resolveInside(dir, dir, artboard.file);
-    const text = await readFile(file, "utf8");
+    const text = await readPageSource(file);
     if (contentHash(text) !== expected) throw new ConflictError(`${artboard.file} changed on disk`);
     // Read again just before the write: an agent may have saved the page while the patch was made.
-    if (contentHash(await readFile(file, "utf8")) !== expected) throw new ConflictError(`${artboard.file} changed on disk`);
+    if (contentHash(await readPageSource(file)) !== expected) throw new ConflictError(`${artboard.file} changed on disk`);
     await writeFileAtomic(file, patch(text, artboard));
     const view = await renderArtboard(root, slug, artboard);
     return { source: view.source, version: view.version };

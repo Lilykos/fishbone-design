@@ -2,11 +2,12 @@
 // rendered by the real inlineHtml (and, at the end, by the worker's dc.artboard).
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, truncateSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { makeRoot, workspaces } from '../tests/helpers.ts'
 import * as main from './index.ts'
 import { inlineHtml, MAX_INLINED_BYTES, MAX_INLINED_FILES, MAX_PAGE_SOURCE } from './inline.ts'
+import { viewArtboard } from './store.ts'
 import { resetWorkspaceCache } from './workspace.ts'
 
 function folder(): { root: string; dir: string; page: string } {
@@ -63,4 +64,16 @@ test('S4: the canvas shows an over-budget page as a page error that says why', a
   assert.equal(part.chunk, '')
   assert.match(part.error ?? '', /^\[page_assets_too_big\]/)
   await worker.deactivate()
+})
+
+test('S4 (b): a page file over the limit is refused from its size, before it is read whole', async () => {
+  const workspace = makeRoot(['minimal'])
+  const page = path.join(workspace, 'fishbone-design/minimal/a.html')
+  // A sparse 3 GiB file: reading it whole would fail (or take all the memory) before any check of its text.
+  truncateSync(page, 3 * 1024 * 1024 * 1024)
+  const started = Date.now()
+  const view = await viewArtboard(workspace, 'minimal', 'a')
+  assert.equal(view.html, null)
+  assert.match(view.error ?? '', /^\[page_source_too_big\] a\.html is over 8 MB of HTML/)
+  assert.ok(Date.now() - started < 2_000, 'answered from the size alone')
 })

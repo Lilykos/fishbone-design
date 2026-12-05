@@ -101,6 +101,18 @@ function escapeAttribute(value: string): string {
 }
 
 /**
+ * Reads a page's own HTML, refusing one over MAX_PAGE_SOURCE from its size on disk, before it is read
+ * whole (a huge file would otherwise be loaded into memory, or fail to load, before any check).
+ */
+export async function readPageSource(file: string): Promise<string> {
+  const info = await stat(file);
+  if (info.size > MAX_PAGE_SOURCE) {
+    throw new PageBudgetError("page_source_too_big", `${path.basename(file)} is over ${megabytes(MAX_PAGE_SOURCE)} of HTML`);
+  }
+  return readFile(file, "utf8");
+}
+
+/**
  * Inlines a page's local CSS, scripts, images, fonts and media, so it renders in an iframe that
  * can reach nothing. Only files inside `allowedRoot` are read; anything else keeps its URL.
  */

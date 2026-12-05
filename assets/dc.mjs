@@ -9235,6 +9235,13 @@ async function replaceAsync(text, pattern, replacer) {
 function escapeAttribute(value) {
   return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
 }
+async function readPageSource(file) {
+  const info = await stat(file);
+  if (info.size > MAX_PAGE_SOURCE) {
+    throw new PageBudgetError("page_source_too_big", `${path2.basename(file)} is over ${megabytes(MAX_PAGE_SOURCE)} of HTML`);
+  }
+  return readFile2(file, "utf8");
+}
 async function inlineHtml(html, htmlFile, allowedRoot) {
   const name = path2.basename(htmlFile);
   if (html.length > MAX_PAGE_SOURCE) throw new PageBudgetError("page_source_too_big", `${name} is over ${megabytes(MAX_PAGE_SOURCE)} of HTML`);
@@ -9743,7 +9750,7 @@ async function renderArtboard(root, slug, artboard) {
   try {
     await assertInsideDesign(root, dir);
     const file = await resolveInside(dir, dir, artboard.file);
-    const source = await readFile3(file, "utf8");
+    const source = await readPageSource(file);
     const { html, files } = await inlineHtml(source, file, designRoot(root));
     const keys = await Promise.all([file, ...files].map(statKey));
     return { ...artboard, html, error: null, version: hash(keys), source: contentHash(source) };
