@@ -515,7 +515,11 @@ test('two requests sent at once to one agent are typed one after the other, each
     worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'Second' }),
   ])
   assert.equal(overlapped, false, 'the second line is not typed while the first is')
-  assert.deepEqual(pty, [pointerLine(a.request), '<Enter>', pointerLine(b.request), '<Enter>'])
+  // Which request reaches the terminal first is a race; each line is whole and has its own Enter.
+  const lines = [pointerLine(a.request), pointerLine(b.request)]
+  assert.equal(pty.length, 4)
+  assert.deepEqual([pty[1], pty[3]], ['<Enter>', '<Enter>'])
+  assert.deepEqual([pty[0], pty[2]].sort(), [...lines].sort())
   await worker.deactivate()
 })
 
