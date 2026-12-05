@@ -38,12 +38,12 @@ import {
   tweaksFileSchema,
   usesVariable,
 } from "../shared/tweaks";
-import type { ArtboardView, DesignSummary, DesignView } from "../shared/views";
+import type { ArtboardView, DesignSummary, DesignView, StorageError } from "../shared/views";
 import { DESIGN_GUIDE, GUIDE_START, LEGACY_GUIDE_STARTS } from "./guide";
 import { sentComments } from "../shared/prompts";
 import { fileURLToPath } from "node:url";
 import { findByDcId, replaceText, setInlineStyle } from "./html-patch";
-import { inlineHtml } from "./inline";
+import { inlineHtml, PageBudgetError, readPageSource } from "./inline";
 import { assertInsideDesign, designDir, designRoot, resolveInside } from "./paths";
 import { readZip, writeZip, type ZipEntry } from "./zip";
 
@@ -56,6 +56,15 @@ function describe(error: unknown): string {
 
 function isMissing(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
+}
+
+/** JSON.parse, with the file named in its error ("<slug>/comments.json is not valid JSON: …"). */
+function parseJson(text: string, name: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new Error(`${name} is not valid JSON: ${describe(error)}`);
+  }
 }
 
 function formatZodError(error: { issues: ReadonlyArray<{ path: PropertyKey[]; message: string }> }): string {
@@ -393,7 +402,7 @@ export async function readComments(root: string, slug: string): Promise<Comments
     if (isMissing(error)) return EMPTY_COMMENTS;
     throw error;
   }
-  const parsed = commentsFileSchema.safeParse(JSON.parse(text));
+  const parsed = commentsFileSchema.safeParse(parseJson(text, `${slug}/${COMMENTS_FILE}`));
   if (!parsed.success) throw new Error(`${slug}/${COMMENTS_FILE}: ${formatZodError(parsed.error)}`);
   return parsed.data;
 }
@@ -724,13 +733,19 @@ export async function exportDesign(root: string, slug: string): Promise<{ fileNa
   const files: string[] = [];
   await walk(dir, files);
   for (const artboard of read.manifest.artboards) {
+    let file: string;
+    let html: string;
     try {
-      const file = await resolveInside(dir, dir, artboard.file);
-      const { files: used } = await inlineHtml(await readFile(file, "utf8"), file, base);
-      files.push(...used);
-    } catch {
+      file = await resolveInside(dir, dir, artboard.file);
+      html = await readPageSource(file);
+    } catch (error) {
+      // A page too big to list the files it uses refuses the export, rather than leaving them out quietly.
+      if (error instanceof PageBudgetError) throw error;
       // A missing or unreadable page exports as it is.
+      continue;
     }
+    // Only the list of files it uses: the rendering budget is for drawing a page, not for exporting it.
+    files.push(...(await inlineHtml(html, file, base, { collect: true })).files);
   }
   const names = new Set<string>();
   const entries: ZipEntry[] = [];
@@ -907,13 +922,31 @@ export async function listVersion(root: string): Promise<string> {
   return hash(keys);
 }
 
-export async function summarize(root: string, slug: string): Promise<DesignSummary> {
-  const [read, comments] = await Promise.all([
-    readManifest(root, slug),
-    readComments(root, slug).catch(() => EMPTY_COMMENTS),
+/**
+ * Reads a design's comments.json and tweaks.json once each. Both are optional: a missing one reads as empty.
+ * One that is there but can't be read gives its error instead (C9): never "no comments" or the defaults.
+ */
+async function readStorage(root: string, slug: string): Promise<{ comments: Comment[]; commentsError: string | null; tweakValues: TweakValues; tweaksError: string | null }> {
+  const [comments, tweaks] = await Promise.all([
+    readComments(root, slug).then((file) => ({ value: file.comments, error: null }), (error: unknown) => ({ value: [] as Comment[], error: describe(error) })),
+    readTweakValues(root, slug).then((value) => ({ value, error: null }), (error: unknown) => ({ value: {} as TweakValues, error: describe(error) })),
   ]);
-  const openComments = comments.comments.filter(isOpen).length;
-  if (!read.manifest) return { slug, title: slug, kind: null, artboards: 0, openComments, error: read.error };
+  return { comments: comments.value, commentsError: comments.error, tweakValues: tweaks.value, tweaksError: tweaks.error };
+}
+
+/** The file a summary names as unreadable: comments.json first, as it hides the most. */
+function storageErrorOf(storage: { commentsError: string | null; tweaksError: string | null }): StorageError | null {
+  if (storage.commentsError) return { file: "comments.json", detail: storage.commentsError };
+  if (storage.tweaksError) return { file: "tweaks.json", detail: storage.tweaksError };
+  return null;
+}
+
+/** A design for the lists. With a storage file that can't be read, `storageError` says which, and `openComments` is not to be trusted. */
+export async function summarize(root: string, slug: string): Promise<DesignSummary> {
+  const [read, storage] = await Promise.all([readManifest(root, slug), readStorage(root, slug)]);
+  const openComments = storage.comments.filter(isOpen).length;
+  const storageError = storageErrorOf(storage);
+  if (!read.manifest) return { slug, title: slug, kind: null, artboards: 0, openComments, error: read.error, storageError };
   return {
     slug,
     title: read.manifest.title,
@@ -921,25 +954,20 @@ export async function summarize(root: string, slug: string): Promise<DesignSumma
     artboards: read.manifest.artboards.length,
     openComments,
     error: null,
+    storageError,
   };
 }
 
+/** `error` is design.json's alone; a comments.json or tweaks.json that can't be read has its own field (C9). */
 export async function viewDesign(root: string, slug: string): Promise<DesignView> {
-  const dir = designDir(root, slug);
-  const [read, version] = await Promise.all([readManifest(root, slug), designVersion(root, slug)]);
-  let comments: Comment[] = [];
-  let commentsError: string | null = null;
-  try {
-    comments = (await readComments(root, slug)).comments;
-  } catch (error) {
-    commentsError = describe(error);
-  }
+  const [read, version, storage] = await Promise.all([readManifest(root, slug), designVersion(root, slug), readStorage(root, slug)]);
+  const { comments, commentsError } = storage;
   if (!read.manifest) {
-    return { slug, manifest: null, error: read.error, artboards: [], comments, tweakValues: {}, version };
+    return { slug, manifest: null, error: read.error, artboards: [], comments, commentsError, tweakValues: {}, tweaksError: null, version };
   }
   const artboards = await Promise.all(read.manifest.artboards.map((artboard) => renderArtboard(root, slug, artboard)));
-  const tweakValues = prune(read.manifest.tweaks ?? [], await readTweakValues(root, slug).catch(() => ({})));
-  return { slug, manifest: read.manifest, error: commentsError, artboards, comments, tweakValues, version };
+  const tweakValues = prune(read.manifest.tweaks ?? [], storage.tweakValues);
+  return { slug, manifest: read.manifest, error: null, artboards, comments, commentsError, tweakValues, tweaksError: storage.tweaksError, version };
 }
 
 /**
@@ -972,7 +1000,7 @@ async function renderArtboard(root: string, slug: string, artboard: Artboard): P
     // The page is checked against its design folder, which is first checked against the canvas folder.
     await assertInsideDesign(root, dir);
     const file = await resolveInside(dir, dir, artboard.file);
-    const source = await readFile(file, "utf8");
+    const source = await readPageSource(file);
     const { html, files } = await inlineHtml(source, file, designRoot(root));
     const keys = await Promise.all([file, ...files].map(statKey));
     return { ...artboard, html, error: null, version: hash(keys), source: contentHash(source) };
@@ -1003,10 +1031,10 @@ function patchPage(
     const artboard = read.manifest.artboards.find((candidate) => candidate.id === artboardId);
     if (!artboard) throw new Error(`No artboard ${artboardId}`);
     const file = await resolveInside(dir, dir, artboard.file);
-    const text = await readFile(file, "utf8");
+    const text = await readPageSource(file);
     if (contentHash(text) !== expected) throw new ConflictError(`${artboard.file} changed on disk`);
     // Read again just before the write: an agent may have saved the page while the patch was made.
-    if (contentHash(await readFile(file, "utf8")) !== expected) throw new ConflictError(`${artboard.file} changed on disk`);
+    if (contentHash(await readPageSource(file)) !== expected) throw new ConflictError(`${artboard.file} changed on disk`);
     await writeFileAtomic(file, patch(text, artboard));
     const view = await renderArtboard(root, slug, artboard);
     return { source: view.source, version: view.version };
@@ -1074,7 +1102,7 @@ export async function readTweakValues(root: string, slug: string): Promise<Tweak
     if (isMissing(error)) return {};
     throw error;
   }
-  const parsed = tweaksFileSchema.safeParse(JSON.parse(text));
+  const parsed = tweaksFileSchema.safeParse(parseJson(text, `${slug}/${TWEAKS_FILE}`));
   if (!parsed.success) throw new Error(`${slug}/${TWEAKS_FILE}: ${formatZodError(parsed.error)}`);
   return parsed.data.values;
 }
@@ -1113,8 +1141,11 @@ export function setTweaks(root: string, slug: string, tweaks: Tweak[]): Promise<
     if (!read.manifest) throw new Error(read.error);
     const { tweaks: _old, ...rest } = read.manifest;
     const manifest: Manifest = tweaks.length ? { ...rest, tweaks } : rest;
+    // Read first: a tweaks.json that can't be read refuses the change, rather than being rewritten with the
+    // defaults and losing the saved values (C9). Nothing is written then, design.json included.
+    const values = await readTweakValues(root, slug);
     await writeManifest(root, slug, manifest);
-    await writeTweakFiles(root, slug, tweaks, await readTweakValues(root, slug).catch(() => ({})));
+    await writeTweakFiles(root, slug, tweaks, values);
     return { unused: await unusedVariables(root, slug, manifest) };
   });
 }

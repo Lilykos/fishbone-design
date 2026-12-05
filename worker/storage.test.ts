@@ -1,11 +1,11 @@
 // C9: an unreadable comments.json or tweaks.json is an error people see, never "no comments" or the
 // default tweak values. The real worker over real files; a missing file is still fine (both are optional).
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { makeRoot, workspaces } from '../tests/helpers.ts'
 import * as main from './index.ts'
-import { addComment, initCanvas, saveTweaks, setTweaks } from './store.ts'
+import { addComment, initCanvas, saveTweaks, setTweaks, summarize, viewDesignMeta } from './store.ts'
 import { resetWorkspaceCache } from './workspace.ts'
 
 async function boot(root: string) {
@@ -26,6 +26,8 @@ async function broken(file: 'comments.json' | 'tweaks.json', text: string): Prom
   writeFileSync(path.join(root, 'fishbone-design/minimal', file), text)
   return root
 }
+
+const brokenTweaks = (text: string) => broken('tweaks.json', text)
 
 test('C9: a malformed comments.json is reported by the design view, the list and the home panel, not read as no comments', async () => {
   const worker = await boot(await broken('comments.json', '{"version":1,"comments":[{"id":'))
@@ -70,4 +72,29 @@ test('C9: missing comments.json and tweaks.json are not errors', async () => {
   assert.equal(list.designs[0]!.storageError ?? null, null)
   assert.deepEqual((await worker.request('dc.rounds', { ws: 'w1', slug: 'minimal' })).rounds, [])
   await worker.deactivate()
+})
+
+test('C9 (d): declaring tweaks over an unreadable tweaks.json refuses, and leaves the file as it was', async () => {
+  const broken = '{"version":1,"values":'
+  const root = await brokenTweaks(broken)
+  const file = path.join(root, 'fishbone-design/minimal/tweaks.json')
+  await assert.rejects(
+    setTweaks(root, 'minimal', [{ id: 'gap', label: 'Gap', type: 'range', var: '--gap', default: 8, min: 0, max: 40, step: 1 } as never]),
+    (error: unknown) => error instanceof Error && /tweaks\.json/.test(error.message),
+  )
+  assert.equal(readFileSync(file, 'utf8'), broken, 'the saved values are not replaced by the defaults')
+})
+
+test('C9 (a): the store\'s own summary and design view say which file can\'t be read, from their one read', async () => {
+  const root = await broken('comments.json', '{"version":1,"comments":[{"id":')
+  const summary = await summarize(root, 'minimal')
+  assert.equal(summary.storageError?.file, 'comments.json')
+  assert.match(summary.storageError?.detail ?? '', /minimal\/comments\.json is not valid JSON/)
+  const view = await viewDesignMeta(root, 'minimal')
+  assert.equal(view.error, null, 'error is design.json\'s alone')
+  assert.match(view.commentsError ?? '', /minimal\/comments\.json/)
+  assert.equal(view.tweaksError ?? null, null)
+  const tweaks = await brokenTweaks('{"version":1,"values":')
+  assert.match((await viewDesignMeta(tweaks, 'minimal')).tweaksError ?? '', /minimal\/tweaks\.json is not valid JSON/)
+  assert.equal((await summarize(tweaks, 'minimal')).storageError?.file, 'tweaks.json')
 })

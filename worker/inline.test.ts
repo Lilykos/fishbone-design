@@ -2,11 +2,13 @@
 // rendered by the real inlineHtml (and, at the end, by the worker's dc.artboard).
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, truncateSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { makeRoot, workspaces } from '../tests/helpers.ts'
 import * as main from './index.ts'
 import { inlineHtml, MAX_INLINED_BYTES, MAX_INLINED_FILES, MAX_PAGE_SOURCE } from './inline.ts'
+import { exportDesign, viewArtboard } from './store.ts'
+import { readZip } from './zip.ts'
 import { resetWorkspaceCache } from './workspace.ts'
 
 function folder(): { root: string; dir: string; page: string } {
@@ -63,4 +65,37 @@ test('S4: the canvas shows an over-budget page as a page error that says why', a
   assert.equal(part.chunk, '')
   assert.match(part.error ?? '', /^\[page_assets_too_big\]/)
   await worker.deactivate()
+})
+
+test('S4 (b): a page file over the limit is refused from its size, before it is read whole', async () => {
+  const workspace = makeRoot(['minimal'])
+  const page = path.join(workspace, 'fishbone-design/minimal/a.html')
+  // A sparse 3 GiB file: reading it whole would fail (or take all the memory) before any check of its text.
+  truncateSync(page, 3 * 1024 * 1024 * 1024)
+  const started = Date.now()
+  const view = await viewArtboard(workspace, 'minimal', 'a')
+  assert.equal(view.html, null)
+  assert.match(view.error ?? '', /^\[page_source_too_big\] a\.html is over 8 MB of HTML/)
+  assert.ok(Date.now() - started < 2_000, 'answered from the size alone')
+})
+
+test('S4 (c): exporting a page over the rendering budget still takes every file it uses, from outside its folder too', async () => {
+  const workspace = makeRoot(['minimal'])
+  const canvas = path.join(workspace, 'fishbone-design')
+  mkdirSync(path.join(canvas, 'systems'))
+  const image = randomBytes(1024 * 1024)
+  writeFileSync(path.join(canvas, 'systems/big.png'), image)
+  writeFileSync(path.join(canvas, 'systems/base.css'), '@import "more.css"; body{margin:0}')
+  writeFileSync(path.join(canvas, 'systems/more.css'), '.x{background:url(big.png)}')
+  // 300 copies of a 1 MB image: too much to draw, nothing wrong with exporting.
+  writeFileSync(path.join(canvas, 'minimal/a.html'), `<!doctype html><head><link rel="stylesheet" href="../systems/base.css"></head><body>${'<img src="../systems/big.png">'.repeat(300)}</body>`)
+  const { zip } = await exportDesign(workspace, 'minimal')
+  const names = readZip(zip).map((entry) => entry.name)
+  for (const name of ['systems/big.png', 'systems/base.css', 'systems/more.css']) assert.ok(names.includes(name), `${name} is in the zip: ${names.join(', ')}`)
+})
+
+test('S4 (c): an export with a page too big to list its files refuses and names the page, rather than leaving files out', async () => {
+  const workspace = makeRoot(['minimal'])
+  truncateSync(path.join(workspace, 'fishbone-design/minimal/a.html'), MAX_PAGE_SOURCE + 1)
+  await assert.rejects(exportDesign(workspace, 'minimal'), (error: unknown) => error instanceof Error && /^\[page_source_too_big\] a\.html/.test(error.message))
 })
