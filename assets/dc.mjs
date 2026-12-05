@@ -8961,79 +8961,9 @@ function formatTweaks(manifest, values) {
 }
 
 // worker/paths.ts
-import { lstatSync, renameSync } from "node:fs";
-import { realpath } from "node:fs/promises";
+import { lstatSync } from "node:fs";
+import { readdir, readFile, realpath, rename } from "node:fs/promises";
 import path from "node:path";
-var PathError = class extends Error {
-};
-function isCanvasFolder(folder) {
-  return [CANVAS_ENTRY, CANVAS_FILE].some(
-    (marker) => lstatSync(path.join(folder, marker), { throwIfNoEntry: false })?.isFile()
-  );
-}
-function designRoot(workspaceRoot) {
-  const current = path.join(workspaceRoot, DESIGN_DIR);
-  if (lstatSync(current, { throwIfNoEntry: false })) return current;
-  for (const name of LEGACY_DESIGN_DIRS) {
-    const legacy = path.join(workspaceRoot, name);
-    if (!lstatSync(legacy, { throwIfNoEntry: false })?.isDirectory() || !isCanvasFolder(legacy)) continue;
-    try {
-      renameSync(legacy, current);
-      return current;
-    } catch {
-      return legacy;
-    }
-  }
-  return current;
-}
-function designDir(workspaceRoot, slug) {
-  return path.join(designRoot(workspaceRoot), slug);
-}
-function within(base2, target) {
-  const relative = path.relative(base2, target);
-  return relative === "" || !relative.startsWith("..") && !path.isAbsolute(relative);
-}
-async function resolveInside(allowedRoot, fromDir, reference) {
-  if (path.isAbsolute(reference)) throw new PathError(`Absolute paths are not allowed: ${reference}`);
-  const target = path.resolve(fromDir, reference);
-  if (!within(allowedRoot, target)) throw new PathError(`${reference} is outside ${allowedRoot}`);
-  const [realRoot, realTarget] = await Promise.all([realpath(allowedRoot), realpath(target)]);
-  if (!within(realRoot, realTarget)) throw new PathError(`${reference} links outside ${allowedRoot}`);
-  return realTarget;
-}
-async function realOrNull(target) {
-  try {
-    return await realpath(target);
-  } catch (error) {
-    const code = error?.code;
-    if (code === "ENOENT" || code === "ENOTDIR") return null;
-    throw error;
-  }
-}
-async function assertInsideDesign(workspaceRoot, target) {
-  const base2 = designRoot(workspaceRoot);
-  const resolved = path.resolve(target);
-  if (!within(base2, resolved)) throw new PathError(`${target} is outside ${base2}`);
-  const realBase = await realOrNull(base2);
-  if (realBase === null) {
-    if (lstatSync(base2, { throwIfNoEntry: false })) throw new PathError(`${base2} links to a folder that does not exist`);
-    return;
-  }
-  if (!within(await realpath(workspaceRoot), realBase)) throw new PathError(`${base2} links outside its workspace`);
-  for (let at2 = resolved; ; at2 = path.dirname(at2)) {
-    const real = await realOrNull(at2);
-    if (real !== null) {
-      if (!within(realBase, real)) throw new PathError(`${target} links outside ${base2}`);
-      return;
-    }
-    if (at2 === base2) return;
-  }
-}
-
-// worker/store.ts
-import { randomBytes, createHash } from "node:crypto";
-import { link, lstat, mkdir, readdir, readFile as readFile2, realpath as realpath2, rename, rm as rm2, stat as stat2, writeFile } from "node:fs/promises";
-import path3 from "node:path";
 
 // worker/guide.ts
 var sizes = Object.entries(SIZE_PRESETS).map(([name, size]) => `${name} ${size.width}x${size.height}`).join(", ");
@@ -9144,11 +9074,75 @@ for it. Don't edit comments.json by hand.
 `;
 }
 
+// worker/paths.ts
+var PathError = class extends Error {
+};
+function isCanvasFolder(folder) {
+  return [CANVAS_ENTRY, CANVAS_FILE].some(
+    (marker) => lstatSync(path.join(folder, marker), { throwIfNoEntry: false })?.isFile()
+  );
+}
+function designRoot(workspaceRoot) {
+  const current = path.join(workspaceRoot, DESIGN_DIR);
+  if (isCanvasFolder(current)) return current;
+  for (const name of LEGACY_DESIGN_DIRS) {
+    const legacy = path.join(workspaceRoot, name);
+    if (lstatSync(legacy, { throwIfNoEntry: false })?.isDirectory() && isCanvasFolder(legacy)) return legacy;
+  }
+  return current;
+}
+function designDir(workspaceRoot, slug) {
+  return path.join(designRoot(workspaceRoot), slug);
+}
+function within(base2, target) {
+  const relative = path.relative(base2, target);
+  return relative === "" || !relative.startsWith("..") && !path.isAbsolute(relative);
+}
+async function resolveInside(allowedRoot, fromDir, reference) {
+  if (path.isAbsolute(reference)) throw new PathError(`Absolute paths are not allowed: ${reference}`);
+  const target = path.resolve(fromDir, reference);
+  if (!within(allowedRoot, target)) throw new PathError(`${reference} is outside ${allowedRoot}`);
+  const [realRoot, realTarget] = await Promise.all([realpath(allowedRoot), realpath(target)]);
+  if (!within(realRoot, realTarget)) throw new PathError(`${reference} links outside ${allowedRoot}`);
+  return realTarget;
+}
+async function realOrNull(target) {
+  try {
+    return await realpath(target);
+  } catch (error) {
+    const code = error?.code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
+    throw error;
+  }
+}
+async function assertInsideDesign(workspaceRoot, target) {
+  const base2 = designRoot(workspaceRoot);
+  const resolved = path.resolve(target);
+  if (!within(base2, resolved)) throw new PathError(`${target} is outside ${base2}`);
+  const realBase = await realOrNull(base2);
+  if (realBase === null) {
+    if (lstatSync(base2, { throwIfNoEntry: false })) throw new PathError(`${base2} links to a folder that does not exist`);
+    return;
+  }
+  if (!within(await realpath(workspaceRoot), realBase)) throw new PathError(`${base2} links outside its workspace`);
+  for (let at2 = resolved; ; at2 = path.dirname(at2)) {
+    const real = await realOrNull(at2);
+    if (real !== null) {
+      if (!within(realBase, real)) throw new PathError(`${target} links outside ${base2}`);
+      return;
+    }
+    if (at2 === base2) return;
+  }
+}
+
 // worker/store.ts
+import { randomBytes, createHash } from "node:crypto";
+import { link, lstat, mkdir, readdir as readdir2, readFile as readFile3, realpath as realpath2, rename as rename2, rm as rm2, stat as stat2, writeFile } from "node:fs/promises";
+import path3 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // worker/inline.ts
-import { readFile, stat } from "node:fs/promises";
+import { readFile as readFile2, stat } from "node:fs/promises";
 import path2 from "node:path";
 var MAX_ASSET_BYTES = 8 * 1024 * 1024;
 var MAX_IMPORT_DEPTH = 4;
@@ -9215,7 +9209,7 @@ async function inlineHtml(html, htmlFile, allowedRoot) {
       files.add(file);
       const info = await stat(file);
       if (!info.isFile() || info.size > MAX_ASSET_BYTES) return null;
-      return { file, bytes: await readFile(file) };
+      return { file, bytes: await readFile2(file) };
     } catch (error) {
       if (error.code === "ENOENT") files.add(path2.resolve(fromDir, relative));
       return null;
@@ -9329,7 +9323,7 @@ function formatZodError(error) {
 async function writeFileAtomic(file, text) {
   const temporary = `${file}.${process.pid}-${randomBytes(4).toString("hex")}.tmp`;
   await writeFile(temporary, text, "utf8");
-  await rename(temporary, file);
+  await rename2(temporary, file);
 }
 async function inDesign(root, slug, name) {
   const target = name ? path3.join(designDir(root, slug), name) : designDir(root, slug);
@@ -9382,11 +9376,11 @@ async function acquire(root, lock) {
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
     }
-    const held = await readFile2(lock, "utf8").catch(() => null);
+    const held = await readFile3(lock, "utf8").catch(() => null);
     if (held !== null && await stale(lock, held)) {
       const aside = `${lock}.${randomBytes(4).toString("hex")}.stale`;
-      if (await rename(lock, aside).then(() => true, () => false)) {
-        const moved = await readFile2(aside, "utf8").catch(() => held);
+      if (await rename2(lock, aside).then(() => true, () => false)) {
+        const moved = await readFile3(aside, "utf8").catch(() => held);
         if (moved !== held) await link(aside, lock).catch(() => {
         });
         await rm2(aside, { force: true });
@@ -9403,7 +9397,7 @@ function withFileLock(root, file, task) {
     try {
       return await task();
     } finally {
-      if (await readFile2(lock, "utf8").catch(() => null) === mine) await rm2(lock, { force: true });
+      if (await readFile3(lock, "utf8").catch(() => null) === mine) await rm2(lock, { force: true });
     }
   });
 }
@@ -9432,7 +9426,7 @@ function cliAsset() {
 }
 async function readOrNull(file) {
   try {
-    return await readFile2(file, "utf8");
+    return await readFile3(file, "utf8");
   } catch (error) {
     if (!isMissing(error)) throw error;
     return null;
@@ -9466,7 +9460,7 @@ async function refreshGuide(root) {
 async function readManifest(root, slug) {
   let text;
   try {
-    text = await readFile2(await inDesign(root, slug, MANIFEST_FILE), "utf8");
+    text = await readFile3(await inDesign(root, slug, MANIFEST_FILE), "utf8");
   } catch (error) {
     return { manifest: null, error: isMissing(error) ? `${slug}/${MANIFEST_FILE} is missing` : describe(error) };
   }
@@ -9489,7 +9483,7 @@ async function listSlugs(root) {
   let entries;
   try {
     await assertInsideDesign(root, designRoot(root));
-    entries = await readdir(designRoot(root), { withFileTypes: true });
+    entries = await readdir2(designRoot(root), { withFileTypes: true });
   } catch (error) {
     if (isMissing(error)) return [];
     throw error;
@@ -9509,7 +9503,7 @@ async function readComments(root, slug) {
   const file = await inDesign(root, slug, COMMENTS_FILE);
   let text;
   try {
-    text = await readFile2(file, "utf8");
+    text = await readFile3(file, "utf8");
   } catch (error) {
     if (isMissing(error)) return EMPTY_COMMENTS;
     throw error;
@@ -9535,7 +9529,7 @@ function updateComments(root, slug, change) {
 var SENT_IDS_SUFFIX = ".ids.json";
 async function sentIds(root, slug) {
   const dir = await inDesign(root, slug, REQUESTS_DIR);
-  const names = (await readdir(dir).catch(() => [])).filter((name) => name.endsWith(SENT_IDS_SUFFIX));
+  const names = (await readdir2(dir).catch(() => [])).filter((name) => name.endsWith(SENT_IDS_SUFFIX));
   const order = (name) => {
     const stem = name.slice(0, -SENT_IDS_SUFFIX.length);
     const n = /-(\d+)$/.exec(stem.slice(15));
@@ -9550,7 +9544,7 @@ async function sentIds(root, slug) {
   for (const name of names) {
     try {
       await assertInsideDesign(root, path3.join(dir, name));
-      const parsed = JSON.parse(await readFile2(path3.join(dir, name), "utf8"));
+      const parsed = JSON.parse(await readFile3(path3.join(dir, name), "utf8"));
       for (const [number, id2] of Object.entries(parsed.comments ?? {})) if (typeof id2 === "string" && /^\d+$/.test(number)) ids.set(Number(number), id2);
     } catch {
     }
@@ -9615,7 +9609,7 @@ async function renderArtboard(root, slug, artboard) {
   try {
     await assertInsideDesign(root, dir);
     const file = await resolveInside(dir, dir, artboard.file);
-    const source = await readFile2(file, "utf8");
+    const source = await readFile3(file, "utf8");
     const { html, files } = await inlineHtml(source, file, designRoot(root));
     const keys = await Promise.all([file, ...files].map(statKey));
     return { ...artboard, html, error: null, version: hash(keys), source: contentHash(source) };
@@ -9627,7 +9621,7 @@ async function renderArtboard(root, slug, artboard) {
 async function readTweakValues(root, slug) {
   let text;
   try {
-    text = await readFile2(await inDesign(root, slug, TWEAKS_FILE), "utf8");
+    text = await readFile3(await inDesign(root, slug, TWEAKS_FILE), "utf8");
   } catch (error) {
     if (isMissing(error)) return {};
     throw error;

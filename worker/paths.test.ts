@@ -17,13 +17,12 @@ test('a fresh canvas leaves a project’s design folder alone', async () => {
 })
 
 for (const name of ['orcanvas', 'design']) {
-  test(`a canvas still in ${name}/ is renamed to fishbone-design/ and keeps its designs`, async () => {
+  test(`a canvas still in ${name}/ is found there by a lookup, which moves nothing`, async () => {
     const root = makeRoot(['minimal'])
     await initCanvas(root)
-    const current = path.join(root, 'fishbone-design')
-    renameSync(current, path.join(root, name))
-    assert.equal(designRoot(root), current)
-    assert.ok(!existsSync(path.join(root, name)))
+    renameSync(path.join(root, 'fishbone-design'), path.join(root, name))
+    assert.equal(designRoot(root), path.join(root, name))
+    assert.ok(existsSync(path.join(root, name)))
     assert.deepEqual(await listSlugs(root), ['minimal'])
   })
 }

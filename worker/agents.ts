@@ -8,7 +8,7 @@ import { CLI_FILE, DESIGN_DIR, REQUESTS_DIR } from "../shared/design";
 import type { AgentRow, LaunchChoice, LaunchResult, RequestKind } from "../shared/protocol";
 import * as store from "./store";
 import { watchRoot } from "./watch";
-import { assertInsideDesign, designRoot } from "./paths";
+import { assertInsideDesign, designRoot, migrateCanvas } from "./paths";
 import type { HostCaller } from "./workspace";
 import { clearWork, dropCreated, noteBrief, noteRun, noteWork } from "./focus";
 import { isOwned, markOwned, ownedReady } from "./owned";
@@ -354,6 +354,8 @@ export async function start(
   const known = new Set(await store.listSlugs(input.root));
   await noteBrief(input.workspaceId, [...known], now);
   const result = await launchWith(host, input, async () => {
+    // New design: a canvas under an older name moves first (see migrateCanvas).
+    await migrateCanvas(input.root, input.cwd ?? input.root);
     await store.initCanvas(input.root);
     return prepare({ root: input.root, cwd: input.cwd ?? input.root }, null, "new", input.text, now);
   });

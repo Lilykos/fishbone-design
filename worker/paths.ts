@@ -1,8 +1,9 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
-import { lstatSync, renameSync } from "node:fs";
-import { realpath } from "node:fs/promises";
+import { lstatSync } from "node:fs";
+import { readdir, readFile, realpath, rename } from "node:fs/promises";
 import path from "node:path";
-import { CANVAS_ENTRY, CANVAS_FILE, DESIGN_DIR, LEGACY_DESIGN_DIRS } from "../shared/design";
+import { CANVAS_ENTRY, CANVAS_FILE, DESIGN_DIR, LEGACY_DESIGN_DIRS, MANIFEST_FILE, README_FILE, REQUESTS_DIR, TRASH_DIR } from "../shared/design";
+import { GUIDE_START, LEGACY_GUIDE_STARTS } from "./guide";
 
 export class PathError extends Error {}
 
@@ -13,23 +14,64 @@ export function isCanvasFolder(folder: string): boolean {
 }
 
 /**
- * The workspace's canvas folder. A canvas still under an older name (orcanvas/, design/) is renamed
- * to DESIGN_DIR the first time it is looked up; if the rename fails, it is used where it is.
+ * The workspace's canvas folder. Only looks: nothing is moved here (lists, watchers and scans of other
+ * workspaces call it). fishbone-design/ when it is a canvas; else a canvas still under an older name
+ * (orcanvas/, design/), used where it is until migrateCanvas moves it on an explicit open; else
+ * fishbone-design/, to be made.
  */
 export function designRoot(workspaceRoot: string): string {
   const current = path.join(workspaceRoot, DESIGN_DIR);
-  if (lstatSync(current, { throwIfNoEntry: false })) return current;
+  if (isCanvasFolder(current)) return current;
   for (const name of LEGACY_DESIGN_DIRS) {
     const legacy = path.join(workspaceRoot, name);
-    if (!lstatSync(legacy, { throwIfNoEntry: false })?.isDirectory() || !isCanvasFolder(legacy)) continue;
-    try {
-      renameSync(legacy, current);
-      return current;
-    } catch {
-      return legacy;
-    }
+    if (lstatSync(legacy, { throwIfNoEntry: false })?.isDirectory() && isCanvasFolder(legacy)) return legacy;
   }
   return current;
+}
+
+/** What migrateCanvas did with a canvas under an older name: moved it, or why it left it where it is. */
+export type Migration =
+  | { moved: true; from: string }
+  | { moved: false; kept?: string; reason?: "workspace-is-canvas" | "name-taken" | "not-only-canvas" | "rename-failed" };
+
+/** Whether an older design/ folder holds nothing but what the canvas put there, so it can move whole. */
+async function onlyCanvasMaterial(folder: string): Promise<boolean> {
+  for (const entry of await readdir(folder, { withFileTypes: true })) {
+    const full = path.join(folder, entry.name);
+    if (entry.isFile() && [CANVAS_ENTRY, CANVAS_FILE, ".DS_Store"].includes(entry.name)) continue;
+    if (entry.isDirectory() && [".canvas", TRASH_DIR, REQUESTS_DIR].includes(entry.name)) continue;
+    if (entry.isFile() && entry.name === README_FILE) {
+      const text = await readFile(full, "utf8").catch(() => "");
+      if ([GUIDE_START, ...LEGACY_GUIDE_STARTS].some((start) => text.startsWith(start))) continue;
+      return false;
+    }
+    if (entry.isDirectory() && lstatSync(path.join(full, MANIFEST_FILE), { throwIfNoEntry: false })?.isFile()) continue;
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Renames a canvas still under an older name to fishbone-design/. Only for an explicit open or create
+ * (Open canvas, opening its canvas.design.json, New design), never from a lookup. orcanvas/ was only
+ * ever ours, so it moves whole; design/ moves whole only when it holds nothing but canvas material, and
+ * is otherwise used where it is. Nothing moves when the workspace is the canvas folder itself (`cwd`,
+ * the workspace's own folder, is not `workspaceRoot`) or when fishbone-design/ already exists.
+ */
+export async function migrateCanvas(workspaceRoot: string, cwd: string): Promise<Migration> {
+  const found = designRoot(workspaceRoot);
+  const name = path.basename(found);
+  const current = path.join(workspaceRoot, DESIGN_DIR);
+  if (found === current || !(LEGACY_DESIGN_DIRS as readonly string[]).includes(name)) return { moved: false };
+  if (path.resolve(cwd) !== path.resolve(workspaceRoot)) return { moved: false, kept: name, reason: "workspace-is-canvas" };
+  if (lstatSync(current, { throwIfNoEntry: false })) return { moved: false, kept: name, reason: "name-taken" };
+  if (name === "design" && !(await onlyCanvasMaterial(found).catch(() => false))) return { moved: false, kept: name, reason: "not-only-canvas" };
+  try {
+    await rename(found, current);
+    return { moved: true, from: name };
+  } catch {
+    return { moved: false, kept: name, reason: "rename-failed" };
+  }
 }
 
 export function designDir(workspaceRoot: string, slug: string): string {
