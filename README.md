@@ -88,9 +88,10 @@ node fishbone-design/.canvas/dc.mjs validate [slug]
 Everything lives under `fishbone-design/`: `<slug>/design.json` (artboards, tweaks), one `<artboard>.html` per
 artboard, `comments.json`, `tweaks.json`/`tweaks.css`, and `.requests/`; `canvas.design.json` opens the
 canvas and remembers which agent session drew each design; `.canvas/` holds the CLI and guide. A
-`fishbone-design/README.md` you (or Paseo) wrote is left alone. A canvas from an earlier version, in `orcanvas/` or `design/`, is renamed to `fishbone-design/` the first time
-fishbone Design opens it. Close any tab showing its old `canvas.design.json` first.
-If the old folder also holds project materials, move only the canvas files and their local dependencies.
+`fishbone-design/README.md` you (or Paseo) wrote is left alone. A canvas from an earlier version, in `orcanvas/` or `design/`, keeps working where it is. It is renamed to
+`fishbone-design/` only when you open it (Design: Open canvas, its `canvas.design.json`, or New design); close any tab
+showing its old `canvas.design.json` first. A `design/` that holds anything besides the canvas's own files and design
+folders is not renamed and stays in use where it is, and nothing is renamed when the workspace is the canvas folder itself.
 
 For repeatable canvas work across projects, install the [fishbone Design skill](skills/fishbone-design/SKILL.md).
 
