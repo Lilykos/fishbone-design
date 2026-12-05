@@ -3,13 +3,14 @@
 // shell. Orca plugins cannot add agent tools yet. Bundled to assets/dc.mjs and copied to
 // design/.canvas/dc.mjs by the canvas. Prints JSON; exits 0 ok, 1 usage, 2 invalid.
 import { existsSync, readFileSync } from "node:fs";
-import { stat, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "../vendor/zod.js";
 import { artboardSchema, CLI_FILE, designKindSchema, DESIGN_DIR, isOpen, LEGACY_DESIGN_DIRS, MANIFEST_FILE, type Manifest, manifestSchema, slugSchema } from "../shared/design";
 import { formatComment, formatTweaks } from "../shared/prompts";
 import { tweaksListSchema } from "../shared/tweaks";
+import { PageBudgetError, readPageSource } from "../worker/inline";
 import { designDir, designRoot, PathError, resolveInside } from "../worker/paths";
 import * as store from "../worker/store";
 
@@ -143,11 +144,21 @@ async function read(root: string, args: string[]) {
   const manifest = await store.readManifest(root, slug);
   if (!manifest.manifest) throw invalid(manifest.error);
   const comments = (await store.readComments(root, slug)).comments.filter((comment) => all || isOpen(comment));
-  const values = await store.readTweakValues(root, slug).catch(() => ({}));
+  const listed = comments.map((comment) => ({ id: comment.id, number: comment.number, status: comment.status, text: formatComment(comment, manifest.manifest) }));
+  let values;
+  try {
+    values = await store.readTweakValues(root, slug);
+  } catch (error) {
+    // Saved values that can't be read are not the defaults (C9): say so, rather than report the defaults as what was saved.
+    throw invalid(
+      `${(error as Error).message}. The saved tweak values can't be read, so they are not shown as the defaults. Fix ${slug}/tweaks.json, or delete it to go back to the defaults.`,
+      { manifest: manifest.manifest, comments: listed },
+    );
+  }
   return {
     ok: true,
     manifest: manifest.manifest,
-    comments: comments.map((comment) => ({ id: comment.id, number: comment.number, status: comment.status, text: formatComment(comment, manifest.manifest) })),
+    comments: listed,
     tweaks: manifest.manifest.tweaks?.length ? formatTweaks(manifest.manifest, values) : null,
   };
 }
@@ -198,16 +209,18 @@ async function validate(root: string, args: string[]) {
       problems.push(`${slug}/comments.json: ${(error as Error).message}`);
     }
     for (const artboard of manifest.manifest.artboards) {
-      let file: string;
+      let html: string;
       try {
-        // Pages are read only inside the design's folder, which readManifest found inside the canvas folder.
-        file = await resolveInside(designDir(root, slug), designDir(root, slug), artboard.file);
-        await stat(file);
+        // Pages are read only inside the design's folder, which readManifest found inside the canvas folder, and only
+        // within the canvas's size limit, checked before the page is read (RR2-2).
+        html = await readPageSource(await resolveInside(designDir(root, slug), designDir(root, slug), artboard.file));
       } catch (error) {
-        problems.push(error instanceof PathError ? `${slug}/${artboard.file}: ${error.message}` : `${slug}/${artboard.file} is missing (artboard ${artboard.id})`);
+        if (error instanceof PathError) problems.push(`${slug}/${artboard.file}: ${error.message}`);
+        else if (error instanceof PageBudgetError) problems.push(`${slug}/${error.message.replace(/^\[\w+\] /, "")}, so the canvas can't show it. Make the page smaller or split it into more artboards.`);
+        else problems.push(`${slug}/${artboard.file} is missing (artboard ${artboard.id})`);
         continue;
       }
-      if (!/data-dc-id\s*=/.test(readFileSync(file, "utf8"))) problems.push(`${slug}/${artboard.file} has no data-dc-id, so comments can only point at positions`);
+      if (!/data-dc-id\s*=/.test(html)) problems.push(`${slug}/${artboard.file} has no data-dc-id, so comments can only point at positions`);
     }
   }
   if (!existsSync(designRoot(root))) problems.push(`No ${DESIGN_DIR}/ folder here`);

@@ -32,10 +32,16 @@ export async function legacyInUse(host: HostCaller, workspaceId: string, root: s
     if (agents.some(midTurn)) return "agent-working";
     if (awaitingDesign(row.id)) return "request-outstanding";
   }
-  // Comments sent to an agent and not resolved yet: its request names the folder.
+  // Comments sent to an agent and not resolved yet: its request names the folder. A comments.json that can't be
+  // read may hold such a request, so whether the folder is in use is unknown (RR2-1).
   for (const slug of await store.listSlugs(root)) {
-    const comments = await store.readComments(root, slug).catch(() => null);
-    if (comments?.comments.some((comment) => comment.status === "sent")) return "request-outstanding";
+    let comments;
+    try {
+      comments = await store.readComments(root, slug);
+    } catch {
+      return "use-unknown";
+    }
+    if (comments.comments.some((comment) => comment.status === "sent")) return "request-outstanding";
   }
   return null;
 }

@@ -3,7 +3,7 @@
 // design files and what the person last opened; pushed to open panels and editors as `dc.status`,
 // shown in the status bar, and used for notifications.
 import type { OrcaWorkerApi } from "orca/worker";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { EMPTY_COMMENTS, MANIFEST_FILE, REQUESTS_DIR } from "../shared/design";
 import { t } from "../editor/i18n";
@@ -62,12 +62,20 @@ export function nextRefreshDelay(lastRunAt: number | undefined, now: number, min
 /** The page `dc.mjs create` leaves for each artboard until the agent writes the real one. */
 const PLACEHOLDER = 'data-dc-id="placeholder"';
 
-/** Whether the page is still the placeholder `dc.mjs create` leaves; a missing page counts too. Placeholder pages are small, so larger ones aren't read. */
-async function isPlaceholder(file: string): Promise<boolean> {
-  const info = await stat(file).catch(() => null);
-  if (!info) return true;
-  if (info.size > 4096) return false;
-  return (await readFile(file, "utf8").catch(() => "")).includes(PLACEHOLDER);
+/** The placeholder `dc.mjs create` leaves is small: a bigger page is not one, and is never read here. */
+const PLACEHOLDER_MAX_BYTES = 4096;
+
+/**
+ * Whether the artboard's page is still the placeholder `dc.mjs create` leaves; a missing page counts too. Read only up to
+ * PLACEHOLDER_MAX_BYTES and only inside the design folder (RR2-2): a page too big for the canvas, or one that links out, is
+ * the agent's page, not a placeholder.
+ */
+async function isPlaceholder(root: string, slug: string, file: string): Promise<boolean> {
+  try {
+    return (await store.readSmallPage(root, slug, file, PLACEHOLDER_MAX_BYTES))?.includes(PLACEHOLDER) ?? false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
+  }
 }
 
 /** What the worker remembers per workspace (plugin storage, key `inbox:<ws>`). */
@@ -197,8 +205,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
   async function unfinishedOf(root: string, slug: string): Promise<{ unfinished?: { done: number; total: number } }> {
     const read = await store.readManifest(root, slug);
     if (!read.manifest || read.manifest.artboards.length === 0) return {};
-    const dir = designDir(root, slug);
-    const flags = await Promise.all(read.manifest.artboards.map((artboard) => isPlaceholder(path.join(dir, artboard.file))));
+    const flags = await Promise.all(read.manifest.artboards.map((artboard) => isPlaceholder(root, slug, artboard.file)));
     const left = flags.filter(Boolean).length;
     return left > 0 ? { unfinished: { done: flags.length - left, total: flags.length } } : {};
   }
@@ -244,10 +251,9 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
       const dir = designDir(root, design.slug);
       const boards = await Promise.all(
         read.manifest.artboards.map(async (artboard) => {
-          const file = path.join(dir, artboard.file);
-          const page = await readFile(file, "utf8").catch(() => null);
-          const at = await mtimeOf(file);
-          return { id: artboard.id, title: artboard.title, width: artboard.width, height: artboard.height ?? null, placeholder: page === null || page.includes(PLACEHOLDER), changed: at >= since - 1_000 && own[artboard.id] !== at };
+          const at = await mtimeOf(path.join(dir, artboard.file));
+          const placeholder = await isPlaceholder(root, design.slug, artboard.file);
+          return { id: artboard.id, title: artboard.title, width: artboard.width, height: artboard.height ?? null, placeholder, changed: at >= since - 1_000 && own[artboard.id] !== at };
         }),
       );
       const progress = progressOf(design.slug, design.summary.title, boards);
@@ -353,7 +359,9 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     const target = stopTarget(rows, now, drawing, await followedRun(ws, rows, now), recorded);
     const run = target ? summarizeAgents([target], now) : drawing ? summarizeAgents(rows.filter((row) => agentStateOf(row, now) === "working"), now) : null;
     const banner = bannerFor({ agent, run, fallbackName: agentDisplayName(drew?.agent), drawing, focus, created: await createdIn(ws, now), designs: designs.map((design) => ({ slug: design.slug, title: design.summary.title, state: design.state, updatedAt: design.updatedAt })) }, t);
-    if (banner.slug) banner.round = (await rounds(root, banner.slug)).rounds.length || null;
+    // The round is incidental here: a comments.json that can't be read leaves it unknown, and the design shows its own
+    // storage error, rather than failing the status and the home list of every workspace with it (RR2-1).
+    if (banner.slug) banner.round = (await rounds(root, banner.slug).catch(() => null))?.rounds.length || null;
     const status: WorkspaceStatus = {
       ws,
       agent,

@@ -55,3 +55,20 @@ test('viewArtboard inlines local CSS and images', async () => {
   assert.match(a.html ?? '', /data:image\/png;base64,/)
   assert.match(a.html ?? '', /font:16px system-ui/)
 })
+
+// RR2-2 B: a whole-design load hands each rendered page on before it reads the next, so the pages of a design are never
+// all held at once outside the bounded render cache.
+test('RR2-2: viewDesignMeta hands each page to keep before the next page is read', async () => {
+  const root = makeRoot(['sample-alternatives'])
+  const dir = path.join(root, 'fishbone-design/sample-alternatives')
+  const order: string[] = []
+  const view = await viewDesignMeta(root, 'sample-alternatives', (page) => {
+    order.push(page.id)
+    // Each page kept rewrites the next one: a page read after its predecessor was kept shows the new text.
+    if (page.id === 'ledger-mac') writeFileSync(path.join(dir, 'studio-mac.html'), '<html><body><p data-dc-id="x">rewritten</p></body></html>')
+  })
+  assert.deepEqual(order, view.artboards.map((page) => page.id))
+  const studio = await viewArtboard(root, 'sample-alternatives', 'studio-mac')
+  assert.equal(view.artboards.find((page) => page.id === 'studio-mac')!.source, studio.source)
+  assert.ok(view.artboards.every((page) => page.html === null))
+})

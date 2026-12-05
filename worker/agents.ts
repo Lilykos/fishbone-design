@@ -351,6 +351,7 @@ export async function send(host: HostCaller, input: SendInput, now = Date.now())
   // A new design's request carries an id its create command passes on, so the design is recorded as this agent's.
   const requestId = !input.slug && input.kind === "new" ? newRequestId() : undefined;
   const pointer = await prepare({ root: input.root, cwd: input.cwd ?? input.root }, input.slug, input.kind, input.text, now, requestId);
+  let cancelTracking: (() => void) | undefined;
   if (input.slug) {
     noteWork(input.workspaceId, input.slug, now);
     await dropCreated(input.workspaceId, input.slug);
@@ -359,10 +360,16 @@ export async function send(host: HostCaller, input: SendInput, now = Date.now())
     const known = await store.listSlugs(input.root);
     await noteBrief(input.workspaceId, known, now);
     if (requestId) {
-      trackCreation(host, { workspaceId: input.workspaceId, root: input.root, terminalId: terminalId!, requestId, known, record: chosen ? recordOf(chosen) : null });
+      cancelTracking = trackCreation(host, { workspaceId: input.workspaceId, root: input.root, terminalId: terminalId!, requestId, known, record: chosen ? recordOf(chosen) : null });
     }
   }
-  await deliver(host, terminalId!, pointer, resumed);
+  try {
+    await deliver(host, terminalId!, pointer, resumed);
+  } catch (error) {
+    // Not delivered: no agent works on this request, so no design is waited for or claimed for it (RR2-6).
+    cancelTracking?.();
+    throw error;
+  }
   noteRun(input.workspaceId, terminalId!, input.slug, now);
   return { terminalId: terminalId!, request: pointer.request };
 }
@@ -403,6 +410,7 @@ export async function start(
   const known = await store.listSlugs(input.root);
   await noteBrief(input.workspaceId, known, now);
   const requestId = newRequestId();
+  let cancelTracking: (() => void) | undefined;
   const result = await launchWith(
     host,
     input,
@@ -413,8 +421,14 @@ export async function start(
       return prepare({ root: input.root, cwd: input.cwd ?? input.root }, null, "new", input.text, now, requestId);
     },
     // Before the agent gets its request, so nothing it creates can be missed.
-    (terminalId, row) => trackCreation(host, { workspaceId: input.workspaceId, root: input.root, terminalId, requestId, known, record: recordOf(row) }),
-  );
+    (terminalId, row) => {
+      cancelTracking = trackCreation(host, { workspaceId: input.workspaceId, root: input.root, terminalId, requestId, known, record: recordOf(row) });
+    },
+  ).catch((error: unknown) => {
+    // The brief never reached the agent: no design is waited for or claimed for it (RR2-6).
+    cancelTracking?.();
+    throw error;
+  });
   if (result.cancelled) return result;
   noteRun(input.workspaceId, result.terminalId, null, now);
   return result;
@@ -445,11 +459,13 @@ interface Creation {
 /**
  * Waits for the design a new-design request creates and records it as made by that request's agent. A
  * design names its request in .requests/created.json (written by the CLI's create --request), so two
- * agents started at once each get their own. A design without that mark is taken only when this is the
- * workspace's one request waiting for a design; otherwise it is left unrecorded. The agent's session is
- * taken from Orca as soon as it reports one, so an agent that ends quickly is still known.
+ * agents started at once each get their own. A design without that mark is taken only when it is the one
+ * new unmarked design and this is the workspace's one request waiting for a design; otherwise it is left
+ * unrecorded (RR2-6): an unknown author offers no Stop, a wrong one could stop an unrelated turn. The
+ * agent's session is taken from Orca as soon as it reports one, so an agent that ends quickly is still
+ * known. Returns what stops the wait, for a request that was not delivered.
  */
-function trackCreation(host: HostCaller, creation: Creation): void {
+function trackCreation(host: HostCaller, creation: Creation): () => void {
   const waiting = creating.get(creation.workspaceId) ?? new Set<string>();
   waiting.add(creation.requestId);
   creating.set(creation.workspaceId, waiting);
@@ -464,19 +480,25 @@ function trackCreation(host: HostCaller, creation: Creation): void {
       const row = (await listAgents(host, creation.workspaceId)).find((candidate) => candidate.terminalId === creation.terminalId);
       record = row ? recordOf(row) : null;
     }
+    let ours: string | null = null;
+    const unmarked: string[] = [];
     for (const slug of await store.listSlugs(creation.root)) {
       if (done || seen.has(slug)) continue;
       const by = await store.readCreatedBy(creation.root, slug);
-      const ours = by !== null ? by === creation.requestId : creating.get(creation.workspaceId)?.size === 1;
-      if (!ours) {
-        seen.add(slug);
-        continue;
-      }
-      // Recorded once Orca reports the session; until then the next look tries again.
-      if (!record) continue;
-      await store.rememberDesignAgent(creation.root, slug, record);
-      finish();
+      if (by === null) unmarked.push(slug);
+      else if (by === creation.requestId) ours ??= slug;
+      else seen.add(slug);
     }
+    if (done) return;
+    if (ours === null && unmarked.length > 0) {
+      // Whose an unmarked design is, is a guess: made only when nothing else could have made it.
+      if (unmarked.length === 1 && creating.get(creation.workspaceId)?.size === 1) ours = unmarked[0]!;
+      else for (const slug of unmarked) seen.add(slug);
+    }
+    // Recorded once Orca reports the session; until then the next look tries again.
+    if (ours === null || !record) return;
+    await store.rememberDesignAgent(creation.root, ours, record);
+    finish();
   };
   const check = () => {
     if (done) return;
@@ -509,6 +531,7 @@ function trackCreation(host: HostCaller, creation: Creation): void {
     if (waiting.size === 0 && creating.get(creation.workspaceId) === waiting) creating.delete(creation.workspaceId);
   }
   trackers.add(finish);
+  return finish;
 }
 
 /** Whether a new-design request in the workspace still waits for its design. */

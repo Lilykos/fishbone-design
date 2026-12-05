@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { commentsPrompt, newDesignPrompt } from '../shared/prompts.ts'
 import { addComment, deleteComment, initCanvas } from './store.ts'
 import * as main from './index.ts'
-import { launch, pickTarget, pointerLine, send, start, typing, writeRequest } from './agents.ts'
+import { awaitingDesign, launch, pickTarget, pointerLine, send, start, typing, writeRequest } from './agents.ts'
 import { resetWorkspaceCache } from './workspace.ts'
 import type { AgentRow } from '../shared/protocol.ts'
 
@@ -727,4 +727,66 @@ test('with one agent started, a design it made without the mark is still recorde
   await waitFor(() => 'pricing' in recorded(root))
   assert.deepEqual(recorded(root), { pricing: 'claude:s-ta' })
   await worker.deactivate()
+})
+
+// ---- RR2-6: an unmarked design is never guessed onto a request when that is uncertain ----
+
+/** A design made by the CLI without a request's mark, as another agent or person would. */
+function createUnmarked(root: string, slug: string) {
+  execFileSync(process.execPath, [path.resolve('assets/dc.mjs'), 'create', slug, designJson], { cwd: root, encoding: 'utf8' })
+}
+
+test('RR2-6: a new-design brief that was not delivered waits for no design, and claims none made later', async () => {
+  refusedFast()
+  const root = makeRoot([])
+  await initCanvas(root)
+  const { worker } = await boot(root, { 'agents.list': listed([row({ terminalId: 'term-9', sessionId: 's-run' })]), 'terminal.sendText': { accepted: false } })
+  try {
+    await assert.rejects(worker.request('dc.send', { ws: 'w1', kind: 'new', text: newDesignPrompt('A landing page') }), notAccepted)
+    assert.equal(awaitingDesign('w1'), false, 'no request is left waiting for a design')
+    createUnmarked(root, 'unrelated')
+    await new Promise((resolve) => setTimeout(resolve, 2500))
+    assert.deepEqual(recorded(root), {})
+  } finally {
+    restoreTyping()
+    await worker.deactivate()
+  }
+})
+
+test('RR2-6: an agent started on a brief it never accepted claims no design made later', async () => {
+  refusedFast()
+  const root = makeRoot([])
+  let launched = false
+  const { worker } = await boot(root, {
+    'agents.list': () => listed(launched ? [row({ terminalId: 'N', sessionId: 's-n' })] : []),
+    'agent.launch': () => { launched = true; return { terminalId: 'N' } },
+    'terminal.sendText': { accepted: false },
+  })
+  try {
+    await assert.rejects(worker.request('dc.start', { ws: 'w1', brief: 'A pricing page', agent: 'claude' }), notAccepted)
+    assert.equal(awaitingDesign('w1'), false)
+    createUnmarked(root, 'unrelated')
+    await new Promise((resolve) => setTimeout(resolve, 2500))
+    assert.deepEqual(recorded(root), {})
+  } finally {
+    restoreTyping()
+    await worker.deactivate()
+  }
+})
+
+test('RR2-6: with two new designs and neither marked, neither is guessed onto the one waiting request', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  const { worker } = await boot(root, { 'agents.list': listed([row({ terminalId: 'term-9', sessionId: 's-run' })]) })
+  try {
+    await worker.request('dc.send', { ws: 'w1', kind: 'new', text: newDesignPrompt('A landing page') })
+    // Both appear before the worker looks again: this process is blocked while they are made.
+    createUnmarked(root, 'one')
+    createUnmarked(root, 'two')
+    await new Promise((resolve) => setTimeout(resolve, 2500))
+    assert.deepEqual(recorded(root), {})
+    assert.equal(awaitingDesign('w1'), true, 'the request still waits for the design it marks')
+  } finally {
+    await worker.deactivate()
+  }
 })

@@ -1,5 +1,5 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { makeRoot, workspaces } from '../tests/helpers.ts'
 import * as main from './index.ts'
@@ -773,4 +773,72 @@ test('a workspace Orca announces before its list has it is looked for again shor
   await new Promise((resolve) => setTimeout(resolve, 1_000))
   assert.equal(listedPosts(worker), 1)
   await worker.deactivate()
+})
+
+// RR2-1: one design's unreadable comments.json or tweaks.json is that design's own error state, never a failure of
+// the whole home list. The banner names the design while the agent works on it (and after, for review), so its
+// round count must not need the file.
+for (const [name, broken] of [['comments.json', '{"version":1,"nextNumber":'], ['tweaks.json', '{"version":']] as const) {
+  for (const agent of ['working', 'done'] as const) {
+    test(`RR2-1: a corrupt ${name} in the design the banner names (agent ${agent}) shows that design's error and lists the rest`, async () => {
+      const root = makeRoot(['minimal'])
+      await initCanvas(root)
+      const old = new Date(Date.now() - 3_600_000)
+      for (const file of ['a.html', 'design.json', 'style.css', 'assets/p.png']) utimesSync(path.join(root, 'fishbone-design/minimal', file), old, old)
+      drawDesign(root, 'pricing', 'Pricing page', [true, true])
+      writeFileSync(path.join(root, 'fishbone-design/pricing', name), broken)
+      const { worker } = await boot(root, { agents: [agentRow(agent, Date.now() - 20_000)], storage: seenAMinuteAgo })
+      try {
+        const status = await worker.request('dc.status', { ws: 'w1' })
+        assert.equal(status.banner.slug, 'pricing')
+        assert.equal(status.banner.round, null)
+        const home = await worker.request('dc.home', {})
+        assert.deepEqual(home.designs.map((d) => d.slug).sort(), ['minimal', 'pricing'])
+        const pricing = home.designs.find((d) => d.slug === 'pricing')!
+        assert.equal(pricing.storageError?.file, name)
+        assert.match(pricing.storageError?.detail ?? '', new RegExp(`pricing/${name.replace('.', '\\.')} is not valid JSON`))
+        assert.equal(home.designs.find((d) => d.slug === 'minimal')!.storageError, null)
+        // History still says the file can't be read, rather than "nothing sent yet".
+        if (name === 'comments.json') await assert.rejects(worker.request('dc.rounds', { ws: 'w1', slug: 'pricing' }), /comments\.json is not valid JSON/)
+      } finally {
+        await worker.deactivate()
+      }
+    })
+  }
+}
+
+// RR2-2 A: the status scanner reads a page only within the rendering budget, and only inside its design folder.
+test('RR2-2: while the agent works, a page over the size limit is not read: it is a written page, not a placeholder', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'pricing', 'Pricing page', [true, true])
+  // Over the 8 MB limit, and carrying the placeholder's mark: read whole, it made the design look half drawn.
+  writeFileSync(path.join(root, 'fishbone-design/pricing/b2.html'), `<main data-dc-id="placeholder">x</main><!--${'x'.repeat(9 * 1024 * 1024)}-->`)
+  const { worker } = await boot(root, { agents: [agentRow('working', Date.now() - 20_000)], storage: seenAMinuteAgo })
+  try {
+    const status = await worker.request('dc.status', { ws: 'w1' })
+    assert.equal(status.drawing?.slug, 'pricing')
+    assert.equal(status.drawing?.mode, 'revising')
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('RR2-2: while the agent works, a page that links out of its design folder is not read', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'pricing', 'Pricing page', [true, true])
+  const outside = path.join(root, 'outside.html')
+  writeFileSync(outside, '<html><body><main data-dc-id="placeholder">read through a link</main></body></html>')
+  rmSync(path.join(root, 'fishbone-design/pricing/b2.html'))
+  symlinkSync(outside, path.join(root, 'fishbone-design/pricing/b2.html'))
+  const { worker } = await boot(root, { agents: [agentRow('working', Date.now() - 20_000)], storage: seenAMinuteAgo })
+  try {
+    const status = await worker.request('dc.status', { ws: 'w1' })
+    assert.equal(status.drawing?.slug, 'pricing')
+    // Read through the link, the outside file's placeholder mark made the design look half drawn.
+    assert.equal(status.drawing?.mode, 'revising')
+  } finally {
+    await worker.deactivate()
+  }
 })

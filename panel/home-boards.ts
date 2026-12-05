@@ -7,6 +7,8 @@ import type { DrawingBoard } from "../shared/protocol";
 import { readChunks } from "../editor/api";
 import { buildPreviewSrcdoc } from "../editor/runtime";
 import { el } from "./home-dom";
+import { PageCache } from "./page-cache";
+import { MAX_PAGE_CHARS } from "../shared/page-budget";
 
 const request = (name: string, input: unknown) => orca.plugin.request(name as never, input as never) as Promise<any>;
 
@@ -29,32 +31,14 @@ export function fitPreview(board: Pick<DrawingBoard, "width" | "height">): { sca
 }
 
 // The pages fetched so far, keyed by design, artboard and update time: a checklist that redraws never asks for a page twice.
-// At most PAGES_CAP, least recently used first out.
+// At most PAGES_CAP pages and about one largest page's worth of characters together (RR2-2), least recently used first out.
 const PAGES_CAP = 60;
-const pages = new Map<string, Promise<string | null>>();
+const pages = new PageCache<string>({ maxEntries: PAGES_CAP, maxChars: MAX_PAGE_CHARS, sizeOf: (html) => html.length });
 
 function pageOf(ws: string, slug: string, artboardId: string, updatedAt: number): Promise<string | null> {
-  const key = `${ws}|${slug}|${artboardId}|${updatedAt}`;
-  let page = pages.get(key);
-  if (page) {
-    pages.delete(key);
-    pages.set(key, page);
-    return page;
-  }
-  page = readChunks((offset, transfer) => request("dc.artboard", { ws, slug, artboardId, offset, ...(transfer ? { transfer } : {}) })).then(({ text, last }) => (last.error || !text ? null : text));
-  pages.set(key, page);
-  for (const old of pages.keys()) {
-    if (pages.size <= PAGES_CAP) break;
-    pages.delete(old);
-  }
-  // A page that failed or came back empty is forgotten, so the next checklist asks again.
-  page.then(
-    (html) => {
-      if (html === null) pages.delete(key);
-    },
-    () => pages.delete(key),
+  return pages.get(`${ws}|${slug}|${artboardId}|${updatedAt}`, () =>
+    readChunks((offset, transfer) => request("dc.artboard", { ws, slug, artboardId, offset, ...(transfer ? { transfer } : {}) })).then(({ text, last }) => (last.error || !text ? null : text)),
   );
-  return page;
 }
 
 /** An empty preview box for an artboard, sized to the artboard's aspect ratio. Call setPreview to fill it. */
