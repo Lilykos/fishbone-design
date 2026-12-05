@@ -1291,6 +1291,24 @@ async function loadAll(c: Mounted) {
   for (let round = 0; round < 12; round++) {
     const fresh = aliveIds(c).filter((id) => !told.has(id))
     if (!fresh.length) return
+test('D6: the first fit waits for the stage\'s final size, and is the same fit as pressing Fit; later resizes keep the zoom', async () => {
+  const c = await mount(twenty())
+  const first = zoom(c)
+  // The stage is still being laid out (Orca does it in steps): it ends up smaller than it first reported.
+  c.dom.resize(700, 480)
+  await c.settle(60)
+  const opened = zoom(c)
+  assert.notEqual(opened, first, 'the fit follows the stage while it settles')
+  press(c, c.root, '0')
+  await c.settle(400)
+  assert.equal(zoom(c), opened, 'pressing Fit gives the zoom the first fit already had')
+  // Once the stage has been still for a moment, a resize keeps the zoom, as before.
+  await c.settle(700)
+  c.dom.resize(1400, 900)
+  await c.settle(60)
+  assert.equal(zoom(c), opened, 'a later resize does not refit')
+})
+
     for (const id of fresh) {
       told.add(id)
       fromPage(c, id, { type: 'ready', height: 900 })

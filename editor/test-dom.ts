@@ -27,17 +27,26 @@ export interface TestDom {
   host: HTMLElement
   /** Lets timers, microtasks and the canvas's animation-frame work run. */
   settle(ms?: number): Promise<void>
+  /** The stage becomes this size (every element reports it, as in the window) and the resize observers fire. */
+  resize(width: number, height: number): void
   close(): void
 }
 
 class Observer {
+  /** Every ResizeObserver the canvas made, so a test can say the stage changed size (see `TestDom.resize`). */
+  static resizing: Observer[] = []
+  constructor(readonly callback?: () => void) {
+    Observer.resizing.push(this)
+  }
   observe() {}
   unobserve() {}
   disconnect() {}
 }
 
 /** Installs a fresh window as globals. Call `close()` (in `afterEach`) to tear it down. */
-export function installDom(WindowCtor: WindowClass, size = { width: 1200, height: 800 }): TestDom {
+export function installDom(WindowCtor: WindowClass, sizeIn = { width: 1200, height: 800 }): TestDom {
+  const size = { ...sizeIn }
+  Observer.resizing = []
   const win = new WindowCtor({ width: size.width, height: size.height, settings: { disableIframePageLoading: true, disableJavaScriptEvaluation: true } })
   const w = win as unknown as Record<string, unknown>
   // happy-dom has no layout: every element reports the window's size, so the canvas has room to lay boards out.
@@ -66,6 +75,11 @@ export function installDom(WindowCtor: WindowClass, size = { width: 1200, height
     win,
     document: win.document as unknown as Document,
     host: host as unknown as HTMLElement,
+    resize(width, height) {
+      size.width = width
+      size.height = height
+      for (const observer of Observer.resizing) observer.callback?.()
+    },
     settle: (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms)).then(() => new Promise((resolve) => setTimeout(resolve, 30))),
     close() {
       win.close()

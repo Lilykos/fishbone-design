@@ -946,6 +946,16 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     frame = win!.requestAnimationFrame(step);
   }
 
+  /** True from a design's first layout until its stage has stopped changing size (and the person has not moved the view). */
+  let openFitSettling = false;
+  let openFitTimer: ReturnType<typeof setTimeout> | null = null;
+  const OPEN_FIT_SETTLE_MS = 600;
+  function holdOpenFit(): void {
+    openFitSettling = true;
+    if (openFitTimer) clearTimeout(openFitTimer);
+    openFitTimer = setTimeout(() => (openFitSettling = false), OPEN_FIT_SETTLE_MS);
+  }
+
   /** The Fit button glides; afterwards the view follows the window again, as Fit always did. */
   function fitGlide(): void {
     const { width, height } = visibleSize();
@@ -1011,6 +1021,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     // A window or side-panel resize of more than 25 % wraps again; a zoom never does.
     const resized = settledLayout?.sized && vw > 0 && Math.abs(vw - settledLayout.vw) / settledLayout.vw > 0.25;
     if (!settledLayout || settledLayout.key !== key || (!settledLayout.sized && vw > 0 && vh > 0) || resized) {
+      if (!settledLayout || settledLayout.key !== key) holdOpenFit();
       settledLayout = { key, vw, sized: vw > 0 && vh > 0, ...settleLayout(boardSizes, vw, vh) };
     }
     laidOutSpace = settledLayout.labelSpace;
@@ -4443,7 +4454,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     stopGlide();
     const size = viewportSize();
     const shown = [...boards.values()].some((board) => board.placed);
-    if (shown && fitFollows) fit();
+    // The first fit of a design waits for the stage's final size: while the stage is still settling (Orca lays the editor out in steps), each size fits again, with the same function the Fit button uses.
+    if (shown && openFitSettling && !userMoved) {
+      holdOpenFit();
+      settledLayout = null;
+      relayout();
+    } else if (shown && fitFollows) fit();
     else if (shown && (lastSize.width > 0 || lastSize.height > 0)) {
       setView(keepCentered(view, contentBounds(), lastSize, size), true);
     } else if (!userMoved) fit();
@@ -4684,3 +4700,4 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     },
   };
 }
+      if (openFitTimer) clearTimeout(openFitTimer);
