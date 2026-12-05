@@ -8961,7 +8961,7 @@ function formatTweaks(manifest, values) {
 }
 
 // worker/paths.ts
-import { lstatSync } from "node:fs";
+import { lstatSync, readdirSync } from "node:fs";
 import { readdir, readFile, realpath, rename } from "node:fs/promises";
 import path from "node:path";
 
@@ -9082,14 +9082,28 @@ function isCanvasFolder(folder) {
     (marker) => lstatSync(path.join(folder, marker), { throwIfNoEntry: false })?.isFile()
   );
 }
+function countDesigns(folder) {
+  let entries;
+  try {
+    entries = readdirSync(folder, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  return entries.filter((entry) => entry.isDirectory() && lstatSync(path.join(folder, entry.name, MANIFEST_FILE), { throwIfNoEntry: false })?.isFile()).length;
+}
+function legacyCanvases(workspaceRoot) {
+  return LEGACY_DESIGN_DIRS.map((name) => path.join(workspaceRoot, name)).filter(
+    (legacy) => lstatSync(legacy, { throwIfNoEntry: false })?.isDirectory() && isCanvasFolder(legacy)
+  );
+}
 function designRoot(workspaceRoot) {
   const current = path.join(workspaceRoot, DESIGN_DIR);
-  if (isCanvasFolder(current)) return current;
-  for (const name of LEGACY_DESIGN_DIRS) {
-    const legacy = path.join(workspaceRoot, name);
-    if (lstatSync(legacy, { throwIfNoEntry: false })?.isDirectory() && isCanvasFolder(legacy)) return legacy;
+  const legacy = legacyCanvases(workspaceRoot);
+  if (isCanvasFolder(current)) {
+    if (countDesigns(current) > 0) return current;
+    return legacy.find((folder) => countDesigns(folder) > 0) ?? current;
   }
-  return current;
+  return legacy[0] ?? current;
 }
 function designDir(workspaceRoot, slug) {
   return path.join(designRoot(workspaceRoot), slug);

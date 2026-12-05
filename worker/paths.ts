@@ -1,5 +1,5 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
-import { lstatSync } from "node:fs";
+import { lstatSync, readdirSync } from "node:fs";
 import { readdir, readFile, realpath, rename } from "node:fs/promises";
 import path from "node:path";
 import { CANVAS_ENTRY, CANVAS_FILE, DESIGN_DIR, LEGACY_DESIGN_DIRS, MANIFEST_FILE, README_FILE, REQUESTS_DIR, TRASH_DIR } from "../shared/design";
@@ -13,20 +13,51 @@ export function isCanvasFolder(folder: string): boolean {
   );
 }
 
+/** How many design folders (a child folder with a design.json) a canvas folder holds. */
+function countDesigns(folder: string): number {
+  let entries;
+  try {
+    entries = readdirSync(folder, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  return entries.filter((entry) => entry.isDirectory() && lstatSync(path.join(folder, entry.name, MANIFEST_FILE), { throwIfNoEntry: false })?.isFile()).length;
+}
+
+/** The workspace's canvases still under an older name (orcanvas/, design/), newest name first. */
+function legacyCanvases(workspaceRoot: string): string[] {
+  return LEGACY_DESIGN_DIRS.map((name) => path.join(workspaceRoot, name)).filter(
+    (legacy) => lstatSync(legacy, { throwIfNoEntry: false })?.isDirectory() && isCanvasFolder(legacy),
+  );
+}
+
 /**
  * The workspace's canvas folder. Only looks: nothing is moved here (lists, watchers and scans of other
- * workspaces call it). fishbone-design/ when it is a canvas; else a canvas still under an older name
- * (orcanvas/, design/), used where it is until migrateCanvas moves it on an explicit open; else
- * fishbone-design/, to be made.
+ * workspaces call it). fishbone-design/ when it is a canvas, unless it has no designs and a canvas under
+ * an older name (orcanvas/, design/) has some; else that older canvas, used where it is until
+ * migrateCanvas moves it on an explicit open; else fishbone-design/, to be made.
  */
 export function designRoot(workspaceRoot: string): string {
   const current = path.join(workspaceRoot, DESIGN_DIR);
-  if (isCanvasFolder(current)) return current;
-  for (const name of LEGACY_DESIGN_DIRS) {
-    const legacy = path.join(workspaceRoot, name);
-    if (lstatSync(legacy, { throwIfNoEntry: false })?.isDirectory() && isCanvasFolder(legacy)) return legacy;
+  const legacy = legacyCanvases(workspaceRoot);
+  if (isCanvasFolder(current)) {
+    if (countDesigns(current) > 0) return current;
+    return legacy.find((folder) => countDesigns(folder) > 0) ?? current;
   }
-  return current;
+  return legacy[0] ?? current;
+}
+
+/**
+ * A canvas under an older name whose designs are not listed because fishbone-design/ is in use: the
+ * panel says how many are still there. null when there is none.
+ */
+export function olderCanvas(workspaceRoot: string): { folder: string; designs: number } | null {
+  const used = designRoot(workspaceRoot);
+  for (const folder of legacyCanvases(workspaceRoot)) {
+    const designs = folder === used ? 0 : countDesigns(folder);
+    if (designs > 0) return { folder: path.basename(folder), designs };
+  }
+  return null;
 }
 
 /** What migrateCanvas did with a canvas under an older name: moved it, or why it left it where it is. */
