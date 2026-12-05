@@ -23,6 +23,7 @@
   - A send goes to the design, and the agent, you pressed Send on, also when you open another design while the agent list is still loading.
   - A page, thumbnail or export that changes while it loads is never shown or saved half old, half new: each load reads one snapshot, and a page that keeps changing says it couldn't load.
   - One page can't make the canvas build an unbounded document: its HTML, the files it uses (each copy counted) and how often it refers to them have limits, and a page over one says which on its board. What the worker and the canvas keep between loads is bounded too.
+  - A comments.json or tweaks.json that is there but can't be read is shown as such, never as no comments or the default tweaks: the canvas says which file and what to do (with Try again) and keeps what it last read, the Tweaks tab saves nothing until the file reads, and the panel lists the design in Needs you.
   - All designs and search include every design; an older workspace's designs are no longer cut off by the newest 24 elsewhere.
   - With reduced motion on, nothing on the canvas spins or scales when pressed, and overlays fade in 120 ms.
 - **Fixes from the live check of the family look:**
