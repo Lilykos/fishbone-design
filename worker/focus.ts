@@ -125,6 +125,8 @@ export interface Run {
   terminalId: string;
   slug: string | null;
   at: number;
+  /** The last look at the turn the request started (stop.ts followRun); absent until it is seen. */
+  seen?: { state: string; since: number } | null;
 }
 const runMemory = new Map<string, Run | null>();
 
@@ -134,17 +136,29 @@ export function noteRun(ws: string, terminalId: string, slug: string | null, now
   void store?.set(`run:${ws}`, run as never).catch(() => {});
 }
 
+/** The run after another look at its turn (stop.ts followRun): kept when unchanged, else stored; null retires it. */
+export function updateRun(ws: string, run: Run | null): void {
+  if ((runMemory.get(ws) ?? null) === run) return;
+  runMemory.set(ws, run);
+  void store?.set(`run:${ws}`, run as never).catch(() => {});
+}
+
 export async function lastRun(ws: string): Promise<Run | null> {
   let run = runMemory.get(ws);
   if (run === undefined) {
     const stored = (await store?.get(`run:${ws}`).catch(() => null)) as Partial<Run> | null | undefined;
     run = stored && typeof stored.terminalId === "string" && typeof stored.at === "number" && (stored.slug === null || typeof stored.slug === "string")
-      ? { terminalId: stored.terminalId, slug: stored.slug, at: stored.at }
+      ? { terminalId: stored.terminalId, slug: stored.slug, at: stored.at, seen: seenOf(stored.seen) }
       : null;
     runMemory.set(ws, run);
   }
   return run;
 }
+
+const seenOf = (value: unknown): Run["seen"] => {
+  const seen = value as Partial<NonNullable<Run["seen"]>> | null | undefined;
+  return seen && typeof seen.state === "string" && typeof seen.since === "number" ? { state: seen.state, since: seen.since } : null;
+};
 
 /** A workspace that no longer exists keeps nothing. */
 export function forgetWorkspace(ws: string): void {

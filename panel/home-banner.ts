@@ -174,14 +174,38 @@ function workingCard(name: string, agentKind: string | null, ...children: HTMLEl
   return card;
 }
 
-/** Paints the cards about the agent into `host`: nothing when the agent is idle. */
+/** The agent on the design run; older workers say nothing about the run, and the workspace's agent is the one drawing then. */
+export const runnerOf = (status: WorkspaceStatus): WorkspaceStatus["agent"] | null =>
+  status.run !== undefined ? status.run : status.agent.state === "working" ? status.agent : null;
+
+/** The callout when an agent of the workspace needs an answer; kept when it says the same, so it does not enter again. */
+function answerCallout(kept: Element | null, text: string, agent: { agent: string | null; name: string }): HTMLElement {
+  const key = `${agent.agent ?? ""}|${agent.name}|${text}`;
+  if (kept instanceof HTMLElement && kept.dataset.answer === key) return kept;
+  const card = el("section", "card callout tone warning");
+  card.dataset.answer = key;
+  card.setAttribute("aria-label", t("panelNeedsYou"));
+  const body = el("div", "wk");
+  body.append(say(text, null));
+  card.append(titleRow(icon("msgDot", 14), t("panelNeedsYou"), { mark: agentMark(agent.agent), name: agent.name }), body);
+  return card;
+}
+
+/**
+ * Paints the cards about the agent into `host`: nothing when the agent is idle. The design run (the Working card, named
+ * after the agent drawing, with its Stop) and the workspace's attention (another agent that needs an answer) are separate
+ * cards, so one never takes the other's name or button.
+ */
 export function renderBanner(host: HTMLElement, input: BannerInput, actions: BannerActions): void {
   const { status, designs, now } = input;
   const { banner, agent, drawing } = status;
   const name = agent.name || t("bannerAgentFallback");
+  const runner = runnerOf(status);
+  const answer = banner.kind === "needs-answer" || agent.state === "needs-answer" ? { text: banner.kind === "needs-answer" ? banner.text : t("bannerNeedsAnswer", { agent: name }), agent: agent.agent, name } : null;
   // Drawing or revising: the checklist, with a way to watch it on the canvas, and Stop when the worker can stop the agent.
   // The card is kept while the same design is drawn: its previews are frames of the artboards, and a frame moved or made again would load its page again.
-  if (drawing && agent.state === "working" && (banner.kind === "drawing" || banner.kind === "revising")) {
+  if (drawing && runner?.state === "working") {
+    const runName = runner.name || t("bannerAgentFallback");
     const creating = drawing.mode === "creating";
     const first = drawing.comments
       ? { label: t("panelTileComments"), value: t("panelTileOf", { n: String(drawing.comments.done), total: String(drawing.comments.total) }) }
@@ -190,12 +214,13 @@ export function renderBanner(host: HTMLElement, input: BannerInput, actions: Ban
     const design = designs.find((candidate) => candidate.slug === drawing.slug);
     const noun = design?.kind === "wireframe" || design?.kind === "prototype" ? t(`panelNoun_${design.kind}`) : t("panelNoun_design");
     const text = creating ? t("panelSayDrawing", { design: drawing.title, kind: noun }) : t("panelSayRevising", { design: drawing.title });
-    const started = ago(agent.since ?? now, now);
+    const started = ago(runner.since ?? now, now);
     const key = `${status.ws}|${drawing.slug}|${drawing.mode}`;
     const updatedAt = design?.updatedAt ?? 0;
     const kept = host.firstElementChild as HTMLElement | null;
+    const keptAnswer = kept?.nextElementSibling ?? null;
     if (kept?.dataset.drawing === key) {
-      kept.querySelector(".st .push")!.lastChild!.textContent = name;
+      kept.querySelector(".st .push")!.lastChild!.textContent = runName;
       if (kept.querySelector(".say")!.textContent !== text) kept.querySelector(".say")!.replaceWith(say(text, drawing.title));
       tiles(kept.querySelector<HTMLElement>(".tiles"), first, started);
       bar(kept.querySelector<HTMLElement>(".bar"), drawing.artboards, barLabel);
@@ -204,27 +229,25 @@ export function renderBanner(host: HTMLElement, input: BannerInput, actions: Ban
       kept.querySelector(".acts")!.remove();
       kept.querySelector(".stopfail")?.remove();
       kept.querySelector(".wk")!.append(...liveFooter(input, actions, drawing.slug));
+      const callout = answer ? answerCallout(keptAnswer, answer.text, answer) : null;
+      if (callout !== keptAnswer) keptAnswer?.remove();
+      if (callout && callout !== keptAnswer) host.append(callout);
       return;
     }
     host.replaceChildren();
-    const card = workingCard(name, agent.agent, say(text, drawing.title), tiles(null, first, started), bar(null, drawing.artboards, barLabel), checklist(null, status.ws, drawing.slug, updatedAt, drawing.artboards), ...liveFooter(input, actions, drawing.slug));
+    const card = workingCard(runName, runner.agent, say(text, drawing.title), tiles(null, first, started), bar(null, drawing.artboards, barLabel), checklist(null, status.ws, drawing.slug, updatedAt, drawing.artboards), ...liveFooter(input, actions, drawing.slug));
     card.dataset.drawing = key;
     host.append(card);
+    if (answer) host.append(answerCallout(null, answer.text, answer));
+    return;
+  }
+
+  if (answer) {
+    host.replaceChildren(answerCallout(host.firstElementChild, answer.text, answer));
     return;
   }
 
   host.replaceChildren();
-
-  if (banner.kind === "needs-answer") {
-    const card = el("section", "card callout tone warning");
-    card.setAttribute("aria-label", t("panelNeedsYou"));
-    const body = el("div", "wk");
-    body.append(say(banner.text, null));
-    card.append(titleRow(icon("msgDot", 14), t("panelNeedsYou"), { mark: agentMark(agent.agent), name }), body);
-    host.append(card);
-    return;
-  }
-
   // The agent is working, but not on a design we can tell.
   if (agent.state === "working") host.append(workingCard(name, agent.agent, say(banner.text, null)));
 }

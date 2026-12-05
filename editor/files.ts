@@ -1,4 +1,5 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
+import { cancelled } from "./api";
 /** Whether this client can open a file picker: the web and desktop apps, not the phone apps. */
 export const canPickFiles = typeof document !== "undefined" && typeof document.createElement === "function";
 
@@ -74,4 +75,19 @@ export function watchFileDrops(host: HTMLElement, handlers: FileDropHandlers): (
     host.removeEventListener("dragleave", onLeave);
     host.removeEventListener("drop", onDrop);
   };
+}
+
+/** Orca's Save As, as much of it as saving a zip needs. */
+export interface SaveAs {
+  saveAs(options: { suggestedName: string; mimeType: string; data: ArrayBuffer }): Promise<{ status: "saved" | "cancelled" }>;
+}
+
+/**
+ * Offers a zip in Orca's save dialog. When the person cancels it, this throws `cancelled()`: nothing was saved, so nothing
+ * may say "Exported", and the canvas treats it as no error either (review U4).
+ */
+export async function saveZip(files: SaveAs | undefined, fileName: string, bytes: Uint8Array): Promise<void> {
+  if (!files) return;
+  const { status } = await files.saveAs({ suggestedName: fileName, mimeType: "application/zip", data: bytes.slice().buffer as ArrayBuffer });
+  if (status !== "saved") throw cancelled();
 }

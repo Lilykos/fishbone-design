@@ -6,8 +6,8 @@ import type { HomeDesign, HomeWorkspace, WorkspaceStatus } from "../shared/proto
 import { describeFailure } from "../editor/errors";
 import { t } from "../editor/i18n";
 import { pinColor, readSettings, writeSetting, type SettingKey, type Settings } from "../shared/settings";
-import { bannerKey, renderBanner, titleRow, workingMark } from "./home-banner";
-import { createComposer } from "./home-composer";
+import { bannerKey, renderBanner, runnerOf, titleRow, workingMark } from "./home-banner";
+import { createComposer, type StartProblem } from "./home-composer";
 import { css } from "./home-css";
 import { agentLabel, ago, el, icon } from "./home-dom";
 import { headlineFor, paintHeadline } from "./home-headline";
@@ -44,7 +44,7 @@ let othersOpen = (await stored("home:othersOpen")) === true;
 const savedLater = await stored("home:later");
 let later: Record<string, string> = savedLater && typeof savedLater === "object" ? (savedLater as Record<string, string>) : {};
 // What Create just sent, until the agent's first artboard exists: the banner says it is on its way.
-let started: { ws: string; known: Set<string>; brief: string; agent: string; at: number; sawWorking: boolean } | null = null;
+let started: { ws: string; known: Set<string>; brief: string; agent: string; at: number; sawWorking: boolean; problem?: StartProblem } | null = null;
 let startedTimer: ReturnType<typeof setTimeout> | null = null;
 
 const style = el("style");
@@ -129,8 +129,8 @@ const composer = createComposer({
   workspace: () => chosenWs,
   workspaceCount: () => workspaces.length,
   knownSlugs: (ws) => designs.filter((design) => design.ws === ws).map((design) => design.slug),
-  started({ ws, brief, known, agent }) {
-    showStarted(ws, brief, known, agent);
+  started({ ws, brief, known, agent, problem }) {
+    showStarted(ws, brief, known, agent, problem);
     screen = "list";
     render();
     newButton.focus();
@@ -226,15 +226,26 @@ function hideStarted(): void {
   startedTimer = null;
   started = null;
 }
-function showStarted(ws: string, brief: string, known: string[], agent: string): void {
+function showStarted(ws: string, brief: string, known: string[], agent: string, problem?: StartProblem): void {
   hideStarted();
-  started = { ws, known: new Set(known), brief, agent, at: Date.now(), sawWorking: false };
+  started = { ws, known: new Set(known), brief, agent, at: Date.now(), sawWorking: false, ...(problem ? { problem } : {}) };
   startedTimer = setTimeout(() => {
     hideStarted();
     render();
   }, 10 * 60_000);
   // In a browser the timer is a number; under Node (tests) it must not hold the process open for ten minutes.
   (startedTimer as { unref?: () => void }).unref?.();
+}
+
+/** Open canvas on the Sent to card, after the canvas did not open on Create: the problem goes once it opens, else says why again. */
+async function openCanvasAgain(sent: NonNullable<typeof started>): Promise<void> {
+  try {
+    await request("dc.openCanvas", { ws: sent.ws });
+    if (started === sent) delete started.problem;
+  } catch (error) {
+    if (started === sent) started.problem = { text: t("panelSentOpenFailed", { agent: sent.agent, error: describeFailure(error) }), openCanvas: true };
+  }
+  paintBanner();
 }
 
 /** Stop, per workspace: pressed and waiting for the agent to stop, or failed the last time. Dropped when the agent is no longer working. */
@@ -280,12 +291,13 @@ function settleStarted(status: WorkspaceStatus | null): void {
 function paintBanner(): void {
   const status = statusOf();
   if (started && started.ws === chosenWs) settleStarted(status);
-  const working = status !== null && status.drawing !== null && status.agent.state === "working";
+  const working = status !== null && status.drawing !== null && runnerOf(status)?.state === "working";
   if (started && started.ws === chosenWs && !working) {
     // Kept while the same request is waiting, so the card is not made (and does not enter) again on every status.
-    if (bannerHost.firstElementChild instanceof HTMLElement && bannerHost.firstElementChild.dataset.sent === String(started.at)) return;
+    const sentKey = `${started.at}|${started.problem?.text ?? ""}`;
+    if (bannerHost.firstElementChild instanceof HTMLElement && bannerHost.firstElementChild.dataset.sent === sentKey) return;
     const card = el("section", "card working sent");
-    card.dataset.sent = String(started.at);
+    card.dataset.sent = sentKey;
     card.setAttribute("aria-label", t("panelWorking"));
     const body = el("div", "wk");
     const line = el("p", "say");
@@ -295,6 +307,21 @@ function paintBanner(): void {
     quote.title = started.brief;
     line.append(quote);
     body.append(line);
+    // The request went out; what failed after it (opening the canvas) is said here, with a way to try that again.
+    const { problem } = started;
+    if (problem) {
+      const failed = el("p", "stopfail", problem.text);
+      failed.setAttribute("role", "alert");
+      body.append(failed);
+      if (problem.openCanvas) {
+        const acts = el("div", "acts");
+        const retry = el("button", "btn raised sm", t("panelOpenCanvas"));
+        retry.type = "button";
+        retry.addEventListener("click", () => void openCanvasAgain(started!));
+        acts.append(retry);
+        body.append(acts);
+      }
+    }
     card.append(titleRow(workingMark(), t("panelSentTo", { agent: status?.agent.name || started.agent })), body);
     bannerHost.replaceChildren(card);
     return;
@@ -635,7 +662,7 @@ orca.plugin.on("dc.workspaces", () => {
 // The agent's state, the drawing in progress and the banner: pushed whenever they change.
 orca.plugin.on("dc.status", ({ ws, status }) => {
   statuses.set(ws, status);
-  if (status.agent.state !== "working") {
+  if (runnerOf(status)?.state !== "working") {
     clearTimeout(stopping.get(ws)?.timer);
     stopping.delete(ws);
   }

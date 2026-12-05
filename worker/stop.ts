@@ -22,10 +22,54 @@ export function canStop(host: HostCaller, terminalId: string | null, agent: stri
   return host.has?.(INTERRUPT_METHOD) === true || (!!agent && ESCAPE_AGENTS.has(agent));
 }
 
+/** How soon after a request is typed the agent's turn on it has to have begun to count as that turn. */
+export const TURN_START_MS = 60_000;
+
+/** One look at a terminal's agent: Orca's state for it and since when (null when Orca did not say). */
+export interface TurnSeen {
+  terminalId: string | null;
+  state: string;
+  since: number | null;
+}
+
+const LIVE = new Set(["working", "blocked", "waiting"]);
+
+/**
+ * The run after one look at its terminal. The turn the request started is the first working spell that began within
+ * TURN_START_MS of it (or was already going when it was typed); it is recorded in `seen` and followed through questions
+ * (blocked, waiting). The run is retired (null) when that turn ends, when a turn begins long after the request without
+ * one seen before, or when a new working spell shows up with nothing seen in between, since that may be another turn.
+ */
+export function followRun(run: Run, look: TurnSeen, now: number): Run | null {
+  if (look.terminalId !== run.terminalId) return run;
+  const since = look.since ?? now;
+  const live = LIVE.has(look.state);
+  const prev = run.seen ?? null;
+  if (!prev) {
+    if (!live) return since >= run.at ? null : run;
+    if (since > run.at + TURN_START_MS) return null;
+    // A question from before the request is not the turn on it; the working spell after it is.
+    if (look.state !== "working" && since < run.at) return run;
+    return { ...run, seen: { state: look.state, since } };
+  }
+  if (prev.state === look.state && prev.since === since) return run;
+  if (!live) return since >= prev.since ? null : run;
+  if (since < prev.since) return run;
+  if (look.state === "working" && prev.state === "working") return null;
+  return { ...run, seen: { state: look.state, since } };
+}
+
+/** The run after a look at every row: what its terminal says now. */
+export function followRows(run: Run | null, rows: readonly AgentRow[], now: number): Run | null {
+  if (!run) return null;
+  const row = rows.find((candidate) => candidate.terminalId === run.terminalId);
+  return row ? followRun(run, { terminalId: row.terminalId, state: row.state, since: row.stateStartedAt ?? null }, now) : run;
+}
+
 /**
  * The agent Stop is for: the one on the design being drawn, or on the last request when nothing is drawn yet.
- * Known from the terminal the worker last sent a request to (`run`), else from the session recorded as the
- * design's author. null when neither names an agent that is working now, so Stop is not offered.
+ * Known from the turn the last request started in its terminal (`run`, while that turn lasts), else from the session
+ * recorded as the design's author. null when neither names an agent that is working now, so Stop is not offered.
  */
 export function stopTarget(
   rows: readonly AgentRow[],
@@ -36,10 +80,11 @@ export function stopTarget(
 ): AgentRow | null {
   const working = (match: (row: AgentRow) => boolean) =>
     rows.find((row) => row.agent !== null && row.terminalId !== null && match(row) && agentStateOf(row, now) === "working") ?? null;
-  const byRun = run ? working((row) => row.terminalId === run.terminalId) : null;
+  const live = followRows(run, rows, now);
+  const byRun = live?.seen?.state === "working" ? working((row) => row.terminalId === live.terminalId && (row.stateStartedAt ?? now) === live.seen!.since) : null;
   if (!drawing) return byRun;
   // A brief's agent is the one making a new design.
-  if (byRun && (run!.slug === drawing.slug || (run!.slug === null && drawing.mode === "creating"))) return byRun;
+  if (byRun && (live!.slug === drawing.slug || (live!.slug === null && drawing.mode === "creating"))) return byRun;
   const author = parseRecorded(recorded[drawing.slug] ?? null);
   return author ? working((row) => row.sessionId === author.sessionId) : null;
 }
@@ -73,8 +118,12 @@ async function focusTerminal(host: HostCaller, terminalId: string, wait: FocusWa
   } catch {
     return false;
   }
-  for (let waited = 0; waited < wait.maxMs && (await isFocused(host, terminalId)) === false; waited += wait.stepMs) await pause(wait.stepMs);
-  return true;
+  // Done when Orca reports it focused (or will not say); when the wait runs out first, it is not.
+  for (let waited = 0; ; waited += wait.stepMs) {
+    if ((await isFocused(host, terminalId)) !== false) return true;
+    if (waited >= wait.maxMs) return false;
+    await pause(wait.stepMs);
+  }
 }
 
 /**

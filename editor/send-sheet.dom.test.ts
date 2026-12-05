@@ -195,3 +195,59 @@ test('Cancel stays disabled while a launch is pending, however long it takes', a
   finishLaunch()
   assert.equal(await pending, true)
 })
+
+// ---- A real modal (review U3): every control in the Tab cycle, the page behind inert, focus back to the trigger ----
+
+const tab = (shiftKey = false): KeyboardEvent => {
+  const event = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true })
+  ;(document.activeElement as HTMLElement).dispatchEvent(event)
+  return event
+}
+const label = (node: Element | null): string => (node as HTMLElement | null)?.textContent?.trim() || (node as HTMLElement | null)?.tagName || ''
+
+test('Tab and Shift+Tab cycle through the disclosures too, not only the buttons and the picker', async () => {
+  const rows = [row('t1', 's1', 'Claude')]
+  void open({ rows, text: 'Read design/x.md', summary: '2 comments' })
+  const summaries = [...host.querySelectorAll('summary')].map(label)
+  assert.deepEqual(summaries, ['Show what the agent will read', 'How this is sent'])
+  const send = host.querySelector<HTMLButtonElement>('.dc-primary')!
+  send.focus()
+  assert.equal(tab().defaultPrevented, true)
+  assert.equal(label(document.activeElement), 'Show what the agent will read', 'Tab from the last control goes to the first disclosure')
+  assert.equal(tab(true).defaultPrevented, true)
+  assert.equal(document.activeElement, send, 'Shift+Tab from the first disclosure goes to Send')
+  host.querySelector<HTMLSelectElement>('select')!.focus()
+  assert.equal(tab(true).defaultPrevented, false, 'Shift+Tab from the picker goes back to "How this is sent", the browser moves it')
+})
+
+test('while the sheet is open everything behind it is inert, and closing it with Escape puts focus back on the trigger', async () => {
+  const toolbar = document.createElement('div')
+  const trigger = document.createElement('button')
+  trigger.textContent = 'Send'
+  toolbar.append(trigger)
+  host.before(toolbar)
+  const sibling = document.createElement('div')
+  host.append(sibling)
+  trigger.focus()
+  const closed = open({ rows: [row('t1', 's1', 'Claude')], text: 'x' })
+  assert.equal(toolbar.hasAttribute('inert'), true, 'the page outside the sheet')
+  assert.equal(sibling.hasAttribute('inert'), true, 'the canvas next to the sheet')
+  assert.equal(host.querySelector('.dc-sheet-veil')!.closest('[inert]'), null, 'never the sheet itself')
+  ;(document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  assert.equal(await closed, false)
+  assert.equal(toolbar.hasAttribute('inert'), false)
+  assert.equal(sibling.hasAttribute('inert'), false)
+  assert.equal(document.activeElement, trigger)
+  toolbar.remove()
+})
+
+test('a part of the page that was inert before the sheet opened stays inert after it closes', async () => {
+  const already = document.createElement('div')
+  already.setAttribute('inert', '')
+  host.before(already)
+  const closed = open({ rows: [row('t1', 's1', 'Claude')], text: 'x' })
+  host.querySelector<HTMLButtonElement>('.dc-ghost')!.click()
+  assert.equal(await closed, false)
+  assert.equal(already.hasAttribute('inert'), true)
+  already.remove()
+})
