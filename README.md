@@ -100,8 +100,9 @@ The plugin runs a Node worker with your user's access (`trusted-worker`) and ask
 `workspace:write`, `agent:read`, `agent:launch`, `terminal:send` (only to type the one-line pointer into an
 agent), `storage:own`, `settings:own`, `notifications:show`. The worker reads and writes only under each workspace's
 `fishbone-design/`, refusing paths and symlinks that lead outside it. Artboards run in sandboxed iframes with a
-content security policy that blocks network loads; a design's own script can still navigate its frame,
-so open only designs you trust.
+content security policy, placed before any of the page's markup, that blocks network loads; a design's own
+script can still navigate its frame, so open only designs you trust. Thumbnails and previews are drawn without
+running the page's scripts.
 
 ## Develop
 
