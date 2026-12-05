@@ -7,7 +7,7 @@ export const CHUNK = 262_144;
 import type { Anchor, Comment, CommentStatus, MoveStyle, TextTarget } from "./design";
 import type { TweakValues } from "./tweaks";
 import type { CommentRounds, DesignState, WorkspaceStatus } from "./inbox";
-import type { DesignList, DesignView } from "./views";
+import type { DesignList, DesignView, StorageError } from "./views";
 
 export type {
   AgentState,
@@ -154,6 +154,8 @@ export interface HomeDesign {
   updatedAt: number;
   /** Why the design can't be read (its manifest is broken), else null. */
   error: string | null;
+  /** Its comments.json or tweaks.json is there but can't be read (C9): `openComments` is not to be trusted then. */
+  storageError?: StorageError | null;
   /** Needs you / working / all, and why; the panel's sections and the canvas's Changed tags come from it. */
   state: DesignState;
 }

@@ -34,6 +34,7 @@ export async function listHome(host: HostCaller, inbox: Inbox): Promise<{ design
             openComments: summary.openComments,
             updatedAt,
             error: summary.error,
+            storageError: summary.storageError ?? null,
             state,
           });
         }

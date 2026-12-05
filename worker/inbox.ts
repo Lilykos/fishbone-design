@@ -38,6 +38,7 @@ import { focusedWorkspace } from "./home";
 import { TWEAKS_FILE } from "../shared/tweaks";
 import { designDir, PathError } from "./paths";
 import * as store from "./store";
+import { summarizeChecked } from "./storage-check";
 import { summarizePaths, watchRoot } from "./watch";
 import { resolveWorkspace, workspaceDisplayName, listWorkspaceRows, type HostCaller } from "./workspace";
 
@@ -255,14 +256,15 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
       revising ??= progress;
     }
     if (revising) {
-      const round = (await rounds(root, revising.slug)).rounds.at(-1);
+      const round = (await rounds(root, revising.slug).catch(() => null))?.rounds.at(-1);
       if (round) revising = { ...revising, comments: { done: round.comments.filter((comment) => comment.status === "resolved").length, total: round.comments.length } };
     }
     return revising;
   }
 
+  /** A comments.json that can't be read fails, so History says so rather than "nothing sent yet" (C9). */
   async function rounds(root: string, slug: string): Promise<CommentRounds> {
-    const comments = (await store.readComments(root, slug).catch(() => EMPTY_COMMENTS)).comments;
+    const comments = (await store.readComments(root, slug)).comments;
     const files = await readdir(path.join(designDir(root, slug), REQUESTS_DIR)).catch(() => [] as string[]);
     return groupRounds(comments, files.map(parseRequestName).filter((request): request is RequestRecord => request !== null));
   }
@@ -293,7 +295,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     if (!rows.some((row) => row.agent && agentStateOf(row, now) === "working")) return null;
     const slugs = await listedSlugs(root);
     await adoptBriefed(ws, root, slugs, now);
-    const listed = await Promise.all(slugs.map(async (slug) => ({ slug, summary: await store.summarize(root, slug), updatedAt: await store.designUpdatedAt(root, slug) })));
+    const listed = await Promise.all(slugs.map(async (slug) => ({ slug, summary: await summarizeChecked(root, slug), updatedAt: await store.designUpdatedAt(root, slug) })));
     const found = await drawingOf(root, listed, seen, rows, now);
     if (found?.mode === "creating") await noteCreated(ws, found.slug, now);
     return found;
@@ -325,7 +327,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
       slugs.map(async (slug) => {
         const known = before?.get(slug);
         if (known && !touched!.has(slug)) return { slug, summary: known.summary, updatedAt: known.updatedAt };
-        return { slug, summary: await store.summarize(root, slug), updatedAt: await store.designUpdatedAt(root, slug) };
+        return { slug, summary: await summarizeChecked(root, slug), updatedAt: await store.designUpdatedAt(root, slug) };
       }),
     );
     await adoptBriefed(ws, root, slugs, now);

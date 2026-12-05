@@ -11,6 +11,10 @@ import {
 import { tweakValueSchema } from "./tweaks";
 
 
+/** A design file that is there but can't be read: which one, and the reader's message. */
+export const storageErrorSchema = z.object({ file: z.enum(["comments.json", "tweaks.json"]), detail: z.string() });
+export type StorageError = z.infer<typeof storageErrorSchema>;
+
 export const designSummarySchema = z.object({
   slug: slugSchema,
   title: z.string(),
@@ -19,6 +23,8 @@ export const designSummarySchema = z.object({
   openComments: z.number().int(),
   /** Why design.json could not be read; null when it is fine. */
   error: z.string().nullable(),
+  /** A comments.json or tweaks.json that is there but can't be read (C9); null or absent when both read. */
+  storageError: storageErrorSchema.nullable().optional(),
 });
 export type DesignSummary = z.infer<typeof designSummarySchema>;
 export const artboardViewSchema = artboardSchema.extend({
@@ -37,6 +43,10 @@ export const designViewSchema = z.object({
   manifest: manifestSchema.nullable(),
   /** Why design.json could not be used. */
   error: z.string().nullable(),
+  /** Why comments.json can't be read; `comments` is then empty, and not the design's comments (C9). */
+  commentsError: z.string().nullable().optional(),
+  /** Why tweaks.json can't be read; `tweakValues` are then the defaults, not the saved values (C9). */
+  tweaksError: z.string().nullable().optional(),
   artboards: z.array(artboardViewSchema),
   comments: z.array(commentSchema),
   /** The tweaks the user moved away from their defaults. */
