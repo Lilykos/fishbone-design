@@ -64,7 +64,7 @@ import {
   worldRange,
   zoomAt,
 } from "./layout";
-import { buildSrcdoc } from "./runtime";
+import { buildPreviewSrcdoc, buildSrcdoc } from "./runtime";
 import { applyTheme, CANVAS_CSS, type ThemeColors } from "./styles";
 
 export type Translate = (key: string, values?: Record<string, string>) => string;
@@ -1318,8 +1318,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       board.idle?.remove();
       board.idle = null;
       const frame = el("iframe", "dc-board-frame");
-      // No allow-same-origin: the design runs in an opaque origin and cannot reach Paseo.
-      frame.setAttribute("sandbox", "allow-scripts allow-modals");
+      // No allow-same-origin: the design runs in an opaque origin and cannot reach Paseo. No allow-modals:
+      // nothing uses alert or confirm, and a page must not interrupt the editor with them.
+      frame.setAttribute("sandbox", "allow-scripts");
       frame.title = board.view.title;
       frame.style.width = `${board.view.width}px`;
       if (board.placed) frame.style.height = `${board.placed.height}px`;
@@ -3817,14 +3818,15 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     void cover.then((found) => {
       if (!found || !thumb.isConnected || thumb.querySelector("iframe")) return;
       const frame = el("iframe");
-      frame.setAttribute("sandbox", "allow-scripts");
+      // A thumbnail is drawn, never run: an empty sandbox under the preview policy, as in the panel.
+      frame.setAttribute("sandbox", "");
       frame.setAttribute("scrolling", "no");
       frame.tabIndex = -1;
       // Scaled to the thumbnail's width, as the panel's thumbnails are; a narrow page is not scaled up.
       const scale = Math.min(1, THUMB_W / found.width);
       frame.style.cssText = `width:${found.width}px;height:${Math.ceil(THUMB_H / scale)}px;transform:scale(${scale});left:${Math.max(0, (THUMB_W - found.width * scale) / 2)}px`;
       frame.addEventListener("load", () => frame.classList.add("dc-on"));
-      frame.srcdoc = buildSrcdoc(found.text).replace(/<\/head>/i, "<style>html,body{overflow:hidden!important}</style></head>");
+      frame.srcdoc = buildPreviewSrcdoc(found.text);
       thumb.append(frame);
     });
   }
