@@ -51,6 +51,14 @@ export function describePageError(raw: string): string {
   return raw;
 }
 
+/** Why an export failed, in words: a page too big to list its files is named, with what to do. */
+export function describeExportFailure(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const tagged = TAG.exec(message.trim());
+  if (tagged?.[1] === "page_source_too_big") return t("errExportPageTooBig", { detail: message.trim().slice(tagged[0].length).trim() });
+  return describeFailure(error);
+}
+
 /** The friendly sentence for a thrown value, whatever its shape. */
 export function describeFailure(error: unknown): string {
   const code = (error as { code?: unknown } | null)?.code;

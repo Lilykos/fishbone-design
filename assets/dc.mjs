@@ -9242,7 +9242,9 @@ async function readPageSource(file) {
   }
   return readFile2(file, "utf8");
 }
-async function inlineHtml(html, htmlFile, allowedRoot) {
+async function inlineHtml(html, htmlFile, allowedRoot, options = {}) {
+  const collect = options.collect === true;
+  const expanded = /* @__PURE__ */ new Set();
   const name = path2.basename(htmlFile);
   if (html.length > MAX_PAGE_SOURCE) throw new PageBudgetError("page_source_too_big", `${name} is over ${megabytes(MAX_PAGE_SOURCE)} of HTML`);
   const files = /* @__PURE__ */ new Set();
@@ -9250,9 +9252,9 @@ async function inlineHtml(html, htmlFile, allowedRoot) {
   const encoded = /* @__PURE__ */ new Map();
   let references = 0;
   let inlined = 0;
-  async function load(fromDir, reference) {
+  async function load(fromDir, reference, needBytes = true) {
     if (!isLocalReference(reference)) return null;
-    if (++references > MAX_INLINED_FILES) throw new PageBudgetError("page_too_many_files", `${name} refers to files more than ${MAX_INLINED_FILES} times`);
+    if (!collect && ++references > MAX_INLINED_FILES) throw new PageBudgetError("page_too_many_files", `${name} refers to files more than ${MAX_INLINED_FILES} times`);
     const relative = decodeURI(stripQuery(reference));
     let file;
     try {
@@ -9262,6 +9264,8 @@ async function inlineHtml(html, htmlFile, allowedRoot) {
       return null;
     }
     files.add(file);
+    if (collect && (!needBytes || expanded.has(file))) return null;
+    if (collect) expanded.add(file);
     let read2 = reads.get(file);
     if (!read2) {
       read2 = (async () => {
@@ -9277,12 +9281,13 @@ async function inlineHtml(html, htmlFile, allowedRoot) {
     }
     const bytes = await read2;
     if (!bytes) return null;
+    if (collect) return { file, bytes };
     inlined += bytes.length;
     if (inlined > MAX_INLINED_BYTES) throw new PageBudgetError("page_assets_too_big", `the files ${name} uses add up to over ${megabytes(MAX_INLINED_BYTES)}`);
     return { file, bytes };
   }
   async function dataUrl(fromDir, reference) {
-    const loaded = await load(fromDir, reference);
+    const loaded = await load(fromDir, reference, !collect);
     if (!loaded) return null;
     let url = encoded.get(loaded.file);
     if (url === void 0) {
@@ -9341,7 +9346,7 @@ ${css}
     const attrs = match[1] ?? "";
     const src = attribute(` ${attrs}`, "src");
     if (!src) return match[0];
-    const loaded = await load(pageDir, src);
+    const loaded = await load(pageDir, src, !collect);
     if (!loaded) return match[0];
     const rest = attrs.replace(/\ssrc\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/i, "");
     const code = loaded.bytes.toString("utf8").replace(/<\/script/gi, "<\\/script");
@@ -9367,7 +9372,7 @@ ${code}
     const css = await inlineCss(quoted.slice(1, -1), pageDir, MAX_IMPORT_DEPTH);
     return ` style=${quote}${css.replace(new RegExp(quote, "g"), quote === '"' ? "&quot;" : "&#39;")}${quote}`;
   });
-  if (out.length > MAX_PAGE_CHARS) throw new PageBudgetError("page_assets_too_big", `the files ${name} uses add up to over ${megabytes(MAX_INLINED_BYTES)}`);
+  if (!collect && out.length > MAX_PAGE_CHARS) throw new PageBudgetError("page_assets_too_big", `the files ${name} uses add up to over ${megabytes(MAX_INLINED_BYTES)}`);
   return { html: out, files: [...files] };
 }
 

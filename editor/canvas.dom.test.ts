@@ -1659,3 +1659,14 @@ test('S3: the design picker draws each thumbnail without running it, and an artb
   const board = c.$('[data-board="home"] iframe')!
   assert.equal(board.getAttribute('sandbox'), 'allow-scripts')
 })
+
+test('S4 (c): an export refused for a page too big to list its files says so, and what to do', async () => {
+  const c = await mount()
+  c.fake.api.exportDesign = async () => {
+    throw new Error('[page_source_too_big] a.html is over 8 MB of HTML')
+  }
+  click(c.byName('More'))
+  click(c.$$('.dc-popup .dc-menu-pick').find((b) => b.textContent!.trim() === 'Export')!)
+  await c.settle(40)
+  assert.equal(c.$('.dc-toast')!.textContent!.trim(), "Couldn't export. a.html is over 8 MB of HTML, so the files it uses can't be listed. Ask the agent to make it smaller, or split it into more artboards.")
+})

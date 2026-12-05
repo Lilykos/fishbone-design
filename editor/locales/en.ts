@@ -444,6 +444,8 @@ const en = {
   "panelReviewAria": "Review the changes to {{title}}",
   "elapsedNow": "just started",
   "elapsedMinutes": "{{count}}m",
+  "exportFailed": "Couldn't export. {{error}}",
+  "errExportPageTooBig": "{{detail}}, so the files it uses can't be listed. Ask the agent to make it smaller, or split it into more artboards.",
   "errTransferChanged": "Couldn't load it all: the design changed while it was loading. Try again.",
   "errNoAgent": "No agent is running here. Start one from the Send sheet, or open an agent's terminal in this workspace.",
   "errChooseAgent": "More than one agent is running here. Pick which one should get this.",

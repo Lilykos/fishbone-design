@@ -43,7 +43,7 @@ import { DESIGN_GUIDE, GUIDE_START, LEGACY_GUIDE_STARTS } from "./guide";
 import { sentComments } from "../shared/prompts";
 import { fileURLToPath } from "node:url";
 import { findByDcId, replaceText, setInlineStyle } from "./html-patch";
-import { inlineHtml, readPageSource } from "./inline";
+import { inlineHtml, PageBudgetError, readPageSource } from "./inline";
 import { assertInsideDesign, designDir, designRoot, resolveInside } from "./paths";
 import { readZip, writeZip, type ZipEntry } from "./zip";
 
@@ -733,13 +733,19 @@ export async function exportDesign(root: string, slug: string): Promise<{ fileNa
   const files: string[] = [];
   await walk(dir, files);
   for (const artboard of read.manifest.artboards) {
+    let file: string;
+    let html: string;
     try {
-      const file = await resolveInside(dir, dir, artboard.file);
-      const { files: used } = await inlineHtml(await readFile(file, "utf8"), file, base);
-      files.push(...used);
-    } catch {
+      file = await resolveInside(dir, dir, artboard.file);
+      html = await readPageSource(file);
+    } catch (error) {
+      // A page too big to list the files it uses refuses the export, rather than leaving them out quietly.
+      if (error instanceof PageBudgetError) throw error;
       // A missing or unreadable page exports as it is.
+      continue;
     }
+    // Only the list of files it uses: the rendering budget is for drawing a page, not for exporting it.
+    files.push(...(await inlineHtml(html, file, base, { collect: true })).files);
   }
   const names = new Set<string>();
   const entries: ZipEntry[] = [];

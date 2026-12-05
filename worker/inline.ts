@@ -116,7 +116,13 @@ export async function readPageSource(file: string): Promise<string> {
  * Inlines a page's local CSS, scripts, images, fonts and media, so it renders in an iframe that
  * can reach nothing. Only files inside `allowedRoot` are read; anything else keeps its URL.
  */
-export async function inlineHtml(html: string, htmlFile: string, allowedRoot: string): Promise<InlineResult> {
+export async function inlineHtml(html: string, htmlFile: string, allowedRoot: string, options: { collect?: boolean } = {}): Promise<InlineResult> {
+  /**
+   * Only `files` is wanted (an export lists what its pages use): nothing is inlined, so the rendering budget
+   * does not apply; images, fonts and scripts are not read, and each stylesheet is followed once.
+   */
+  const collect = options.collect === true;
+  const expanded = new Set<string>();
   const name = path.basename(htmlFile);
   if (html.length > MAX_PAGE_SOURCE) throw new PageBudgetError("page_source_too_big", `${name} is over ${megabytes(MAX_PAGE_SOURCE)} of HTML`);
   const files = new Set<string>();
@@ -126,9 +132,9 @@ export async function inlineHtml(html: string, htmlFile: string, allowedRoot: st
   let references = 0;
   let inlined = 0;
 
-  async function load(fromDir: string, reference: string): Promise<{ file: string; bytes: Buffer } | null> {
+  async function load(fromDir: string, reference: string, needBytes = true): Promise<{ file: string; bytes: Buffer } | null> {
     if (!isLocalReference(reference)) return null;
-    if (++references > MAX_INLINED_FILES) throw new PageBudgetError("page_too_many_files", `${name} refers to files more than ${MAX_INLINED_FILES} times`);
+    if (!collect && ++references > MAX_INLINED_FILES) throw new PageBudgetError("page_too_many_files", `${name} refers to files more than ${MAX_INLINED_FILES} times`);
     const relative = decodeURI(stripQuery(reference));
     let file: string;
     try {
@@ -139,6 +145,8 @@ export async function inlineHtml(html: string, htmlFile: string, allowedRoot: st
       return null;
     }
     files.add(file);
+    if (collect && (!needBytes || expanded.has(file))) return null;
+    if (collect) expanded.add(file);
     let read = reads.get(file);
     if (!read) {
       read = (async () => {
@@ -154,13 +162,14 @@ export async function inlineHtml(html: string, htmlFile: string, allowedRoot: st
     }
     const bytes = await read;
     if (!bytes) return null;
+    if (collect) return { file, bytes };
     inlined += bytes.length;
     if (inlined > MAX_INLINED_BYTES) throw new PageBudgetError("page_assets_too_big", `the files ${name} uses add up to over ${megabytes(MAX_INLINED_BYTES)}`);
     return { file, bytes };
   }
 
   async function dataUrl(fromDir: string, reference: string): Promise<string | null> {
-    const loaded = await load(fromDir, reference);
+    const loaded = await load(fromDir, reference, !collect);
     if (!loaded) return null;
     let url = encoded.get(loaded.file);
     if (url === undefined) {
@@ -220,7 +229,7 @@ export async function inlineHtml(html: string, htmlFile: string, allowedRoot: st
     const attrs = match[1] ?? "";
     const src = attribute(` ${attrs}`, "src");
     if (!src) return match[0];
-    const loaded = await load(pageDir, src);
+    const loaded = await load(pageDir, src, !collect);
     if (!loaded) return match[0];
     const rest = attrs.replace(/\ssrc\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/i, "");
     const code = loaded.bytes.toString("utf8").replace(/<\/script/gi, "<\\/script");
@@ -249,6 +258,6 @@ export async function inlineHtml(html: string, htmlFile: string, allowedRoot: st
   });
 
   // The limits above already keep a page within this; it guards what they do not foresee.
-  if (out.length > MAX_PAGE_CHARS) throw new PageBudgetError("page_assets_too_big", `the files ${name} uses add up to over ${megabytes(MAX_INLINED_BYTES)}`);
+  if (!collect && out.length > MAX_PAGE_CHARS) throw new PageBudgetError("page_assets_too_big", `the files ${name} uses add up to over ${megabytes(MAX_INLINED_BYTES)}`);
   return { html: out, files: [...files] };
 }

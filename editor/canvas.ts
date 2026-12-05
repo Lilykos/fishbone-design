@@ -30,7 +30,7 @@ import {
   type TweakValues,
   usesVariable,
 } from "../shared/tweaks";
-import { describeDesignError, describeFailure, describePageError } from "./errors";
+import { describeDesignError, describeExportFailure, describeFailure, describePageError } from "./errors";
 import { fileToBase64 } from "./files";
 import { claudeMark, icon, type IconName, PLUGIN_ICON_SVG } from "./icons";
 import {
@@ -3801,7 +3801,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       const { fileName } = await api.exportDesign(summary.slug);
       toast(t("designExported", { file: fileName }));
     } catch (error) {
-      fail(error);
+      if ((error as { cancelled?: boolean } | null)?.cancelled) return;
+      toast(t("exportFailed", { error: describeExportFailure(error) }), { error: true });
     }
   }
 
