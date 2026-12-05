@@ -81,3 +81,19 @@ test('RR2-2: validate reports a page over the size limit, checked before it is r
   assert.equal(r.code, 2, JSON.stringify(r.out))
   assert.ok(r.out.problems?.some((problem: string) => /^minimal\/a\.html is over 8 MB of HTML/.test(problem)), JSON.stringify(r.out))
 })
+
+test('RR2-5: read over a tweaks.json that cannot be read fails with the reason, and never reports the defaults as saved', () => {
+  const root = makeRoot(['minimal'])
+  const file = path.join(root, 'fishbone-design/minimal/design.json')
+  const manifest = JSON.parse(readFileSync(file, 'utf8'))
+  manifest.tweaks = [{ id: 'accent', label: 'Accent', var: '--accent', type: 'color', default: '#ff0000' }]
+  writeFileSync(file, JSON.stringify(manifest))
+  writeFileSync(path.join(root, 'fishbone-design/minimal/tweaks.json'), '{"version":1,"values":{"accent":')
+  const r = dc(root, ['read', 'minimal'])
+  assert.equal(r.code, 2, JSON.stringify(r.out))
+  assert.equal(r.out.ok, false)
+  assert.match(r.out.error, /minimal\/tweaks\.json is not valid JSON/)
+  // No tweak values at all: what the design declares is in its manifest, but nothing says what was saved.
+  assert.equal(r.out.tweaks, undefined)
+  assert.match(r.out.error, /not shown as the defaults/)
+})

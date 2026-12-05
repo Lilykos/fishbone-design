@@ -9930,11 +9930,20 @@ async function read(root, args) {
   const manifest = await readManifest(root, slug);
   if (!manifest.manifest) throw invalid(manifest.error);
   const comments = (await readComments(root, slug)).comments.filter((comment) => all || isOpen(comment));
-  const values = await readTweakValues(root, slug).catch(() => ({}));
+  const listed = comments.map((comment) => ({ id: comment.id, number: comment.number, status: comment.status, text: formatComment(comment, manifest.manifest) }));
+  let values;
+  try {
+    values = await readTweakValues(root, slug);
+  } catch (error) {
+    throw invalid(
+      `${error.message}. The saved tweak values can't be read, so they are not shown as the defaults. Fix ${slug}/tweaks.json, or delete it to go back to the defaults.`,
+      { manifest: manifest.manifest, comments: listed }
+    );
+  }
   return {
     ok: true,
     manifest: manifest.manifest,
-    comments: comments.map((comment) => ({ id: comment.id, number: comment.number, status: comment.status, text: formatComment(comment, manifest.manifest) })),
+    comments: listed,
     tweaks: manifest.manifest.tweaks?.length ? formatTweaks(manifest.manifest, values) : null
   };
 }

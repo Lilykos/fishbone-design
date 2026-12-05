@@ -144,11 +144,21 @@ async function read(root: string, args: string[]) {
   const manifest = await store.readManifest(root, slug);
   if (!manifest.manifest) throw invalid(manifest.error);
   const comments = (await store.readComments(root, slug)).comments.filter((comment) => all || isOpen(comment));
-  const values = await store.readTweakValues(root, slug).catch(() => ({}));
+  const listed = comments.map((comment) => ({ id: comment.id, number: comment.number, status: comment.status, text: formatComment(comment, manifest.manifest) }));
+  let values;
+  try {
+    values = await store.readTweakValues(root, slug);
+  } catch (error) {
+    // Saved values that can't be read are not the defaults (C9): say so, rather than report the defaults as what was saved.
+    throw invalid(
+      `${(error as Error).message}. The saved tweak values can't be read, so they are not shown as the defaults. Fix ${slug}/tweaks.json, or delete it to go back to the defaults.`,
+      { manifest: manifest.manifest, comments: listed },
+    );
+  }
   return {
     ok: true,
     manifest: manifest.manifest,
-    comments: comments.map((comment) => ({ id: comment.id, number: comment.number, status: comment.status, text: formatComment(comment, manifest.manifest) })),
+    comments: listed,
     tweaks: manifest.manifest.tweaks?.length ? formatTweaks(manifest.manifest, values) : null,
   };
 }
