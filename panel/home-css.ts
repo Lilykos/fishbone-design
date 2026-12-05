@@ -46,6 +46,8 @@ button { cursor: pointer; }
 .headline { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 4px; row-gap: 2px; margin-top: 4px; font-size: 12px; line-height: 18px; color: var(--fb-fg-muted); }
 .hl-lead { display: inline-flex; align-items: baseline; min-width: 0; max-width: 100%; white-space: nowrap; }
 .hl-pill { display: block; min-width: 0; margin: -2px 0; padding: 2px 8px; overflow: hidden; text-overflow: ellipsis; border-radius: 999px; background: var(--fb-accent); color: var(--fb-accent-fg); font-weight: 600; }
+.hl-sep { flex: none; }
+.headline.wrapped .hl-sep { visibility: hidden; }
 .hl-rest.warn { color: var(--fb-warning-ink); }
 
 /* Buttons (UI guide §5.7). The small ones are 24px tall with a 28px target. */
