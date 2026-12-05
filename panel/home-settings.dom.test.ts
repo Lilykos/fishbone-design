@@ -11,7 +11,7 @@ const panel = () =>
     focused: 'w1',
     settings: { designsList: 'grid', showOtherWorkspaces: false, startKind: 'wireframe', defaultAgent: 'ask', openCanvasOnCreate: false },
   }))
-const createButton = (home: Home) => home.$('.gorow .btn.pri') as HTMLButtonElement
+const createButton = (home: Home) => home.$('.cta .btn.pri') as HTMLButtonElement
 const fire = (home: Home, node: Element, type: string) => node.dispatchEvent(new home.dom.win.Event(type, { bubbles: true }) as unknown as Event)
 
 test('"Designs list" is the layout the panel opens on', async () => {

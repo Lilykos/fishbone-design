@@ -16,7 +16,7 @@ const fire = (home: Home, node: Element, type: string) => node.dispatchEvent(new
 // The rows of a card; the other workspaces' rows (closed behind their own row) are not part of what it lists.
 const section = (home: Home, name: string) => home.$$(`section[aria-label="${name}"] .design`).filter((row) => !row.closest('.others'))
 const titles = (rows: HTMLElement[]) => rows.map((row) => row.querySelector('.t')!.textContent)
-const createButton = (home: Home) => home.$('.gorow .btn.pri') as HTMLButtonElement
+const createButton = (home: Home) => home.$('.cta .btn.pri') as HTMLButtonElement
 const type = (home: Home, text: string) => {
   const brief = home.$('textarea') as HTMLTextAreaElement
   brief.value = text
@@ -134,15 +134,17 @@ test('the workspace picker shows that workspace\'s designs and the headline says
   assert.equal(section(home, 'Designs').filter((r) => r.classList.contains('mini')).length, 4)
 })
 
-test('+ New opens the composer on its own screen, and Back returns to the list', async () => {
+test('+ New opens the composer card on its own screen, and Cancel returns to the list', async () => {
   const home = await panel()
   home.$('.new')!.click()
   assert.equal(home.$('.composescreen')!.hidden, false)
   assert.equal(home.$('.sections')!.hidden, true)
   assert.equal(home.$('.bannerhost')!.hidden, true)
-  assert.equal(home.$('.compose-title')!.textContent, 'New design')
+  assert.equal(home.$('.composercard .st h2')!.textContent, 'New design')
+  assert.equal(home.$('.composercard .st .cancel')!.textContent, 'Cancel', 'Cancel is the card\'s one control')
+  assert.equal((home.$('.composercard .st .cancel') as HTMLElement).hidden, false)
   assert.equal(home.dom.document.activeElement, home.$('textarea'))
-  home.$('.back')!.click()
+  home.$('.cancel')!.click()
   assert.equal(home.$('.composescreen')!.hidden, true)
   assert.equal(home.$('.sections')!.hidden, false)
   assert.equal(home.dom.document.activeElement, home.$('.new'))
@@ -157,7 +159,7 @@ test('Escape leaves the composer and keeps what was typed', async () => {
   home.$('.new')!.click()
   assert.equal((home.$('textarea') as HTMLTextAreaElement).value, 'A pricing page')
   type(home, '')
-  home.$('.back')!.click()
+  home.$('.cancel')!.click()
 })
 
 test('the composer explains wireframe and high fidelity, and starts on the setting\'s kind', async () => {
@@ -168,7 +170,7 @@ test('the composer explains wireframe and high fidelity, and starts on the setti
   assert.equal(kinds[0]!.querySelector('span')!.textContent, 'Grey boxes, quick to change')
   assert.equal(kinds[1]!.querySelector('span')!.textContent, 'Real type, colour and copy')
   assert.deepEqual(home.$$('.kind input').filter((i) => (i as HTMLInputElement).checked).map((i) => (i as HTMLInputElement).value), ['prototype'])
-  home.$('.back')!.click()
+  home.$('.cancel')!.click()
 })
 
 test('Create is disabled until there is text, and does nothing with an empty brief', async () => {
@@ -183,7 +185,7 @@ test('Create is disabled until there is text, and does nothing with an empty bri
   type(home, 'A pricing page')
   assert.equal(createButton(home).disabled, false)
   type(home, '')
-  home.$('.back')!.click()
+  home.$('.cancel')!.click()
 })
 
 test('with a brief, Create starts the design, returns to the list and says it is on its way', async () => {
@@ -224,5 +226,8 @@ test('with no designs the panel shows the first run: the explanation, three step
   assert.deepEqual(home.$$('.steps li').map((li) => li.querySelector('b')!.textContent), ['Describe', 'Claude draws', 'Comment'])
   assert.ok(home.$('.firstrun .composer'), 'the composer sits under the steps')
   assert.equal(home.$('.sections')!.querySelectorAll('.design').length, 0)
-  assert.equal(home.$('.alt .link')!.textContent, 'Import design…')
+  assert.equal(home.$('.alt .link')!.textContent, 'Import a .zip')
+  assert.equal(home.$('.alt .ell')!.textContent, 'Have a design already?')
+  assert.equal((home.$('.composercard .st .cancel') as HTMLElement).hidden, true, 'the first run has no Cancel: there is nothing to go back to')
+  assert.equal(home.$('.composercard .st h2')!.textContent, 'New design')
 })

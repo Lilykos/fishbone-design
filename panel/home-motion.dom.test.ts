@@ -21,7 +21,7 @@ test('a section that leaves and returns enters again, at once once the first sec
   await home.dom.settle(1_100)
   home.$('.new')!.click()
   assert.equal(home.$('.sections')!.hidden, true)
-  home.$('.back')!.click()
+  home.$('.cancel')!.click()
   const designs = home.$('section[aria-label="Designs"]')!
   assert.ok(designs.classList.contains('enter'))
   assert.equal(designs.style.getPropertyValue('--enter-delay'), '0ms')

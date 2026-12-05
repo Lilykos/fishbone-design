@@ -175,10 +175,13 @@ const list = createList({
   },
 }, { newButton });
 
-// First run: the workspace has no design yet. A two-line explanation, three steps, and the composer.
+// First run: the workspace has no design yet. A short explanation with three steps, then the composer.
 const firstRun = el("div", "firstrun");
 const hello = el("section", "hello");
+const helloHead = el("div", "hi");
+helloHead.insertAdjacentHTML("afterbegin", icon("penTool", 24));
 const helloTitle = el("h2", "", t("panelHelloTitle"));
+helloHead.append(helloTitle);
 const helloBody = el("p");
 const steps = el("ol", "steps");
 const stepTwo = el("b");
@@ -191,19 +194,25 @@ for (const [at, title, rest] of [
   step.append(el("i", "", String(at)), at === 2 ? stepTwo : el("b", "", title), ` ${rest}`);
   steps.append(step);
 }
-hello.append(helloTitle, helloBody, steps);
-const firstRunSlot = el("div");
-firstRun.append(hello, firstRunSlot);
+hello.append(helloHead, helloBody, steps);
 
-// The "+ New" screen: a way back, and the composer.
+// The composer is a card (UI guide §5.2) with the title "New design"; on its own screen it has Cancel as its one control, on the first run it has none.
+const composerCard = el("section", "card composercard");
+composerCard.setAttribute("aria-label", t("panelNewDesign"));
+const composerHead = el("div", "st");
+composerHead.insertAdjacentHTML("afterbegin", icon("filePlus", 14));
+const cancel = el("button", "btn ghost sm cancel");
+cancel.type = "button";
+cancel.textContent = t("panelCancel");
+cancel.title = t("panelBackToDesigns");
+const cancelSlot = el("span", "push");
+cancelSlot.append(cancel);
+composerHead.append(el("h2", "", t("panelNewDesign")), cancelSlot);
+composerCard.append(composerHead, composer.node);
+firstRun.append(hello);
+
+// The "+ New" screen: the composer card.
 const composeScreen = el("div", "composescreen");
-const back = el("button", "back");
-back.type = "button";
-back.innerHTML = icon("back", 14);
-back.append(t("panelBack"));
-back.setAttribute("aria-label", t("panelBackToDesigns"));
-const composeSlot = el("div");
-composeScreen.append(back, el("h2", "compose-title", t("panelNewDesign")), composeSlot);
 
 // The first run comes before the list, so with no design here its explanation and composer lead and the other workspaces sit under them.
 document.body.append(top, menu.node, loadNote, bannerHost, notice, firstRun, list.node, updated, composeScreen);
@@ -380,8 +389,9 @@ function render(): void {
   const who = settings.defaultAgent === "ask" ? t("panelYourAgent") : agentLabel(settings.defaultAgent);
   helloBody.textContent = t("panelHelloBody", { agent: who });
   stepTwo.textContent = t("panelStep2Title", { agent: who });
-  // One composer, in whichever screen shows it.
-  (composing ? composeSlot : firstRunSlot).append(composer.node);
+  // One composer card, in whichever screen shows it.
+  (composing ? composeScreen : firstRun).append(composerCard);
+  cancel.hidden = !composing;
   firstRun.hidden = composing || !empty;
   composeScreen.hidden = !composing;
   list.node.hidden = composing;
@@ -394,7 +404,7 @@ function render(): void {
   paintHeadline(headline, headlineFor({ status: statusOf(), designs: here, staleSince: stale() ? loadedAt : null }));
   paintUpdated(composing || empty);
   newButton.setAttribute("aria-pressed", String(composing));
-  reveal([loadNote, bannerHost.firstElementChild, ...list.node.children, updated]);
+  reveal([loadNote, bannerHost.firstElementChild, hello, composerCard, ...list.node.children, updated]);
 }
 
 /** The last read failed, and the designs shown are from before it. */
@@ -434,7 +444,7 @@ newButton.addEventListener("click", () => {
   // A fresh look at the running agents: a terminal may have closed since the list was read.
   composer.agentsChanged();
 });
-back.addEventListener("click", () => {
+cancel.addEventListener("click", () => {
   screen = "list";
   render();
   newButton.focus();

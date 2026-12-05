@@ -17,6 +17,7 @@ button { cursor: pointer; }
 .num { font-variant-numeric: tabular-nums; }
 .ell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hint { color: var(--fb-fg-muted); font-size: 12px; }
+.hint:empty { display: none; }
 .error { color: var(--fb-danger-ink); font-size: 12px; line-height: 18px; margin: 6px 12px 0; }
 .error:empty { display: none; }
 .drop { outline: 2px dashed Highlight; outline-offset: -6px; }
@@ -38,7 +39,8 @@ button { cursor: pointer; }
 .wspick.solo .ic { display: none; }
 .wspick:not(.solo):hover { background: var(--fb-surface-1); color: var(--fb-fg); }
 .ib { width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--fb-fg-muted); }
-.ib:hover, .ib[aria-expanded="true"] { background: var(--fb-surface-1); color: var(--fb-fg); }
+.ib:hover { background: var(--fb-surface-1); color: var(--fb-fg); }
+.ib[aria-expanded="true"] { background: var(--fb-surface-2); color: var(--fb-fg); }
 .ib:active { background: var(--fb-surface-2); }
 /* The headline: the pill answers "what's going on", the facts that follow it are muted. The pill never breaks in two: when it is too long for the line it truncates (its title has all of it), and the facts wrap below it. */
 .headline { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 4px; row-gap: 2px; margin-top: 4px; font-size: 12px; line-height: 18px; color: var(--fb-fg-muted); }
@@ -202,6 +204,7 @@ html.dark .bar i:not(.done):not(.work) { background: color-mix(in srgb, var(--fb
   .design.mini .thumb, .design.item .thumb, .tl .bthumb, .tiles { display: none; }
   .design .w { display: none; }
   .design.item { --lead: 0px; }
+  .kinds { grid-template-columns: 1fr; }
 }
 
 /* A failed read: danger before anything loaded, warning (stale) after; the designs stay on screen (UI guide §6). */
@@ -220,74 +223,84 @@ html.dark .bar i:not(.done):not(.work) { background: color-mix(in srgb, var(--fb
 .enter { animation: enter var(--fb-dur-enter) var(--fb-ease) both; animation-delay: var(--enter-delay, 0ms); }
 @keyframes enter { from { opacity: 0; transform: translateY(12px); filter: blur(4px); } }
 
-/* First run and the composer. */
-.hello { margin: 4px 12px 0; padding: 16px 12px 12px; border-radius: 12px; background: var(--fb-surface-1); box-shadow: var(--fb-raised); }
-.hello h2 { margin: 0 0 4px; font-size: 14px; line-height: 20px; font-weight: 600; }
+/* First run: no card, just what this does and three steps; the composer card follows. */
+.hello { display: flex; flex-direction: column; gap: 8px; margin: 12px 12px 0; padding: 8px 0 0; }
+.hello .hi { display: flex; align-items: center; gap: 8px; color: var(--fb-fg-muted); }
+.hello h2 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; color: var(--fb-fg); }
 .hello p { margin: 0; color: var(--fb-fg-muted); }
-.steps { margin: 12px 0 0; padding: 0; list-style: none; }
-.steps li { position: relative; min-height: 26px; padding: 4px 0 4px 26px; font-size: 12px; line-height: 18px; color: var(--fb-fg-muted); }
-.steps i { position: absolute; left: 0; top: 4px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; background: var(--fb-surface-2); color: var(--fb-fg); font-size: 11px; font-weight: 600; font-style: normal; }
-.steps b { color: var(--fb-fg); font-weight: 500; }
-.back { display: inline-flex; align-items: center; gap: 4px; height: 28px; margin: 0 12px; padding: 0 8px 0 4px; border: 0; border-radius: 6px; background: none; color: var(--fb-fg-muted); font-size: 12px; }
-.back:hover { color: var(--fb-fg); background: var(--fb-surface-1); }
-.compose-title { margin: 6px 12px 0; font-size: 15px; line-height: 21px; font-weight: 600; }
-.f { margin: 16px 12px 0; border: 0; padding: 0; min-width: 0; }
-.f > label, .f > legend { display: block; margin: 0 0 6px; padding: 0; font-size: 12px; font-weight: 600; }
-.f textarea { display: block; width: 100%; height: 84px; resize: none; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--fb-divider); background: var(--fb-bg); }
-.f textarea::placeholder { color: var(--fb-fg-muted); }
-.kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.kind { position: relative; display: block; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--fb-border); background: var(--fb-surface-1); cursor: pointer; }
-.kind:hover { border-color: var(--fb-divider); }
-.kind input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
-.kind b { display: block; font-weight: 600; font-size: 12px; }
-.kind span { font-size: 12px; color: var(--fb-fg-muted); }
-.kind:has(input:checked) { border-color: var(--fb-ring); box-shadow: inset 0 0 0 1px var(--fb-ring); }
-.kind:has(input:focus-visible) { outline: 2px solid Highlight; outline-offset: 2px; }
-.kind.wide { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 8px; }
-.kind.wide b { display: inline; }
-.gorow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 12px 0; }
-.gorow .lead { font-size: 12px; color: var(--fb-fg-muted); }
-.gorow .sp { flex: 1; }
-.agent { position: relative; display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 28px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--fb-border); font-size: 12px; }
-.agent:hover { border-color: var(--fb-divider); }
-.agent:has(select:focus-visible) { outline: 2px solid Highlight; outline-offset: 2px; }
-.agent .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.keys { color: var(--fb-fg-muted); font-size: 11px; }
-.hint-ws { margin: 8px 12px 0; }
-.alt { margin: 12px 12px 0; font-size: 12px; color: var(--fb-fg-muted); }
-.link { border: 0; padding: 0; background: none; color: var(--fb-fg); text-decoration: underline; text-underline-offset: 2px; font: inherit; cursor: pointer; }
-.drawing { margin: 0 12px; }
+.steps { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; color: var(--fb-fg-muted); }
+.steps li { position: relative; padding-left: 24px; }
+.steps i { position: absolute; left: 0; top: 1px; width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; background: var(--fb-surface-2); color: var(--fb-fg-muted); font-size: 10px; line-height: 16px; font-weight: 700; font-style: normal; }
+html.dark .steps i { background: color-mix(in srgb, var(--fb-fg) 10%, var(--fb-bg)); }
+.steps b { color: var(--fb-fg); font-weight: 600; }
 
-/* The settings menu under the gear. */
-.dim { position: absolute; inset: 0; z-index: 4; background: color-mix(in srgb, var(--fb-bg) 55%, transparent); animation: fade 140ms ease-out both; }
-.menu { position: absolute; top: 48px; right: 12px; z-index: 5; width: min(272px, calc(100% - 24px)); padding: 6px; border-radius: 8px; border: 1px solid var(--fb-border); background: var(--orca-popover, var(--fb-bg)); color: var(--orca-popover-foreground, var(--fb-fg)); box-shadow: var(--fb-floating); transform-origin: top right; animation: pop 150ms var(--fb-ease) both; }
+/* The composer card (UI guide §5.2): "New design" with Cancel on its own screen; the fields, Create, and Import as its last row. */
+.composercard { margin-top: 12px; }
+.form { display: flex; flex-direction: column; gap: 12px; padding: 0 10px 12px; }
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.field > .lab, .field > legend { display: block; margin: 0; padding: 0; font-size: 12px; line-height: 18px; font-weight: 600; }
+.field legend { margin-bottom: 12px; }
+.ta { display: block; width: 100%; min-height: 64px; height: 64px; resize: none; padding: 8px 10px; border: 0; border-radius: 6px; background: var(--fb-bg); box-shadow: inset 0 0 0 1px var(--orca-input, var(--fb-divider)); font-size: 12px; line-height: 18px; }
+.ta::placeholder { color: var(--fb-fg-muted); }
+.ta:focus { outline: none; box-shadow: inset 0 0 0 1px var(--fb-ring), 0 0 0 2px color-mix(in srgb, var(--fb-ring) 35%, transparent); }
+.kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.kind { position: relative; display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 8px 10px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--fb-border); cursor: pointer; }
+.kind:hover { box-shadow: inset 0 0 0 1px var(--fb-divider); }
+.kind input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.kind b { display: block; padding-right: 16px; font-size: 12px; line-height: 18px; font-weight: 600; }
+.kind span { font-size: 11px; line-height: 16px; color: var(--fb-fg-muted); }
+.kind .rad { position: absolute; top: 9px; right: 10px; width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--fb-divider); }
+.kind:has(input:checked) { background: color-mix(in srgb, var(--fb-accent) 6%, var(--fb-bg)); box-shadow: inset 0 0 0 1.5px var(--fb-accent); }
+.kind:has(input:checked) .rad { box-shadow: inset 0 0 0 3.5px var(--fb-accent); }
+.kind:has(input:focus-visible) { outline: 2px solid Highlight; outline-offset: 2px; }
+.kind.wide { grid-column: 1 / -1; }
+.agent { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; padding: 4px 8px 4px 10px; border-radius: 6px; background: var(--fb-bg); box-shadow: inset 0 0 0 1px var(--orca-input, var(--fb-divider)); font-size: 12px; line-height: 18px; }
+.agent:hover { box-shadow: inset 0 0 0 1px var(--fb-divider); }
+.agent:has(select:focus-visible) { outline: 2px solid Highlight; outline-offset: 2px; }
+.agent .mark { display: contents; }
+.agent .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent .sub { color: var(--fb-fg-muted); white-space: nowrap; }
+.agent .ic { margin-left: auto; color: var(--fb-fg-muted); }
+.agent select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.cta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.keys { color: var(--fb-fg-muted); font-size: 11px; line-height: 16px; }
+.hint-ws { margin: 0; }
+.alt { width: auto; }
+.alt .ell { flex: 1 1 auto; white-space: normal; }
+.alt .link { margin-left: auto; flex: none; border: 0; padding: 0; background: none; color: var(--fb-fg); text-decoration: underline; text-decoration-color: var(--fb-divider); text-underline-offset: 3px; font: inherit; cursor: pointer; }
+.alt .link:disabled { opacity: .5; cursor: default; }
+.alt .link:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+.form .error { margin: 0; }
+.form .hint { margin: 0; }
+
+/* The settings menu under the gear (UI guide §5.10): radius 8, opaque, fact-label headings; Escape closes and focus returns to the gear. */
+.dim { position: absolute; inset: 0; z-index: 4; }
+.menu { position: absolute; top: 48px; right: 8px; z-index: 5; width: min(276px, calc(100% - 16px)); padding: 4px; border-radius: 8px; background: linear-gradient(var(--fb-surface-1), var(--fb-surface-1)), var(--fb-bg); color: var(--fb-fg); box-shadow: 0 0 0 1px rgba(0, 0, 0, .08), 0 12px 40px rgba(0, 0, 0, .18); transform-origin: top right; animation: pop 150ms var(--fb-ease) both; }
+html.dark .menu { box-shadow: 0 0 0 1px rgba(255, 255, 255, .08), 0 12px 40px rgba(0, 0, 0, .45); }
 @keyframes pop { from { opacity: 0; transform: scale(.96); } }
 @keyframes fade { from { opacity: 0; } }
-.menu h3 { margin: 8px 8px 4px; font-size: 12px; font-weight: 600; color: var(--fb-fg-muted); }
-.menu h3:first-child { margin-top: 4px; }
-.mi { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 8px; border: 0; border-radius: 6px; background: none; text-align: left; }
-.mi:hover, .mi:focus { background: var(--fb-surface-1); }
+.menu h3 { margin: 0; padding: 8px 8px 2px; font-size: 9.5px; line-height: 14px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; color: var(--fb-fg-muted); }
+.menu h3:first-child { padding-top: 8px; }
+.mi { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 5px 8px; border: 0; border-radius: 4px; background: none; font-size: 12px; line-height: 18px; text-align: left; }
+.mi:hover, .mi:focus { background: var(--fb-surface-2); }
+html.dark .mi:hover, html.dark .mi:focus { background: color-mix(in srgb, var(--fb-fg) 10%, var(--fb-surface-1)); }
 /* :focus, not :focus-visible: the menu moves focus in itself, and after a mouse click the browser would not call that visible. */
 .mi:focus { outline: 2px solid Highlight; outline-offset: -2px; }
-.mi .ck { width: 16px; flex: none; display: grid; place-items: center; }
-.mi .r { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; font-size: 12px; color: var(--fb-fg-muted); }
+.mi .ck { width: 14px; flex: none; display: grid; place-items: center; }
+.mi .r { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; flex: none; font-size: 11px; line-height: 16px; color: var(--fb-fg-muted); white-space: nowrap; }
+.mi:hover .r, .mi:focus .r { color: var(--fb-fg); }
 .mi .r .ic { transition: transform var(--fb-dur-enter) var(--fb-ease); }
 .mi[aria-expanded="true"] .r .ic { transform: rotate(90deg); }
-.mi.opt { padding-left: 32px; height: 28px; }
+.mi.opt { padding-left: 30px; }
 .mi.opt .ck { width: 14px; }
-.swatchrow { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px 0 32px; }
-.swatches { margin-left: auto; display: flex; gap: 5px; }
-.sw { width: 14px; height: 14px; padding: 0; border: 0; border-radius: 50%; }
-.sw[aria-checked="true"] { box-shadow: 0 0 0 2px var(--orca-popover, var(--fb-bg)), 0 0 0 3px var(--fb-fg); }
-.sw:focus { outline: 2px solid Highlight; outline-offset: 3px; }
-.msep { height: 1px; margin: 6px 4px; background: var(--fb-border); }
-.mfoot { padding: 6px 8px 4px; font-size: 12px; color: var(--fb-fg-muted); }
+.mi .dot { flex: none; width: 10px; height: 10px; margin-left: auto; border-radius: 50%; }
+.msep { height: 1px; margin: 4px -4px; background: var(--fb-border); }
+.mfoot { padding: 6px 8px 4px; font-size: 11px; line-height: 16px; color: var(--fb-fg-muted); }
 
 /* Reduced motion (UI guide §8): no movement, scale or blur, only fades of 150ms or less; the spinner and the bar's light hold still. */
 @media (prefers-reduced-motion: reduce) {
   .spin, .bar i.work { animation: none; }
-  .menu, .dim { animation: fade 100ms linear both; }
+  .menu { animation: fade 100ms linear both; }
   .design, .btn, .linkrow .ic, .mi .r .ic, .thumb iframe, .tl .bthumb iframe { transition: none; }
   .btn:active, .design.tile:active { transform: none; }
   .more[aria-expanded="true"] .ic:last-child, .mi[aria-expanded="true"] .r .ic { transform: none; }

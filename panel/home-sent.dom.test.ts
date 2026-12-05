@@ -12,7 +12,7 @@ const send = async (home: Home, brief: string) => {
   const box = home.$('textarea') as HTMLTextAreaElement
   box.value = brief
   box.dispatchEvent(new home.dom.win.Event('input', { bubbles: true }) as unknown as Event)
-  ;(home.$('.gorow .btn.pri') as HTMLButtonElement).click()
+  ;(home.$('.cta .btn.pri') as HTMLButtonElement).click()
   await home.dom.settle(20)
 }
 const card = (home: Home) => home.$('.sent')

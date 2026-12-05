@@ -3,7 +3,7 @@
 import { DEFAULT_AGENTS, PIN_CHOICES, PIN_CHOICE_NAMES, type DefaultAgent, type PinChoice, type Settings, type SettingKey } from "../shared/settings";
 import { START_KINDS, KIND_LABEL_KEY, type StartKind } from "../shared/kinds";
 import { t } from "../editor/i18n";
-import { agentLabel, agentMark, el, icon } from "./home-dom";
+import { agentLabel, el, icon } from "./home-dom";
 
 export interface SettingsMenu {
   /** The menu and its backdrop, to place in the panel. */
@@ -34,7 +34,7 @@ export function createSettingsMenu(deps: SettingsMenuDeps): SettingsMenu {
   menu.setAttribute("role", "menu");
   menu.setAttribute("aria-label", t("panelSettings"));
   node.append(dim, menu);
-  let expanded: "defaultAgent" | "startKind" | null = null;
+  let expanded: "defaultAgent" | "startKind" | "pinColor" | null = null;
 
   const targets = (): HTMLElement[] => [...menu.querySelectorAll<HTMLElement>("[role^='menuitem']")];
   const heading = (text: string): HTMLElement => el("h3", "", text);
@@ -55,14 +55,13 @@ export function createSettingsMenu(deps: SettingsMenuDeps): SettingsMenu {
     item("menuitemcheckbox", label, deps.settings()[key], () => deps.change(key, !deps.settings()[key]));
 
   /** A row that shows its value and opens its choices in place. */
-  function choice<K extends "defaultAgent" | "startKind">(key: K, label: string, value: string, options: { value: Settings[K]; label: string }[], lead?: string): HTMLElement[] {
+  function choice<K extends "defaultAgent" | "startKind" | "pinColor">(key: K, label: string, value: string, options: { value: Settings[K]; label: string; dot?: string }[]): HTMLElement[] {
     const row = item("menuitem", label, null, () => {
       expanded = expanded === key ? null : key;
       paint();
     });
     row.setAttribute("aria-haspopup", "menu");
     row.setAttribute("aria-expanded", String(expanded === key));
-    if (lead) row.firstElementChild!.innerHTML = lead;
     const right = el("span", "r", value);
     right.insertAdjacentHTML("beforeend", icon("chevronRight", 12));
     row.append(right);
@@ -70,32 +69,16 @@ export function createSettingsMenu(deps: SettingsMenuDeps): SettingsMenu {
     if (expanded === key) {
       for (const option of options) {
         const current = deps.settings()[key] === option.value;
-        out.push(item("menuitemradio", option.label, current, () => deps.change(key, option.value), "mi opt"));
+        const radio = item("menuitemradio", option.label, current, () => deps.change(key, option.value), "mi opt");
+        if (option.dot) {
+          const dot = el("i", "dot");
+          dot.style.background = option.dot;
+          radio.append(dot);
+        }
+        out.push(radio);
       }
     }
     return out;
-  }
-
-  function swatches(): HTMLElement {
-    const row = el("div", "swatchrow");
-    row.setAttribute("role", "group");
-    row.setAttribute("aria-label", t("setPinColour"));
-    row.append(t("setPinColour"));
-    const group = el("div", "swatches");
-    for (const name of PIN_CHOICE_NAMES) {
-      const swatch = el("button", "sw");
-      swatch.type = "button";
-      swatch.tabIndex = -1;
-      swatch.setAttribute("role", "menuitemradio");
-      swatch.setAttribute("aria-checked", String(deps.settings().pinColor === name));
-      swatch.setAttribute("aria-label", t(`pin_${name}`));
-      swatch.title = t(`pin_${name}`);
-      swatch.style.background = PIN_CHOICES[name as PinChoice];
-      swatch.addEventListener("click", () => deps.change("pinColor", name));
-      group.append(swatch);
-    }
-    row.append(group);
-    return row;
   }
 
   /** Builds the menu again from the settings. Focus stays on the row at the same place. */
@@ -103,15 +86,16 @@ export function createSettingsMenu(deps: SettingsMenuDeps): SettingsMenu {
     const now = deps.settings();
     const before = targets().indexOf(document.activeElement as HTMLElement);
     const agent = now.defaultAgent === "ask" ? null : now.defaultAgent;
+    const pins = PIN_CHOICE_NAMES.map((name) => ({ value: name as Settings["pinColor"], label: t(`pin_${name}`), dot: PIN_CHOICES[name as PinChoice] }));
     menu.replaceChildren(
       heading(t("setNewDesigns")),
-      ...choice("defaultAgent", t("setDrawnBy"), agentName(now.defaultAgent), DEFAULT_AGENTS.map((value) => ({ value, label: agentName(value) })), agentMark(agent)),
+      ...choice("defaultAgent", t("setDrawnBy"), agentName(now.defaultAgent), DEFAULT_AGENTS.map((value) => ({ value, label: agentName(value) }))),
       ...choice("startKind", t("setStartAs"), kindName(now.startKind), START_KINDS.map((value) => ({ value, label: kindName(value) }))),
       check("openCanvasOnCreate", t("setOpenCanvas")),
       separator(),
       heading(t("setReview")),
       check("showRequestBeforeSending", t("setShowRequest")),
-      swatches(),
+      ...choice("pinColor", t("setPinColour"), t(`pin_${now.pinColor}`), pins),
       separator(),
       heading(t("setNotify", { agent: agent ? agentLabel(agent) : t("agentFallback") })),
       check("notifyWhenFinished", t("setNotifyFinished")),

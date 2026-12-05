@@ -40,7 +40,6 @@ export interface Composer {
 
 const KIND_BLURB: Record<StartKind, string> = { wireframe: "kindBlurb_wireframe", prototype: "kindBlurb_prototype", other: "kindBlurb_other" };
 const KIND_TITLE: Record<StartKind, string> = { wireframe: "kind_wireframe", prototype: "highFidelity", other: "kind_other" };
-const isMac = (): boolean => /Mac|iPhone|iPad/i.test(typeof navigator === "undefined" ? "" : navigator.platform || navigator.userAgent || "");
 
 export function createComposer(deps: ComposerDeps): Composer {
   const node = el("div", "composer");
@@ -48,17 +47,17 @@ export function createComposer(deps: ComposerDeps): Composer {
   let kindTouched = false;
 
   // ---- What should it be? ----
-  const briefField = el("div", "f");
-  const brief = el("textarea");
+  const briefField = el("div", "field");
+  const brief = el("textarea", "ta");
   brief.id = "f-brief";
   brief.placeholder = t(KIND_PLACEHOLDER_KEY[kind]);
-  const briefLabel = el("label", "", t("panelWhat"));
+  const briefLabel = el("label", "lab", t("panelWhat"));
   briefLabel.htmlFor = brief.id;
   briefField.append(briefLabel, brief);
 
   // ---- How finished? ----
-  const kindField = el("fieldset", "f");
-  kindField.append(el("legend", "", t("panelHow")));
+  const kindField = el("fieldset", "field");
+  kindField.append(el("legend", "lab", t("panelHow")));
   const kinds = el("div", "kinds");
   const radios = new Map<StartKind, HTMLInputElement>();
   for (const value of START_KINDS) {
@@ -73,7 +72,7 @@ export function createComposer(deps: ComposerDeps): Composer {
       brief.placeholder = t(KIND_PLACEHOLDER_KEY[value]);
     });
     radios.set(value, input);
-    label.append(input, el("b", "", t(KIND_TITLE[value])), el("span", "", t(KIND_BLURB[value])));
+    label.append(input, el("i", "rad"), el("b", "", t(KIND_TITLE[value])), el("span", "", t(KIND_BLURB[value])));
     kinds.append(label);
   }
   kindField.append(kinds);
@@ -85,21 +84,24 @@ export function createComposer(deps: ComposerDeps): Composer {
   // ---- Who draws it, and go ----
   const agentSelect = el("select");
   agentSelect.id = "f-agent";
-  agentSelect.setAttribute("aria-label", t("panelSendTo"));
+  agentSelect.setAttribute("aria-label", t("panelDrawnBy"));
   const agentChip = el("label", "agent");
   const agentText = el("span", "label");
-  agentChip.append(el("span", "mark"), agentText);
-  agentChip.insertAdjacentHTML("beforeend", icon("chevronDown", 12));
+  const agentSub = el("span", "sub");
+  agentChip.append(el("span", "mark"), agentText, agentSub);
+  agentChip.insertAdjacentHTML("beforeend", icon("chevronDown", 14));
   agentChip.append(agentSelect);
+  const agentField = el("div", "field");
+  const agentLabelNode = el("label", "lab", t("panelDrawnBy"));
+  agentLabelNode.htmlFor = agentSelect.id;
+  agentField.append(agentLabelNode, agentChip);
   const create = el("button", "btn pri");
   create.type = "button";
   const createText = el("span", "", t("create"));
-  const keys = el("span", "keys", isMac() ? "⌘↵" : "Ctrl+↵");
-  keys.setAttribute("aria-hidden", "true");
-  create.append(createText, keys);
+  create.append(createText);
   create.title = t("panelCreateHint");
-  const go = el("div", "gorow");
-  go.append(el("span", "lead", t("panelSendTo")), agentChip, el("span", "sp"), create);
+  const go = el("div", "cta");
+  go.append(create, el("span", "keys", t("panelCreateHint")));
   const wsHint = el("div", "hint hint-ws");
   const message = el("div", "error");
   message.setAttribute("role", "alert");
@@ -114,15 +116,18 @@ export function createComposer(deps: ComposerDeps): Composer {
     (noteTimer as { unref?: () => void }).unref?.();
   }
 
-  const importButton = el("button", "link", t("importDesign"));
+  const importButton = el("button", "link", t("panelImportZip"));
   importButton.type = "button";
-  const alt = el("div", "alt");
-  alt.append(`${t("panelImportLead")} `, importButton);
+  const alt = el("div", "linkrow alt");
+  alt.insertAdjacentHTML("afterbegin", icon("upload", 14));
+  alt.append(el("span", "ell", t("panelImportLead")), importButton);
   const picker = el("input");
   picker.type = "file";
   picker.accept = ".zip,application/zip";
   picker.style.display = "none";
-  node.append(briefField, kindField, wsHint, go, message, alt, note, picker);
+  const form = el("div", "form");
+  form.append(briefField, kindField, agentField, wsHint, go, message, note);
+  node.append(form, alt, picker);
 
   // A running agent in the chosen workspace, when there is exactly one: the default way to send.
   let running: { terminalId: string; title: string; agent: string | null } | null = null;
@@ -138,7 +143,9 @@ export function createComposer(deps: ComposerDeps): Composer {
         : value ? agentLabel(value) : t("panelChooseAgent");
   function syncAgentChip(): void {
     const value = agentSelect.value;
-    agentText.textContent = optionLabel(value);
+    // A running agent is its name, and "running" beside it (tells it from a new one); a new one is "New Claude".
+    agentText.textContent = value === "running" && running ? agentKindName(running.agent ?? "agent") : optionLabel(value);
+    agentSub.textContent = value === "running" && running ? t("panelRunningWord") : "";
     agentChip.title = agentSelect.selectedOptions[0]?.text ?? "";
     const mark = agentChip.querySelector(".mark")!;
     mark.innerHTML = !value || value === pickAgent ? "" : agentMark(value === "running" ? running?.agent : value);
