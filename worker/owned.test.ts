@@ -17,7 +17,7 @@ async function boot(root: string, agents: () => unknown[], storage: Record<strin
   const host = mockHost({
     results: {
       ...workspaces({ w1: root }),
-      'workspace.readContext': { workspaceId: 'w1', branch: 'main', displayName: 'x', terminals: [] },
+      'workspace.readContext': () => ({ workspaceId: 'w1', branch: 'main', displayName: 'x', terminals: (agents() as Array<{ terminalId: string }>).map((row) => ({ id: row.terminalId })).concat([{ id: 'ours' }, { id: 'theirs' }]) }),
       'agents.list': () => ({ agents: agents() }),
       'notifications.show': { shown: true },
       'statusBar.update': {},

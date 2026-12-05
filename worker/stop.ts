@@ -8,6 +8,7 @@ import { agentStateOf, summarizeAgents } from "../shared/inbox";
 import type { AgentRow } from "../shared/protocol";
 import { parseRecorded } from "./agents";
 import type { Run } from "./focus";
+import { FOCUS_WAIT, type FocusWait, focusTerminal, isFocused } from "./front";
 import { isOwned, ownedReady } from "./owned";
 import type { HostCaller } from "./workspace";
 
@@ -69,7 +70,7 @@ export function followRows(run: Run | null, rows: readonly AgentRow[], now: numb
 /**
  * The agent Stop is for: the one on the design being drawn, or on the last request when nothing is drawn yet.
  * Known from the turn the last request started in its terminal (`run`, while that turn lasts), else from the session
- * recorded as the design's author. null when neither names an agent that is working now, so Stop is not offered.
+ * recorded as the design's author when no other agent is working. null when neither names an agent that is working now, so Stop is not offered.
  */
 export function stopTarget(
   rows: readonly AgentRow[],
@@ -85,45 +86,12 @@ export function stopTarget(
   if (!drawing) return byRun;
   // A brief's agent is the one making a new design.
   if (byRun && (live!.slug === drawing.slug || (live!.slug === null && drawing.mode === "creating"))) return byRun;
+  // The design's recorded author is only a guess at who is drawing now: it drew the design once, and may be on something else
+  // while another agent revises it. It is Stop's target only when it is the one agent working, so the drawing can only be its
+  // turn (RR2-4); with any other agent working too, it is unknown whose turn this is and Stop is not offered.
   const author = parseRecorded(recorded[drawing.slug] ?? null);
-  return author ? working((row) => row.sessionId === author.sessionId) : null;
-}
-
-/** Whether the focused workspace lists `terminalId` among its terminals; null when Orca will not say. */
-async function isFocused(host: HostCaller, terminalId: string): Promise<boolean | null> {
-  try {
-    const context = (await host.call("workspace.readContext", {})) as { terminals?: { id: string }[] } | null;
-    if (context === null) return false;
-    return Array.isArray(context?.terminals) ? context.terminals.some((terminal) => terminal.id === terminalId) : null;
-  } catch {
-    return null;
-  }
-}
-
-const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-/** How long to wait for Orca to report the switched-to workspace as focused. */
-export interface FocusWait {
-  stepMs: number;
-  maxMs: number;
-}
-const FOCUS_WAIT: FocusWait = { stepMs: 100, maxMs: 2000 };
-
-/** Brings the terminal's workspace to the front; false when Orca cannot or does not. */
-async function focusTerminal(host: HostCaller, terminalId: string, wait: FocusWait): Promise<boolean> {
-  if (host.has?.("terminal.focus") !== true) return false;
-  try {
-    const { focused } = (await host.call("terminal.focus", { terminalId })) as { focused: boolean };
-    if (focused !== true) return false;
-  } catch {
-    return false;
-  }
-  // Done when Orca reports it focused (or will not say); when the wait runs out first, it is not.
-  for (let waited = 0; ; waited += wait.stepMs) {
-    if ((await isFocused(host, terminalId)) !== false) return true;
-    if (waited >= wait.maxMs) return false;
-    await pause(wait.stepMs);
-  }
+  const busy = rows.filter((row) => agentStateOf(row, now) === "working");
+  return author && busy.length === 1 ? working((row) => row.sessionId === author.sessionId) : null;
 }
 
 /**

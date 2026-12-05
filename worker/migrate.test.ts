@@ -22,7 +22,7 @@ async function boot(map: Record<string, string>, focused: string, agents: (param
   const host = mockHost({
     results: {
       ...workspaces(map),
-      'workspace.readContext': { workspaceId: focused, branch: 'main', displayName: 'x', terminals: [] },
+      'workspace.readContext': () => ({ workspaceId: focused, branch: 'main', displayName: 'x', terminals: agents({}).map((row: any) => ({ id: row.terminalId })) }),
       'workspace.open': { opened: true },
       'editor.open': { opened: true },
       'statusBar.update': {},
