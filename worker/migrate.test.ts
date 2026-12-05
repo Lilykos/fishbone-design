@@ -243,3 +243,15 @@ test('the home says nothing about a workspace opened at its canvas folder, which
   assert.equal(home.workspaces[0].keptCanvas ?? null, null)
   await worker.deactivate()
 })
+
+test('RR2-1: an unreadable comments.json is unknown request state, so the older folder stays where it is (review N6)', async () => {
+  const root = await legacy('design')
+  writeFileSync(path.join(root, 'design/minimal/comments.json'), '{"version":1,"comments":[{"status":"sent"')
+  const { worker } = await boot({ w1: root }, 'w1')
+  await worker.command('fishbone-design.openCanvas')
+  assert.ok(existsSync(path.join(root, 'design/minimal/comments.json')))
+  assert.ok(!existsSync(path.join(root, 'fishbone-design')))
+  const home = await worker.request('dc.home', {})
+  assert.equal(home.workspaces[0].keptCanvas?.reason, 'use-unknown')
+  await worker.deactivate()
+})
