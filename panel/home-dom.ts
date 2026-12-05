@@ -22,6 +22,14 @@ const PATHS = {
   check: '<path d="M20 6 9 17l-5-5"/>',
   back: '<path d="m15 18-6-6 6-6"/>',
   warn: '<path d="M8 2.5 14 13H2z"/><path d="M8 6.5v3M8 11.2v.1"/>',
+  grid: '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
+  msgDot: '<path d="M11.7 3H5a2 2 0 0 0-2 2v16l4-4h12a2 2 0 0 0 2-2v-2.7"/><circle cx="18" cy="6" r="3"/>',
+  stop: '<circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  octagon: '<path d="M12 16h.01"/><path d="M12 8v4"/><path d="M15.312 2a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586l-4.688-4.688A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2z"/>',
+  circle: '<circle cx="12" cy="12" r="9"/>',
+  refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
 } as const;
 export type IconName = keyof typeof PATHS;
 
@@ -30,9 +38,6 @@ export function icon(name: IconName, size = 14): string {
   const viewBox = name === "warn" ? "0 0 16 16" : "0 0 24 24";
   return `<svg class="ic" width="${size}" height="${size}" viewBox="${viewBox}" aria-hidden="true" focusable="false">${PATHS[name]}</svg>`;
 }
-
-/** The ring that turns while the agent draws. Reduced motion holds it still. */
-export const SPINNER = '<svg class="spin" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-opacity=".25" stroke-width="2"/><path d="M8 2a6 6 0 0 1 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
 
 /** The agent's mark: Claude's in its own colour, every other agent's in the text colour. */
 export function agentMark(agent: string | null | undefined): string {
@@ -62,6 +67,17 @@ export function ago(ms: number, now = Date.now()): string {
   const then = new Date(ms);
   const sameYear = then.getFullYear() === new Date(now).getFullYear();
   return new Intl.DateTimeFormat("en", { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) }).format(then);
+}
+
+/** A row's age in a few characters: "now", "12m", "3h", "2d", then the date. */
+export function short(ms: number, now = Date.now()): string {
+  const gap = Math.max(0, now - ms);
+  if (gap < MINUTE) return t("timeShortNow");
+  if (gap < HOUR) return t("timeShortMinutes", { count: String(Math.round(gap / MINUTE)) });
+  if (gap < DAY) return t("timeShortHours", { count: String(Math.floor(gap / HOUR)) });
+  const days = Math.floor(gap / DAY);
+  if (days < 7) return t("timeShortDays", { count: String(days) });
+  return ago(ms, now);
 }
 
 /** How long an agent has been at it: "just started", "1 min", "12 min". */

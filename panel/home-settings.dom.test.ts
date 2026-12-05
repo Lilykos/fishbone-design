@@ -16,7 +16,7 @@ const fire = (home: Home, node: Element, type: string) => node.dispatchEvent(new
 
 test('"Designs list" is the layout the panel opens on', async () => {
   const home = await panel()
-  assert.equal(home.$$('section[aria-label="All designs"] .grid .design.card').length, 1)
+  assert.equal(home.$$('section[aria-label="Designs"] .grid .design.tile').length, 1)
 })
 
 test('"Show other workspaces" off hides the other workspaces\' designs', async () => {
@@ -59,8 +59,8 @@ test('"Open the canvas on create" off starts the agent and leaves the canvas clo
 test('a change in Orca Settings re-lays the list and shows the other workspaces at once', async () => {
   const home = await panel()
   await home.setSetting('designsList', 'list')
-  assert.equal(home.$$('section[aria-label="All designs"] .design.mini').length, 1)
-  assert.equal(home.$$('section[aria-label="All designs"] .grid').length, 0)
+  assert.equal(home.$$('section[aria-label="Designs"] .design.mini').length, 1)
+  assert.equal(home.$$('section[aria-label="Designs"] .grid').length, 0)
   await home.setSetting('showOtherWorkspaces', true)
   assert.equal(home.$('.more')!.hidden, false)
 })

@@ -43,7 +43,7 @@ test('a check writes its setting, and the menu shows the new value', async () =>
   assert.equal(named(home, 'Open the canvas on create').getAttribute('aria-checked'), 'false')
   named(home, 'Show designs as a grid').click()
   assert.deepEqual(home.settingWrites.at(-1), ['designsList', 'grid'])
-  assert.equal(home.$$('section[aria-label="All designs"] .grid').length, 1, 'the list follows')
+  assert.equal(home.$$('section[aria-label="Designs"] .grid').length, 1, 'the list follows')
   named(home, 'Show designs as a grid').click()
   named(home, 'Open the canvas on create').click()
 })

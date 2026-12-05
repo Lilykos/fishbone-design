@@ -1,9 +1,9 @@
-// The banner follows the workspace's status: facts when idle, a review to do, the checklist while the agent draws,
-// an answer it needs. One panel is loaded for the whole file (see test-home.ts), so these tests run in order.
+// What the agent's status shows: the headline, the Working card (the checklist while it draws), the Needs you callout
+// (a review, comments to send, an answer it needs). One panel is loaded for the whole file (see test-home.ts), so these tests run in order.
 import { Window } from 'happy-dom'
 import { assert, test } from 'orca/testing'
 import type { Banner, DrawingProgress } from '../shared/protocol.ts'
-import { design, loadHome, stateOf, statusFor, type Home } from './test-home.ts'
+import { calm, design, loadHome, stateOf, statusFor, type Home } from './test-home.ts'
 
 const designs = () => [
   design('pricing', 'Pricing page', 0, stateOf({ resolved: 2 })),
@@ -13,10 +13,15 @@ const designs = () => [
 ]
 let loaded: Promise<Home> | undefined
 const panel = () => (loaded ??= loadHome(Window, { designs: designs(), focused: 'w1' }))
-const banner = (home: Home) => home.$('.bannerhost .banner')
+/** The card about the agent (Working, or the answer it needs), when there is one. */
+const banner = (home: Home) => home.$('.bannerhost .card')
+/** A node's classes, without the entrance's while it plays. */
+const kind = (node: Element) => [...node.classList].filter((name) => name !== 'enter').join(' ')
 const review: Banner = { kind: 'review', tone: 'needs', text: 'Claude revised Pricing page and resolved 2 of your comments.', short: '1 to review', slug: 'pricing', round: 2 }
 const agent = (state: 'working' | 'done', since: number) => ({ state, agent: 'claude', name: 'Claude', terminalId: 'term-1', since })
-const button = (home: Home, text: string) => home.$$('.bannerhost button').find((b) => b.textContent!.trim() === text) as HTMLButtonElement | undefined
+const button = (home: Home, text: string) => home.$$('.bannerhost button, .callout button').find((b) => b.textContent!.trim() === text) as HTMLButtonElement | undefined
+const headline = (home: Home) => [home.$('.headline .hl-pill')!.textContent, home.$('.headline .hl-rest')?.textContent ?? '']
+const needsRows = (home: Home) => home.$$('section[aria-label="Needs you"] .design')
 const drawing = (over: Partial<DrawingProgress> = {}): DrawingProgress => ({
   slug: 'checkout',
   title: 'Checkout flow',
@@ -33,67 +38,72 @@ const drawing = (over: Partial<DrawingProgress> = {}): DrawingProgress => ({
   ...over,
 })
 
-test('nothing happening: one line of facts, no card', async () => {
+test('nothing happening: no card, and the headline says what waits and what the agent did', async () => {
   const home = await panel()
-  assert.equal(banner(home), null)
-  assert.equal(home.$('.facts .text')!.textContent, '4 designs · 3 to send · Claude idle')
+  assert.ok(!banner(home), 'no card for an agent that is idle')
+  assert.ok(!home.$('.facts'), 'the line of facts is the headline now')
+  assert.deepEqual(headline(home), ['1 design waiting for your review', '3 comments to send'])
 })
 
-test('after a review: an amber card with the sentence, the round, and Review changes', async () => {
+test('after a review: the design is a row in Needs you with the sentence, Review changes and Later', async () => {
   const home = await panel()
   const since = Date.now() - 4 * 60_000
   await home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('done', since), banner: review }))
-  const card = banner(home)!
-  assert.equal(card.className, 'banner needs')
-  assert.match(card.querySelector('.who')!.textContent!, /Claude finished 4m ago/)
-  assert.equal(card.querySelector('.who .side')!.textContent, 'Round 2')
-  assert.equal(card.querySelector('.say')!.textContent, 'Claude revised Pricing page and resolved 2 of your comments.')
-  assert.equal(card.querySelector('.say em')!.textContent, 'Pricing page', 'the design is underlined')
-  assert.equal(home.$('.facts'), null)
+  assert.ok(!banner(home), 'a review is not a card of its own')
+  const [pricing] = needsRows(home)
+  assert.equal(pricing!.querySelector('.t')!.textContent, 'Pricing page')
+  assert.equal(pricing!.querySelector('.s')!.textContent, '2 comments resolved.')
+  assert.deepEqual([...pricing!.querySelectorAll('.acts button')].map((b) => b.textContent), ['Review changes', 'Later'])
   button(home, 'Review changes')!.click()
   await home.dom.settle()
   assert.deepEqual(home.requests.filter((r) => r.name === 'dc.open').at(-1)!.input, { ws: 'w1', slug: 'pricing' })
 })
 
-test('Later puts the banner off until the next change, and remembers it', async () => {
+test('Later puts the reviews off until the next change, and remembers it', async () => {
   const home = await panel()
   button(home, 'Later')!.click()
-  assert.equal(banner(home), null)
-  assert.match(home.$('.facts .text')!.textContent!, /^4 designs · 3 to send · Claude finished$/)
+  assert.deepEqual(needsRows(home).map((row) => row.querySelector('.t')!.textContent), ['Onboarding flow'], 'comments to send stay')
+  assert.equal(home.$('section[aria-label="Designs"] .design.mini .pill')!.textContent, 'To review', 'and the design still says so in the list')
   assert.deepEqual(Object.keys(home.state.storage.get('home:later') as object), ['w1'])
   // The same sentence stays put off, however often it is pushed again.
   await home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('done', Date.now() - 5 * 60_000), banner: review }))
-  assert.equal(banner(home), null)
+  assert.equal(needsRows(home).length, 1)
   // A new change brings it back.
   await home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('done', Date.now()), banner: { ...review, text: 'Claude revised Pricing page.', round: 3 } }))
-  assert.equal(banner(home)!.className, 'banner needs')
+  assert.equal(needsRows(home).length, 2)
 })
 
-test('a review says when the agent finished: when the design last changed, or when its agent state began', async () => {
+test('with nothing waiting, the headline says when the agent finished, or that none is running', async () => {
   const home = await panel()
-  // With no agent running, the review's design changed four minutes ago, so the card says the agent finished then.
-  home.state.designs = home.state.designs.map((d) => (d.slug === 'pricing' ? { ...d, updatedAt: Date.now() - 4 * 60_000 } : d))
-  await home.changed()
+  const quiet = home.state.designs.map((d) => ({ ...d, state: calm() }))
+  await home.pushStatus(statusFor('w1', quiet, { agent: agent('done', Date.now() - 4 * 60_000) }))
+  assert.deepEqual(headline(home), ['4 designs', 'Claude finished 4m ago'])
   const none = { state: 'none' as const, agent: null, name: '', terminalId: null, since: null }
-  await home.pushStatus(statusFor('w1', home.state.designs, { agent: none, banner: { ...review, text: 'The agent revised Pricing page and resolved 2 of your comments.' } }))
-  assert.equal(banner(home)!.querySelector('.who .text')!.textContent, 'The agent finished 4m ago')
-  assert.equal(banner(home)!.querySelector('.who .side')!.textContent, 'Round 2')
-  // A name Orca knows is used in place of the fallback.
-  await home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('done', Date.now() - 2 * 60_000), banner: { ...review, text: 'Codex revised Pricing page and resolved 2 of your comments.' } }))
-  assert.equal(banner(home)!.querySelector('.who .text')!.textContent, 'Claude finished 2m ago')
+  await home.pushStatus(statusFor('w1', quiet, { agent: none }))
+  assert.deepEqual(headline(home), ['4 designs', 'no agent running'])
+  await home.pushStatus(statusFor('w1', quiet))
+  assert.deepEqual(headline(home), ['4 designs', 'Claude idle'])
+  // Put back what the other tests expect.
+  await home.pushStatus(statusFor('w1', designs(), { agent: agent('done', Date.now() - 5 * 60_000), banner: { ...review, text: 'Claude revised Pricing page.', round: 3 } }))
 })
 
-test('while the agent draws, the banner is the checklist of artboards, with Watch on canvas and no Stop unless Orca can stop it', async () => {
+test('while the agent draws, the Working card is the checklist of artboards, with Watch on canvas and no Stop unless Orca can stop it', async () => {
   const home = await panel()
   const checkout = design('checkout', 'Checkout flow', 0, stateOf({}, true))
   home.state.designs = [home.state.designs[0]!, home.state.designs[1]!, checkout, home.state.designs[3]!]
   const live: Banner = { kind: 'drawing', tone: 'live', text: 'Claude is drawing Checkout flow · 3 of 4', short: 'Claude drawing 3/4', slug: 'checkout', round: null }
   await home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('working', Date.now() - 90_000), drawing: drawing(), banner: live }))
   const card = banner(home)!
-  assert.equal(card.className, 'banner live')
-  assert.equal(card.querySelector('.who .text')!.textContent, 'Claude is drawing · 1m')
-  assert.equal(card.querySelector('.who .side')!.textContent, '3 of 4')
+  assert.equal(kind(card), 'card working')
+  assert.equal(card.querySelector('.st h2')!.textContent, 'Working')
+  assert.equal(card.querySelector('.st .push')!.textContent, 'Claude')
+  assert.deepEqual(headline(home), ['Claude is drawing, 3 of 4', '3 designs ready'])
   assert.equal(card.querySelector('.say')!.textContent, 'Drawing Checkout flow, a new high-fidelity design.')
+  assert.deepEqual([...card.querySelectorAll('.tile')].map((tile) => [tile.querySelector('.fb-label')!.textContent, tile.querySelector('.v')!.textContent]), [['Artboards', '3 of 4'], ['Started', '2m ago']])
+  const bar = card.querySelector('.bar')!
+  assert.equal(bar.getAttribute('role'), 'progressbar')
+  assert.equal(bar.getAttribute('aria-label'), '3 of 4 artboards drawn')
+  assert.deepEqual([...bar.children].map((segment) => segment.className), ['done', 'done', 'work', ''])
   assert.deepEqual([...card.querySelectorAll('.tl li')].map((li) => [li.querySelector('.t')!.textContent, li.className]), [
     ['Cart summary', 'done'],
     ['Shipping address', 'done'],
@@ -101,50 +111,53 @@ test('while the agent draws, the banner is the checklist of artboards, with Watc
     ['Confirmation', ''],
   ])
   assert.equal(card.querySelector('.tl li.done')!.getAttribute('aria-label'), 'Cart summary, done')
+  assert.equal(card.querySelector('.tl li.active .when')!.textContent, 'being drawn')
   assert.equal(button(home, 'Stop'), undefined, 'no Stop when the worker did not say it can')
   button(home, 'Watch on canvas')!.click()
   await home.dom.settle()
   assert.deepEqual(home.requests.filter((r) => r.name === 'dc.open').at(-1)!.input, { ws: 'w1', slug: 'checkout' })
 })
 
-test('the design being drawn is in Working, with how far along it is', async () => {
+test('the design being drawn shows its state on its row in Designs, and there is no Working section of rows', async () => {
   const home = await panel()
-  const working = home.$$('section[aria-label="Working"] .design')
-  assert.deepEqual(working.map((row) => row.querySelector('.t')!.textContent), ['Checkout flow'])
-  assert.equal(working[0]!.querySelector('.s')!.textContent, 'Drawing artboard 3 of 4')
-  assert.equal(home.$('section[aria-label="Working"] .c')!.textContent, '1')
-  assert.equal((home.$('section[aria-label="Working"] .sec .c:not(.num)') as HTMLElement).hidden, true, '"nothing right now" goes')
+  const row = home.$$('section[aria-label="Designs"] .design.mini').find((r) => r.querySelector('.t')!.textContent === 'Checkout flow')!
+  assert.equal(row.querySelector('.pill')!.textContent, 'Drawing 3 of 4')
+  assert.equal(row.dataset.mark, 'working')
+  assert.equal(home.$$('section[aria-label="Working"] .design').length, 0)
 })
 
-test('a revision says how many of the comments are done, in the banner and in Working', async () => {
+test('a revision says how many of the comments are done, in the card, the headline and the row', async () => {
   const home = await panel()
   const revising: Banner = { kind: 'revising', tone: 'live', text: 'Claude is revising Checkout flow', short: 'Claude revising', slug: 'checkout', round: null }
   const progress = drawing({ mode: 'revising', artboards: drawing().artboards.map((b, at) => ({ ...b, state: at === 0 ? 'done' : 'pending' })), position: 1, comments: { done: 1, total: 3 } })
   await home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('working', Date.now() - 30_000), drawing: progress, banner: revising }))
-  assert.equal(banner(home)!.querySelector('.who .text')!.textContent, 'Claude is revising · just started')
-  assert.equal(banner(home)!.querySelector('.who .side')!.textContent, '1 of 3 comments done')
+  assert.deepEqual(headline(home), ['Claude is revising, 1 of 3 comments', '3 designs ready'])
+  assert.deepEqual([...banner(home)!.querySelectorAll('.tile')].map((tile) => [tile.querySelector('.fb-label')!.textContent, tile.querySelector('.v')!.textContent]), [['Comments', '1 of 3'], ['Started', 'just now']])
+  assert.equal(banner(home)!.querySelector('.bar')!.getAttribute('aria-label'), '1 of 3 comments done')
   assert.equal(banner(home)!.querySelector('.say')!.textContent, 'Revising Checkout flow.')
-  assert.equal(home.$('section[aria-label="Working"] .design .s')!.textContent, 'Revising: 1 of 3 comments done')
+  const row = home.$$('section[aria-label="Designs"] .design.mini').find((r) => r.querySelector('.t')!.textContent === 'Checkout flow')!
+  assert.equal(row.querySelector('.pill')!.textContent, 'Revising, 1 of 3')
 })
 
-test('when the agent needs an answer the banner is amber and says so', async () => {
+test('when the agent needs an answer there is a warning card that says so', async () => {
   const home = await panel()
   const asking: Banner = { kind: 'needs-answer', tone: 'needs', text: 'Claude needs an answer', short: 'Claude needs an answer', slug: null, round: null }
   await home.pushStatus(statusFor('w1', home.state.designs, { agentState: 'idle', banner: asking }))
-  assert.equal(banner(home)!.className, 'banner needs')
+  assert.equal(kind(banner(home)!), 'card callout tone warning')
   assert.equal(banner(home)!.querySelector('.say')!.textContent, 'Claude needs an answer')
   assert.equal(home.$$('.bannerhost button').length, 0)
+  assert.equal(home.$('.headline .hl-pill')!.textContent, 'Claude needs an answer')
 })
 
-test('a state pushed for one design moves it between the sections', async () => {
+test('a state pushed for one design moves it into Needs you', async () => {
   const home = await panel()
   await home.pushStatus(statusFor('w1', home.state.designs))
-  const titles = (name: string) => home.$$(`section[aria-label="${name}"] .design .t`).map((t) => t.textContent)
-  assert.deepEqual(titles('Needs you'), ['Pricing page', 'Onboarding flow'])
+  const titles = () => needsRows(home).map((row) => row.querySelector('.t')!.textContent)
+  assert.deepEqual(titles(), ['Pricing page', 'Onboarding flow'])
   await home.pushState('w1', 'verbatim', stateOf({ changedArtboards: ['a', 'b'] }))
-  assert.deepEqual(titles('Needs you'), ['Pricing page', 'Onboarding flow', 'Verbatim · Identity directions'])
-  assert.equal(home.$$('section[aria-label="Needs you"] .design .s').at(-1)!.textContent, '2 artboards changed')
-  assert.equal(home.$('section[aria-label="Needs you"] .c')!.textContent, '3')
+  assert.deepEqual(titles(), ['Pricing page', 'Onboarding flow', 'Verbatim · Identity directions'])
+  assert.equal(needsRows(home).at(-1)!.querySelector('.s')!.textContent, '2 artboards changed.')
+  assert.equal(home.$('section[aria-label="Needs you"] .count')!.textContent, '3')
 })
 
 test('a finished artboard shows its page as a script-free preview, and a pending one an empty box', async () => {
@@ -161,12 +174,12 @@ test('a finished artboard shows its page as a script-free preview, and a pending
   assert.equal(boxes.length, 4)
   assert.ok(boxes.every((box) => box.getAttribute('aria-hidden') === 'true'), 'the previews are decoration; the row names the artboard')
   assert.deepEqual(boxes.map((box) => box.classList.contains('empty')), [false, false, true, true])
-  // A landscape page fills the 48 px width; a phone-sized page fills the 32 px height.
+  // A landscape page fills the 32 px width; a phone-sized page fills the 22 px height.
   const page = (at: number) => boxes[at]!.querySelector('.pg') as HTMLElement
-  assert.equal(page(0).style.width, '48px')
-  assert.equal(page(0).style.height, '30px')
-  assert.equal(page(1).style.width, '14.8px')
-  assert.equal(page(1).style.height, '32px')
+  assert.equal(page(0).style.width, '32px')
+  assert.equal(page(0).style.height, '20px')
+  assert.equal(page(1).style.width, '10.2px')
+  assert.equal(page(1).style.height, '22px')
   const frame = page(0).querySelector('iframe')!
   assert.equal(frame.getAttribute('sandbox'), '', 'no allow-scripts: the page runs no script')
   assert.equal(frame.getAttribute('loading'), 'lazy')
@@ -225,7 +238,7 @@ test('a page that can\'t be read leaves its box empty, and the rest of the check
 test('a narrow panel hides the previews, and reduced motion takes the fade away', async () => {
   const home = await panel()
   const css = [...home.dom.document.querySelectorAll('style')].map((style) => style.textContent).join('\n')
-  assert.match(css, /@container \(max-width: 240px\) \{ \.tl \.bthumb \{ display: none; \} \}/)
+  assert.match(css, /@media \(max-width: 259px\) \{[^@]*\.tl \.bthumb, \.tiles \{ display: none; \}/)
   assert.match(css, /prefers-reduced-motion: reduce[\s\S]*\.tl \.bthumb iframe \{ transition: none; \}/)
 })
 
@@ -257,7 +270,7 @@ test('Stop is a button after Watch on canvas when the worker says it can work, a
   assert.equal(home.requests.filter((r) => r.name === 'dc.stop').length, 1)
   // The banner changes when the agent reports it stopped.
   await home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('done', Date.now()), banner: { ...review, text: 'Claude stopped while drawing Checkout flow.', round: 9 } }))
-  assert.equal(banner(home)!.className, 'banner needs')
+  assert.ok(!banner(home), 'the Working card goes')
   assert.equal(button(home, 'Stopping…'), undefined)
 })
 
@@ -267,7 +280,7 @@ test('when Stop fails the banner stays, says so, and the button comes back', asy
   await home.pushStatus(drawingStatus(home, true))
   button(home, 'Stop')!.click()
   await home.dom.settle()
-  assert.equal(banner(home)!.className, 'banner live')
+  assert.equal(kind(banner(home)!), 'card working')
   const message = banner(home)!.querySelector('.stopfail')!
   assert.equal(message.textContent, "Couldn't stop the agent. Try again")
   assert.equal(message.getAttribute('role'), 'alert')
