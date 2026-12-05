@@ -73,3 +73,11 @@ test('list and read work from a subfolder of the workspace', () => {
 test('unknown command is a usage error', () => {
   assert.equal(dc(makeRoot([]), ['frobnicate']).code, 1)
 })
+
+test('RR2-2: validate reports a page over the size limit, checked before it is read', () => {
+  const root = makeRoot(['minimal'])
+  writeFileSync(path.join(root, 'fishbone-design/minimal/a.html'), `<main data-dc-id="m">x</main><!--${'x'.repeat(9 * 1024 * 1024)}-->`)
+  const r = dc(root, ['validate', 'minimal'])
+  assert.equal(r.code, 2, JSON.stringify(r.out))
+  assert.ok(r.out.problems?.some((problem: string) => /^minimal\/a\.html is over 8 MB of HTML/.test(problem)), JSON.stringify(r.out))
+})

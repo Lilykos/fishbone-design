@@ -3,7 +3,7 @@
 
 // tools/dc.ts
 import { existsSync, readFileSync } from "node:fs";
-import { stat as stat3, writeFile as writeFile2 } from "node:fs/promises";
+import { writeFile as writeFile2 } from "node:fs/promises";
 import path4 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
@@ -8961,6 +8961,10 @@ function formatTweaks(manifest, values) {
   }).join("\n");
 }
 
+// worker/inline.ts
+import { readFile as readFile2, stat } from "node:fs/promises";
+import path2 from "node:path";
+
 // worker/paths.ts
 import { lstatSync, readdirSync } from "node:fs";
 import { readdir, readFile, realpath, rename } from "node:fs/promises";
@@ -9151,18 +9155,6 @@ async function assertInsideDesign(workspaceRoot, target) {
     if (at2 === base2) return;
   }
 }
-
-// worker/store.ts
-import { randomBytes, createHash } from "node:crypto";
-import { AsyncLocalStorage } from "node:async_hooks";
-import { link, lstat, mkdir, readdir as readdir2, readFile as readFile3, realpath as realpath2, rename as rename2, rm as rm2, stat as stat2, utimes, writeFile } from "node:fs/promises";
-import { hostname } from "node:os";
-import path3 from "node:path";
-import { fileURLToPath } from "node:url";
-
-// worker/inline.ts
-import { readFile as readFile2, stat } from "node:fs/promises";
-import path2 from "node:path";
 
 // shared/page-budget.ts
 var MAX_PAGE_SOURCE = 8 * 1024 * 1024;
@@ -9375,6 +9367,14 @@ ${code}
   if (!collect && out.length > MAX_PAGE_CHARS) throw new PageBudgetError("page_assets_too_big", `the files ${name} uses add up to over ${megabytes(MAX_INLINED_BYTES)}`);
   return { html: out, files: [...files] };
 }
+
+// worker/store.ts
+import { randomBytes, createHash } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { link, lstat, mkdir, open, readdir as readdir2, readFile as readFile3, realpath as realpath2, rename as rename2, rm as rm2, stat as stat2, utimes, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
+import path3 from "node:path";
+import { fileURLToPath } from "node:url";
 
 // worker/zip.ts
 var CRC_TABLE = (() => {
@@ -9747,6 +9747,11 @@ async function summarize(root, slug) {
     storageError
   };
 }
+async function eachRendered(root, slug, artboards, use) {
+  const out = [];
+  for (const artboard of artboards) out.push(use(await renderArtboard(root, slug, artboard)));
+  return out;
+}
 function contentHash(text) {
   return createHash("sha1").update(text).digest("hex").slice(0, 16);
 }
@@ -9797,8 +9802,9 @@ function setTweaks(root, slug, tweaks2) {
 }
 async function unusedVariables(root, slug, manifest) {
   if (!manifest.tweaks?.length) return [];
-  const views = await Promise.all(manifest.artboards.map((artboard) => renderArtboard(root, slug, artboard)));
-  return manifest.tweaks.map((tweak) => tweak.var).filter((name) => !views.some((view) => usesVariable(view.html ?? "", name)));
+  const names = manifest.tweaks.map((tweak) => tweak.var);
+  const used = await eachRendered(root, slug, manifest.artboards, (view) => names.filter((name) => usesVariable(view.html ?? "", name)));
+  return names.filter((name) => !used.some((page) => page.includes(name)));
 }
 async function exists(file) {
   try {
@@ -9976,15 +9982,16 @@ async function validate(root, args) {
       problems.push(`${slug}/comments.json: ${error.message}`);
     }
     for (const artboard of manifest.manifest.artboards) {
-      let file;
+      let html;
       try {
-        file = await resolveInside(designDir(root, slug), designDir(root, slug), artboard.file);
-        await stat3(file);
+        html = await readPageSource(await resolveInside(designDir(root, slug), designDir(root, slug), artboard.file));
       } catch (error) {
-        problems.push(error instanceof PathError ? `${slug}/${artboard.file}: ${error.message}` : `${slug}/${artboard.file} is missing (artboard ${artboard.id})`);
+        if (error instanceof PathError) problems.push(`${slug}/${artboard.file}: ${error.message}`);
+        else if (error instanceof PageBudgetError) problems.push(`${slug}/${error.message.replace(/^\[\w+\] /, "")}, so the canvas can't show it. Make the page smaller or split it into more artboards.`);
+        else problems.push(`${slug}/${artboard.file} is missing (artboard ${artboard.id})`);
         continue;
       }
-      if (!/data-dc-id\s*=/.test(readFileSync(file, "utf8"))) problems.push(`${slug}/${artboard.file} has no data-dc-id, so comments can only point at positions`);
+      if (!/data-dc-id\s*=/.test(html)) problems.push(`${slug}/${artboard.file} has no data-dc-id, so comments can only point at positions`);
     }
   }
   if (!existsSync(designRoot(root))) problems.push(`No ${DESIGN_DIR}/ folder here`);
