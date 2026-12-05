@@ -3,7 +3,7 @@
 // shell. Orca plugins cannot add agent tools yet. Bundled to assets/dc.mjs and copied to
 // design/.canvas/dc.mjs by the canvas. Prints JSON; exits 0 ok, 1 usage, 2 invalid.
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "../vendor/zod.js";
@@ -14,10 +14,11 @@ import { designDir, designRoot, PathError, resolveInside } from "../worker/paths
 import * as store from "../worker/store";
 
 const USAGE = `node ${DESIGN_DIR}/${CLI_FILE} <command>
-  create <slug> '<json>'            {"title","kind","description"?,"artboards":[{"id","title","width","height"?,"group"?,"file"?}]}
+  create <slug> '<json>' [--request <id>]
+                                    {"title","kind","description"?,"artboards":[{"id","title","width","height"?,"group"?,"file"?}]}
   list                              designs with artboard and open-comment counts
   read <slug> [--all]               manifest, open comments (--all: resolved too) and tweak values
-  resolve <slug> <n|id> <note> ...  mark comments resolved, one note each
+  resolve <slug> <id|n> <note> ...  mark comments resolved, one note each (by the ids your request names)
   tweaks <slug> '<json>'            replace the design's tweaks (a JSON list, or @file.json)
   validate [slug]                   check manifests, comments and pages`;
 
@@ -98,6 +99,10 @@ const createInput = z.object({
 
 async function create(root: string, args: string[]) {
   const slug = slugArg(args[0]);
+  // --request <id>: the new-design request this design answers, so it is recorded as that agent's.
+  const flag = args.indexOf("--request");
+  const requestId = flag >= 2 ? args[flag + 1] : undefined;
+  if (flag >= 0 && (flag < 2 || !requestId || !store.REQUEST_ID.test(requestId))) throw usage("--request takes the id your request gives, after the slug and the JSON");
   const input = createInput.safeParse(parseJson(args[1], "the design JSON"));
   if (!input.success) throw invalid(`Invalid design: ${issues(input.error)}`);
   const dir = designDir(root, slug);
@@ -113,7 +118,9 @@ async function create(root: string, args: string[]) {
   const checked = manifestSchema.safeParse(manifest);
   if (!checked.success) throw invalid(`Invalid design: ${issues(checked.error)}`);
   await store.initCanvas(root);
-  await mkdir(dir, { recursive: true });
+  await store.mkdirInside(root, dir);
+  // Before design.json, so the design never shows without it.
+  if (requestId) await store.markCreated(root, slug, requestId);
   await store.writeManifest(root, slug, checked.data);
   for (const artboard of checked.data.artboards) {
     await writeFile(path.join(dir, artboard.file), placeholderPage(checked.data.title, artboard.title), "utf8");
@@ -155,7 +162,14 @@ async function resolve(root: string, args: string[]) {
     resolutions.push({ comment: /^\d+$/.test(ref) ? Number(ref) : ref, note: pairs[i + 1]! });
   }
   const result = await store.resolveComments(root, slug, resolutions, Date.now());
-  if (result.resolved.length === 0) throw invalid(`No such comments: ${result.unknown.join(", ")}`, { result });
+  const problems: string[] = [];
+  if (result.ambiguous.length) {
+    problems.push(
+      `${result.ambiguous.map((n) => `#${n}`).join(", ")} ${result.ambiguous.length === 1 ? "was" : "were"} sent as different comments in earlier requests, so the number alone could resolve the wrong one. Resolve by the comment's id instead: run \`read ${slug}\` to see each open comment's id, then \`resolve ${slug} <id> "<what you changed>"\`.`,
+    );
+  }
+  if (result.unknown.length) problems.push(`No such comments: ${result.unknown.join(", ")}. A comment that was deleted can't be resolved.`);
+  if (problems.length) throw invalid(problems.join(" "), { result });
   return { ok: true, ...result };
 }
 

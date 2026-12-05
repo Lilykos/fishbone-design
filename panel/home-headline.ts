@@ -56,9 +56,10 @@ export function headlineFor(input: HeadlineInput): Headline | null {
   if (agent.state === "needs-answer" || banner.kind === "needs-answer") return { pill: t("headlineAnswer", { agent: name }), rest: "" };
   if (agent.state === "working") {
     if (drawing && (banner.kind === "drawing" || banner.kind === "revising")) {
+      const drawer = status.run?.name || name;
       const pill = drawing.mode === "creating"
-        ? t("headlineDrawing", { agent: name, n: String(drawing.position), total: String(drawing.total) })
-        : drawing.comments ? t("headlineRevisingComments", { agent: name, done: String(drawing.comments.done), total: String(drawing.comments.total) }) : t("headlineRevising", { agent: name });
+        ? t("headlineDrawing", { agent: drawer, n: String(drawing.position), total: String(drawing.total) })
+        : drawing.comments ? t("headlineRevisingComments", { agent: drawer, done: String(drawing.comments.done), total: String(drawing.comments.total) }) : t("headlineRevising", { agent: drawer });
       return { pill, rest: readyFact };
     }
     return { pill: t("headlineWorking", { agent: name }), rest: readyFact };

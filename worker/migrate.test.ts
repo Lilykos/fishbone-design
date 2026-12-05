@@ -17,7 +17,7 @@ async function legacy(name: string): Promise<string> {
   return root
 }
 
-async function boot(map: Record<string, string>, focused: string) {
+async function boot(map: Record<string, string>, focused: string, agents: (params: any) => any[] = () => []) {
   resetWorkspaceCache()
   const host = mockHost({
     results: {
@@ -26,7 +26,8 @@ async function boot(map: Record<string, string>, focused: string) {
       'workspace.open': { opened: true },
       'editor.open': { opened: true },
       'statusBar.update': {},
-      'agents.list': { agents: [] },
+      'agents.list': (params: any) => ({ agents: agents(params).map((row) => ({ title: 'Claude', agent: 'claude', sessionId: 's1', stateStartedAt: 0, ...row })) }),
+      'terminal.sendText': { accepted: true },
     },
   })
   return { host, worker: await mountWorker(main, { host }) }
@@ -61,12 +62,14 @@ for (const name of ['orcanvas', 'design']) {
   })
 }
 
-test('orcanvas/ moves whole, with whatever else is in it', async () => {
+test('an orcanvas/ that holds other files stays where it is and is used in place, like design/ (review N6)', async () => {
   const root = await legacy('orcanvas')
   writeFileSync(path.join(root, 'orcanvas/notes.txt'), 'mine')
-  const { worker } = await boot({ w1: root }, 'w1')
+  const { host, worker } = await boot({ w1: root }, 'w1')
   await worker.command('fishbone-design.newDesign')
-  assert.equal(readFileSync(path.join(root, 'fishbone-design/notes.txt'), 'utf8'), 'mine')
+  assert.equal(readFileSync(path.join(root, 'orcanvas/notes.txt'), 'utf8'), 'mine')
+  assert.ok(!existsSync(path.join(root, 'fishbone-design')))
+  assert.deepEqual((host.callsOf('editor.open') as any[])[0], { workspaceId: 'w1', path: 'orcanvas/canvas.design.json' })
   await worker.deactivate()
 })
 
@@ -156,5 +159,87 @@ test('with designs in both folders, fishbone-design/ is listed and the home says
   const home = await worker.request('dc.home', {})
   assert.deepEqual(home.designs.map((d: any) => d.slug), ['fresh'])
   assert.deepEqual(home.workspaces[0].olderCanvas, { folder: 'orcanvas', designs: 2 })
+  await worker.deactivate()
+})
+
+// ---- Not while the older folder is in use (review N6) ----
+
+for (const state of ['working', 'blocked', 'waiting'] as const) {
+  test(`nothing moves while an agent in the workspace is ${state}, and it moves on the next open once the agent is done (review N6)`, async () => {
+    const root = await legacy('orcanvas')
+    let agentState: string = state
+    const { host, worker } = await boot({ w1: root }, 'w1', () => [{ terminalId: 't1', state: agentState }])
+    await worker.command('fishbone-design.openCanvas')
+    assert.ok(existsSync(path.join(root, 'orcanvas/minimal/design.json')), 'the agent may be writing to orcanvas/')
+    assert.deepEqual((host.callsOf('editor.open') as any[])[0], { workspaceId: 'w1', path: 'orcanvas/canvas.design.json' })
+    agentState = 'done'
+    await worker.command('fishbone-design.openCanvas')
+    assert.ok(existsSync(path.join(root, 'fishbone-design/minimal/design.json')))
+    await worker.deactivate()
+  })
+}
+
+test('nothing moves while comments sent to an agent are not resolved yet (review N6)', async () => {
+  const root = await legacy('design')
+  writeFileSync(path.join(root, 'design/minimal/comments.json'), JSON.stringify({ version: 1, nextNumber: 2, comments: [{ id: 'c-0001', number: 1, body: 'Bigger', status: 'sent', createdAt: 1, sentAt: 2, anchor: { artboardId: 'a', dcId: 'title', path: 'h1', tag: 'h1', text: 'T', html: '<h1>', rect: { x: 0, y: 0, width: 1, height: 1 } } }] }))
+  const { worker } = await boot({ w1: root }, 'w1')
+  await worker.command('fishbone-design.openCanvas')
+  assert.ok(existsSync(path.join(root, 'design/minimal/comments.json')))
+  assert.ok(!existsSync(path.join(root, 'fishbone-design')))
+  await worker.deactivate()
+})
+
+test('nothing moves while a new-design request waits for its design (review N6)', async () => {
+  const root = await legacy('orcanvas')
+  const { worker } = await boot({ w1: root }, 'w1', () => [{ terminalId: 't1', state: 'done' }])
+  try {
+    await worker.request('dc.send', { ws: 'w1', kind: 'new', text: 'Create a new design: a pricing page' })
+    await worker.command('fishbone-design.openCanvas')
+    assert.ok(existsSync(path.join(root, 'orcanvas/canvas.design.json')))
+    assert.ok(!existsSync(path.join(root, 'fishbone-design')))
+  } finally {
+    // The request's watch for its design would keep the run open.
+    await worker.deactivate()
+  }
+})
+
+test('nothing moves while another Orca workspace is opened at the older folder (review N6)', async () => {
+  const root = await legacy('orcanvas')
+  const { worker } = await boot({ w1: root, wo: path.join(root, 'orcanvas') }, 'w1')
+  await worker.command('fishbone-design.openCanvas')
+  assert.ok(existsSync(path.join(root, 'orcanvas/canvas.design.json')))
+  assert.ok(!existsSync(path.join(root, 'fishbone-design')))
+  await worker.deactivate()
+})
+
+test('nothing moves while an agent works in another workspace that holds the older folder (review N6)', async () => {
+  const root = await legacy('orcanvas')
+  const parent = path.dirname(root)
+  const { worker } = await boot({ w1: root, wp: parent }, 'w1', (params) => (params?.workspaceId === 'wp' ? [{ terminalId: 'tp', state: 'working' }] : []))
+  await worker.command('fishbone-design.openCanvas')
+  assert.ok(existsSync(path.join(root, 'orcanvas/canvas.design.json')))
+  await worker.deactivate()
+})
+
+test('the home says why an older folder was kept, and stops saying it once the folder has moved (review N6)', async () => {
+  const root = await legacy('orcanvas')
+  let agentState = 'working'
+  const { worker } = await boot({ w1: root }, 'w1', () => [{ terminalId: 't1', state: agentState }])
+  await worker.command('fishbone-design.openCanvas')
+  let home = await worker.request('dc.home', {})
+  assert.deepEqual(home.workspaces[0].keptCanvas, { folder: 'orcanvas', reason: 'agent-working' })
+  agentState = 'done'
+  await worker.command('fishbone-design.openCanvas')
+  home = await worker.request('dc.home', {})
+  assert.equal(home.workspaces[0].keptCanvas ?? null, null)
+  await worker.deactivate()
+})
+
+test('the home says nothing about a workspace opened at its canvas folder, which never moves', async () => {
+  const root = await legacy('orcanvas')
+  const { worker } = await boot({ wo: path.join(root, 'orcanvas') }, 'wo')
+  await worker.command('fishbone-design.openCanvas')
+  const home = await worker.request('dc.home', {})
+  assert.equal(home.workspaces[0].keptCanvas ?? null, null)
   await worker.deactivate()
 })

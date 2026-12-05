@@ -1,6 +1,7 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
 import { type Anchor, type Comment, type CommentStatus, DESIGN_DIR, type DesignKind, isOpen, type MoveStyle, type Rect, type TextTarget } from "../shared/design";
 import { applyTweaksPrompt, commentsPrompt, fixDesignPrompt, tweaksPrompt } from "../shared/prompts";
+import { holdModal } from "./modal";
 import { commentsSummary, pickedName, sheetModel } from "./send-sheet";
 import type { AgentRow, HomeDesign } from "../shared/protocol";
 import type { SendRequest } from "./api";
@@ -648,6 +649,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   let unreadable: HTMLDivElement | null = null;
   let empty: HTMLDivElement | null = null;
   let modal: HTMLDivElement | null = null;
+  /** Undoes what made the new-design dialog modal (editor/modal.ts), focus back to what opened it. */
+  let releaseModal = () => {};
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
   let layoutQueued = false;
   applyPinColor();
@@ -1729,7 +1732,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     // or everything before the rounds have answered) goes under a plain group with no "sent" time.
     const loose = comments.filter((comment) => comment.status !== "pending" && !placed.has(comment.id)).sort((a, b) => a.number - b.number);
     // The agent revising the comments of this design right now: the latest round is the one in progress.
-    const working = wsStatus && wsStatus.agent.state === "working" && wsStatus.drawing?.slug === slug && wsStatus.drawing.mode === "revising" ? wsStatus.drawing : null;
+    const working = wsStatus && (wsStatus.run ?? wsStatus.agent).state === "working" && wsStatus.drawing?.slug === slug && wsStatus.drawing.mode === "revising" ? wsStatus.drawing : null;
     const latest = groups.reduce((n, group) => (group.items.length ? Math.max(n, group.n) : n), 0);
     for (const group of groups) {
       if (group.items.length === 0) continue;
@@ -3303,7 +3306,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
    */
   function renderPill(): void {
     const agent = speaker();
-    const drawing = wsStatus && wsStatus.agent.state === "working" && wsStatus.drawing?.slug === slug ? wsStatus.drawing : null;
+    const drawing = wsStatus && (wsStatus.run ?? wsStatus.agent).state === "working" && wsStatus.drawing?.slug === slug ? wsStatus.drawing : null;
     if (drawing) {
       if (drawing.mode === "creating") {
         setStatePill(t("pillDrawing", { agent, position: String(drawing.position), total: String(drawing.total) }), "live");
@@ -3328,7 +3331,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** Who to name in a sentence that starts with the agent: "Claude", else its terminal's name, else "The agent". */
   function speaker(): string {
-    return wsStatus?.agent.name || wsStatus?.drewBy || agentTitle || t("bannerAgentFallback");
+    return wsStatus?.run?.name || wsStatus?.agent.name || wsStatus?.drewBy || agentTitle || t("bannerAgentFallback");
   }
 
   function applyPinColor(): void {
@@ -4151,8 +4154,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       // A brief that has been typed is never thrown away by a stray click on the veil.
       if (event.target === modal && !lastBrief.trim()) closeModal();
     });
-    modal.append(newDesignCard(true));
+    const card = newDesignCard(true);
+    modal.append(card);
     root.append(modal);
+    releaseModal = holdModal(modal, card, closeModal);
   }
 
   // ---- Waiting for the agent's first artboard ----------------------------------------------
@@ -4223,6 +4228,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   function closeModal(): void {
     const gone = modal;
     modal = null;
+    releaseModal();
     if (!gone) return;
     // The veil fades out over 100 ms; it is inert meanwhile, so it takes no clicks or focus.
     gone.classList.add("dc-leaving");

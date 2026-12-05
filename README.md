@@ -78,7 +78,7 @@ Agents work with a small CLI the canvas installs at `fishbone-design/.canvas/dc.
 ```bash
 node fishbone-design/.canvas/dc.mjs create <slug> '<json>'      # set a design up
 node fishbone-design/.canvas/dc.mjs list | read <slug> [--all]  # what's there, open comments, tweak values
-node fishbone-design/.canvas/dc.mjs resolve <slug> 1 "what changed" 2 "what changed"
+node fishbone-design/.canvas/dc.mjs resolve <slug> <comment id> "what changed" ...  # ids as the request names them
 node fishbone-design/.canvas/dc.mjs tweaks <slug> '<json list>'
 node fishbone-design/.canvas/dc.mjs validate [slug]
 ```

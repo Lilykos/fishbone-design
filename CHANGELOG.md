@@ -8,6 +8,13 @@
   - A canvas still in orcanvas/ or design/ is renamed to fishbone-design/ only when you open it (Open canvas, its canvas.design.json, New design), never while lists or other workspaces are read. A design/ that also holds other project files stays where it is and keeps working, and nothing is renamed when the workspace is the canvas folder itself. When both folders hold designs, the panel says how many are still in the older one.
   - Two requests sent in the same second get their own files. A comment added in the canvas while the agent resolves another can no longer drop either change. An old request can't resolve a newer comment that got the same pin number.
   - Stop is for the agent working on the design, not whichever agent of the workspace needs you most; when that agent isn't known, Stop isn't shown.
+- **Fixes from the re-review (storage and worker):**
+  - A change in progress is never cut off by another: the shared lock is renewed while its holder works and is taken over only when that process is gone or stopped past 30 seconds, and a holder that lost it can't write its old copy.
+  - Nothing is made outside the canvas folder, not even an empty folder through a link.
+  - A request resolves exactly the comments it carried: its resolve command names them by id. Pin numbers only go up, so a deleted pin's number is never used again.
+  - When several agents work in one workspace, each new design is recorded as made by the agent whose request created it.
+  - An older canvas folder is renamed on open only when it holds nothing but canvas files and nothing uses it: no agent mid-turn, no request waiting, no other workspace opened there. Otherwise the panel says why the designs stay where they are.
+  - Two requests sent at once to one agent reach it as two lines.
 - **Fixes from the independent review (canvas and panel):**
   - Work started on a design stays with that design: a move, text edit, artboard drag, tweak change, Undo, send or comment made just before you open another design is written to the design it was made in, never to the new one. Undo and Redo are kept per design.
   - Thumbnails in the panel and the canvas design picker are drawn without running the design's scripts. Artboards can no longer open alert or confirm dialogs over the editor.

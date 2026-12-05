@@ -2,7 +2,8 @@
 // The artboard pages themselves (the iframes) do not run here; messages from them are posted by hand.
 import { Window } from 'happy-dom'
 import { assert, afterEach, test } from 'orca/testing'
-import { cancelled } from './api.ts'
+import { cancelled, createApi } from './api.ts'
+import { saveZip } from './files.ts'
 import { newDesignTarget, openSendSheet } from './send-sheet.ts'
 import { workspaceLabel } from '../shared/workspace-label.ts'
 import { paintSkeleton } from './skeleton.ts'
@@ -453,6 +454,34 @@ test('the New design modal says where it will send', async () => {
   c.handle.startNew()
   await c.settle(20)
   assert.equal(c.$('[data-testid="design-canvas-target"]')!.textContent, 'New Claude in Playground')
+})
+
+test('the New design dialog is modal: the canvas behind it inert, Tab kept inside, Escape from any control closes it and focus goes back (review U3)', async () => {
+  const c = await mount()
+  const trigger = c.byName('More')
+  trigger.focus()
+  c.handle.startNew()
+  await c.settle(20)
+  const dialog = c.$('[data-testid="design-canvas-new"]') as HTMLElement
+  assert.ok(trigger.closest('[inert]'), 'the toolbar behind the dialog is inert')
+  assert.equal(dialog.closest('[inert]'), null)
+  const doc = dialog.ownerDocument
+  const stops = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled), textarea')]
+  const tab = (shiftKey: boolean) => {
+    const event = new (doc.defaultView as any).KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true })
+    ;(doc.activeElement as HTMLElement).dispatchEvent(event)
+    return event
+  }
+  stops.at(-1)!.focus()
+  assert.equal(tab(false).defaultPrevented, true)
+  assert.equal(doc.activeElement, stops[0], 'Tab from the last control goes to the first')
+  assert.equal(tab(true).defaultPrevented, true)
+  assert.equal(doc.activeElement, stops.at(-1), 'and Shift+Tab back')
+  stops[0]!.dispatchEvent(new (doc.defaultView as any).KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  await c.settle(150)
+  assert.equal(c.$('[data-testid="design-canvas-new"]'), null, 'Escape on a kind button closes it too')
+  assert.equal(trigger.closest('[inert]'), null)
+  assert.equal(doc.activeElement, trigger)
 })
 
 test('the New design card begins on the kind the "Start new designs as" setting names', async () => {
@@ -1061,6 +1090,25 @@ test('the Send menu closes on Escape and the More menu offers the design actions
   assert.equal(c.byName('Layout guides (Shift+G)').getAttribute('aria-pressed'), 'true')
 })
 
+test('Export: a Save As the person cancels says nothing, one that saved says Exported (review U4)', async () => {
+  const c = await mount()
+  let answer: 'saved' | 'cancelled' = 'cancelled'
+  const files = { async saveAs() { return { status: answer } } }
+  // The real api and the real save step; only the worker's answer and Orca's dialog are stand-ins.
+  const request = async (name: string) => (name === 'dc.export' ? { chunk: btoa('zip'), offset: 3, done: true, fileName: 'landing.zip' } : {})
+  c.fake.api.exportDesign = createApi('w1', request as never, { currentSlug: () => 'landing', saveFile: (name, bytes) => saveZip(files, name, bytes) }).exportDesign
+  const exportIt = async () => {
+    click(c.byName('More'))
+    click(c.$$('.dc-popup .dc-menu-pick').find((b) => b.textContent!.trim() === 'Export')!)
+    await c.settle(40)
+  }
+  await exportIt()
+  assert.equal(c.$('.dc-toast'), null, 'cancelled: no toast, neither Exported nor an error')
+  answer = 'saved'
+  await exportIt()
+  assert.equal(c.$('.dc-toast')!.textContent!.trim(), 'Exported landing.zip')
+})
+
 test('with no designs the empty canvas shows the three steps and both ways in, with the dock dimmed', async () => {
   const c = await mount()
   c.fake.api.listDesigns = async () => ({ initialized: true, designs: [], version: 'empty' })
@@ -1133,6 +1181,15 @@ test('the pill follows dc.status: revising with the comments done, then the unse
   assert.equal(pill.dataset.tone, 'live')
   c.handle.setWorkspaceStatus(status({ agent: { state: 'idle', agent: 'claude', name: 'Claude', terminalId: 't', since: 1 } }))
   assert.equal(pill.textContent, '3 not sent yet')
+})
+
+test('the pill names the agent revising the design, not another agent of the workspace that waits for an answer', async () => {
+  const c = await mount({ comments: [makeComment(1, 'pending', 'a'), makeComment(2, 'pending', 'b'), makeComment(3, 'pending', 'c')] })
+  const pill = c.$('.dc-toolbar .dc-pill:not(.dc-chip)') as HTMLElement
+  const drawing = { slug: 'landing', title: 'Landing page', mode: 'revising', artboards: [], position: 1, total: 2, comments: { done: 1, total: 3 } }
+  const codex = { state: 'needs-answer', agent: 'codex', name: 'Codex', terminalId: 'tx', since: 1 }
+  c.handle.setWorkspaceStatus(status({ drawing, agent: codex, run: { state: 'working', agent: 'claude', name: 'Claude', terminalId: 't', since: 1 } }))
+  assert.equal(pill.textContent, 'Claude is revising · 1 of 3')
 })
 
 test('the pill is empty when idle and clean', async () => {

@@ -124,7 +124,9 @@ export function createList(actions: ListActions, deps: { newButton: HTMLElement 
   showAllButton.addEventListener("click", () => actions.showAll());
   // Designs still in an older canvas folder that isn't the one listed (see worker/paths.ts olderCanvas).
   const olderNote = el("div", "linkrow quiet older");
-  all.body.append(filterInput, allList, allMessage, olderNote, showAllButton);
+  // The older canvas folder the last open kept in use instead of renaming, and why (see worker/migrate.ts).
+  const keptNote = el("div", "linkrow quiet kept");
+  all.body.append(filterInput, allList, allMessage, olderNote, keptNote, showAllButton);
 
   const needsList = el("div");
   needs.body.append(needsList);
@@ -138,6 +140,10 @@ export function createList(actions: ListActions, deps: { newButton: HTMLElement 
   othersButton.insertAdjacentHTML("beforeend", icon("chevronRight", 14));
   othersButton.addEventListener("click", () => actions.toggleOthers());
   const othersBox = el("div", "others");
+  // The other workspaces' list has its own Show all, with its own count, when it runs long.
+  const othersShowAll = el("button", "linkrow action");
+  othersShowAll.type = "button";
+  othersShowAll.addEventListener("click", () => actions.showAll());
   all.body.append(othersButton, othersBox);
   node.append(needs.box, all.box);
   watchSize(node);
@@ -354,6 +360,9 @@ export function createList(actions: ListActions, deps: { newButton: HTMLElement 
     const older = chosen?.olderCanvas;
     olderNote.hidden = !older;
     olderNote.textContent = older ? counted("panelOlderCanvas", older.designs, { folder: older.folder }) : "";
+    const kept = chosen?.keptCanvas;
+    keptNote.hidden = !kept;
+    keptNote.textContent = kept ? t(`panelKeptCanvas_${kept.reason}`, { folder: kept.folder }) : "";
 
     // The other workspaces: one row to open, then their designs under each workspace's name.
     const matchOthers = others.filter(fits);
@@ -383,10 +392,14 @@ export function createList(actions: ListActions, deps: { newButton: HTMLElement 
       }
     }
     for (const ws of [...groupNodes.keys()]) if (!wanted.has(ws)) groupNodes.delete(ws);
-    arrange(othersBox, groups);
-    const overflow = current.length > SHOWN || (show && others.length > SHOWN);
-    showAllButton.hidden = Boolean(needle) || view.showAll || !overflow;
-    showAllButton.textContent = t("showAll", { count: String(view.designs.length) });
+    // Each Show all is about the list it sits under, and counts that list only: never this workspace's row for the
+    // designs of other workspaces (live check T05, finding B).
+    const capped = Boolean(needle) || view.showAll;
+    const othersOver = show && !capped && others.length > SHOWN;
+    if (othersOver) othersShowAll.textContent = t("showAll", { count: String(others.length) });
+    arrange(othersBox, othersOver ? [...groups, othersShowAll] : groups);
+    showAllButton.hidden = capped || current.length <= SHOWN;
+    showAllButton.textContent = t("showAll", { count: String(current.length) });
     // The card is there when it has a row to show.
     all.box.hidden = !hasCurrent && !show;
 

@@ -26,3 +26,19 @@ test('one design in the older folder is said in the singular, and a workspace wi
   await home.changed()
   assert.ok(!note(home) || note(home)!.hidden)
 })
+
+const kept = (home: Home) => home.$('.designs .kept')
+
+test('the Designs card says why the designs stay in an older folder (review N6)', async () => {
+  const home = await panel()
+  home.state.workspaces = [{ ...WORKSPACES[0]!, keptCanvas: { folder: 'orcanvas', reason: 'agent-working' } }, WORKSPACES[1]!]
+  await home.changed()
+  assert.equal(kept(home)?.hidden, false)
+  assert.equal(kept(home)!.textContent, 'Your designs stay in orcanvas/ for now because an agent is working there. They move to fishbone-design/ when you next open the canvas and it is free.')
+  home.state.workspaces = [{ ...WORKSPACES[0]!, keptCanvas: { folder: 'design', reason: 'not-only-canvas' } }, WORKSPACES[1]!]
+  await home.changed()
+  assert.equal(kept(home)!.textContent, 'Your designs stay in design/ because it also holds other files.')
+  home.state.workspaces = WORKSPACES
+  await home.changed()
+  assert.ok(!kept(home) || kept(home)!.hidden)
+})

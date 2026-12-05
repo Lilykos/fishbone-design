@@ -175,7 +175,10 @@ export interface Banner {
 }
 
 export interface BannerInput {
+  /** The workspace's attention summary: the agent that needs the person most. */
   agent: AgentSummary;
+  /** The agent on the design run (the one drawing, or the one the last request went to while that turn lasts); null when unknown. */
+  run?: AgentSummary | null;
   drawing: DrawingProgress | null;
   /** What to call the agent when none is running: the one that drew the designs, when the canvas knows it. */
   fallbackName?: string;
@@ -191,6 +194,8 @@ export interface BannerInput {
 export function bannerFor(input: BannerInput, say: Say): Banner {
   const { agent, drawing, designs } = input;
   const name = agent.name || input.fallbackName || say("bannerAgentFallback");
+  // The drawing is named after the agent doing it, not whichever agent of the workspace leads the summary.
+  const drawer = input.run?.name || name;
   const toSend = designs.reduce((sum, design) => sum + design.state.reasons.unsent, 0);
   // A design left half drawn is news only when it is the one the agent was working on; an older one stays in the panel without a sentence.
   const review = designs
@@ -204,16 +209,16 @@ export function bannerFor(input: BannerInput, say: Say): Banner {
   const focused = review.find((design) => design.slug === input.focus);
 
   if (agent.state === "needs-answer") {
-    return { kind: "needs-answer", tone: "needs", text: say("bannerNeedsAnswer", { agent: name }), short: say("bannerShortAnswer", { agent: name }), slug: drawing?.slug ?? null, round: null };
+    return { kind: "needs-answer", tone: "needs", text: say("bannerNeedsAnswer", { agent: name }), short: say("bannerShortAnswer", { agent: name }), slug: null, round: null };
   }
   if (agent.state === "working") {
     if (drawing?.mode === "creating") {
-      const values = { agent: name, design: drawing.title, position: String(drawing.position), total: String(drawing.total) };
+      const values = { agent: drawer, design: drawing.title, position: String(drawing.position), total: String(drawing.total) };
       return { kind: "drawing", tone: "live", text: say("bannerDrawing", values), short: say("bannerShortDrawing", values), slug: drawing.slug, round: null };
     }
     if (drawing) {
       const done = drawing.artboards.filter((board) => board.state === "done").length;
-      const values = { agent: name, design: drawing.title, done: String(done), total: String(drawing.total) };
+      const values = { agent: drawer, design: drawing.title, done: String(done), total: String(drawing.total) };
       return { kind: "revising", tone: "live", text: say(done > 0 ? "bannerRevisingCount" : "bannerRevising", values), short: say("bannerShortRevising", values), slug: drawing.slug, round: null };
     }
     return { kind: "working", tone: "live", text: say("bannerWorking", { agent: name }), short: say("bannerShortWorking", { agent: name }), slug: null, round: null };
@@ -252,7 +257,14 @@ export const notificationTitle = (say: Say): string => say("notifyAppTitle");
 /** What the workspace's agent, drawing, counts and banner say, pushed to open panels and editors as `dc.status`. */
 export interface WorkspaceStatus {
   ws: string;
+  /** The workspace's attention summary: the agent that needs the person most, whatever it works on. */
   agent: AgentSummary;
+  /**
+   * The agent on the design run: the one Stop is for (the last request's turn, or the design's recorded author while it
+   * draws), else the working agent that is drawing; null when no design run is going. Names the Working card and its Stop.
+   * Absent on older workers.
+   */
+  run?: AgentSummary | null;
   /** The design being created or revised right now; null when the agent isn't working on one. */
   drawing: DrawingProgress | null;
   counts: {

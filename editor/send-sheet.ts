@@ -7,6 +7,7 @@ import type { AgentRow, RequestKind } from "../shared/protocol";
 import { DEFAULT_AGENTS, type DefaultAgent } from "../shared/settings";
 import { button, el } from "./dom";
 import { describeFailure } from "./errors";
+import { holdModal } from "./modal";
 import { claudeMark, icon } from "./icons";
 import { t } from "./i18n";
 
@@ -163,8 +164,6 @@ export function openSendSheet(options: SheetOptions): Promise<boolean> {
     model.canSend = true;
   }
   const state = sheetState();
-  // Focus goes back to whatever opened the sheet (the Send button) when it closes.
-  const returnFocus = document.activeElement as HTMLElement | null;
   return new Promise((resolve) => {
     const veil = el("div", "dc-sheet-veil");
     const sheet = el("div", "dc-sheet");
@@ -173,9 +172,11 @@ export function openSendSheet(options: SheetOptions): Promise<boolean> {
     sheet.setAttribute("aria-modal", "true");
     sheet.setAttribute("aria-labelledby", "dc-sheet-title");
     veil.append(sheet);
+    // Set once the sheet is shown: the page behind it inert until it closes, and focus back to whatever opened it (the Send button).
+    let release = () => {};
     const finish = (done: boolean) => {
       veil.remove();
-      returnFocus?.focus?.();
+      release();
       resolve(done);
     };
     const close = (done: boolean) => {
@@ -304,37 +305,14 @@ export function openSendSheet(options: SheetOptions): Promise<boolean> {
     field.append(agentName, pick);
     // The error sits just above the buttons.
     sheet.append(field, error, row);
-    veil.addEventListener("keydown", (event) => {
-      event.stopPropagation();
-      if (event.key === "Escape") close(false);
-      else if (event.key === "Tab") cycleFocus(event, sheet);
-    });
+    // Keys pressed in the sheet are the sheet's, never the canvas's shortcuts.
+    veil.addEventListener("keydown", (event) => event.stopPropagation());
     options.host.append(veil);
+    release = holdModal(veil, sheet, () => close(false));
     (sheet.querySelector("select, .dc-primary") as HTMLElement | null)?.focus();
   });
 }
 
 function agentTitle(agent: (typeof START_AGENTS)[number]): string {
   return agent === "codex" ? "Codex" : "Claude";
-}
-
-/** Keeps Tab and Shift+Tab inside the sheet: from its last control to its first, and back. */
-function cycleFocus(event: KeyboardEvent, sheet: HTMLElement): void {
-  const stops = [...sheet.querySelectorAll<HTMLElement>("button:not(:disabled), select:not(:disabled)")];
-  const first = stops[0];
-  const last = stops[stops.length - 1];
-  // While an action runs every control is disabled: Tab keeps to the sheet itself.
-  if (!first || !last) {
-    event.preventDefault();
-    sheet.focus();
-    return;
-  }
-  const active = document.activeElement;
-  if (event.shiftKey && (active === first || !sheet.contains(active as Node))) {
-    event.preventDefault();
-    last.focus();
-  } else if (!event.shiftKey && (active === last || !sheet.contains(active as Node))) {
-    event.preventDefault();
-    first.focus();
-  }
 }

@@ -11,6 +11,12 @@ import { agentLabel, agentMark, el, fileToBase64, icon } from "./home-dom";
 
 type Request = (name: string, input: unknown, options?: { timeoutMs: number }) => Promise<any>;
 
+/** What failed after a brief went out: the sentence, and whether Open canvas can try again. */
+export interface StartProblem {
+  text: string;
+  openCanvas: boolean;
+}
+
 export interface ComposerDeps {
   request: Request;
   settings(): Settings;
@@ -20,7 +26,8 @@ export interface ComposerDeps {
   /** The slugs the chosen workspace has now: the canvas jumps to the one that appears. */
   knownSlugs(ws: string): string[];
   /** The agent has the request. */
-  started(info: { ws: string; brief: string; known: string[]; agent: string }): void;
+  /** The agent has the brief; `problem` is what failed after it went out (opening the canvas, or noting it for the canvas). */
+  started(info: { ws: string; brief: string; known: string[]; agent: string; problem?: StartProblem }): void;
   /** A design was imported: the list should be read again. */
   imported(): Promise<void>;
 }
@@ -235,7 +242,8 @@ export function createComposer(deps: ComposerDeps): Composer {
     const known = deps.knownSlugs(ws);
     let label = optionLabel(choice);
     try {
-      await orca.storage.set("home:lastWs", ws);
+      // Remembering the workspace for next time never stops a request.
+      await orca.storage.set("home:lastWs", ws).catch(() => {});
       if (choice === "running" && running) {
         await deps.request("dc.init", { ws });
         await deps.request("dc.send", { ws, kind: "new", text: newDesignPrompt(text, promptKind(kind)), terminalId: running.terminalId }, { timeoutMs: 120000 });
@@ -248,24 +256,36 @@ export function createComposer(deps: ComposerDeps): Composer {
         if (result?.cancelled) return;
         if (result?.agent) label = agentLabel(result.agent);
       }
-      // Written only once the agent has the request, so a failed start never leaves a stale "waiting" behind.
-      // With "Open the canvas on create" off, the canvas isn't opened, so it has nothing to expect either.
-      if (deps.settings().openCanvasOnCreate) {
-        await orca.storage.set(`expectNew:${ws}`, known);
-        await orca.storage.set(`expectBrief:${ws}`, text);
-        await deps.request("dc.openCanvas", { ws });
-      }
-      brief.value = "";
-      deps.started({ ws, brief: text, known, agent: label });
     } catch (error) {
-      await orca.storage.delete(`expectNew:${ws}`).catch(() => {});
-      await orca.storage.delete(`expectBrief:${ws}`).catch(() => {});
+      // Nothing went out: the brief stays, and Create can be pressed again.
       message.textContent = describeFailure(error);
+      return;
     } finally {
       starting = false;
       createText.textContent = t("create");
       syncActions();
     }
+    // The agent has the brief. What follows can fail on its own; it says the request went out and what else did not work,
+    // and the brief is not left in the box as if Create should be pressed again (review U4).
+    brief.value = "";
+    syncActions();
+    let problem: StartProblem | undefined;
+    // With "Open the canvas on create" off, the canvas isn't opened, so it has nothing to expect either.
+    if (deps.settings().openCanvasOnCreate) {
+      try {
+        await orca.storage.set(`expectNew:${ws}`, known);
+        await orca.storage.set(`expectBrief:${ws}`, text);
+      } catch (error) {
+        await orca.storage.delete(`expectNew:${ws}`).catch(() => {});
+        problem = { text: t("panelSentNoteFailed", { agent: label, error: describeFailure(error) }), openCanvas: false };
+      }
+      try {
+        await deps.request("dc.openCanvas", { ws });
+      } catch (error) {
+        problem = { text: t("panelSentOpenFailed", { agent: label, error: describeFailure(error) }), openCanvas: true };
+      }
+    }
+    deps.started({ ws, brief: text, known, agent: label, ...(problem ? { problem } : {}) });
   }
   create.addEventListener("click", () => void startDesign());
   brief.addEventListener("input", syncActions);

@@ -29,12 +29,14 @@ drop the prefix and use \`node .canvas/dc.mjs\` instead. Each prints JSON and ex
 
 - \`${CLI} create <slug> '<json>'\`: makes \`${folder}/<slug>/\` with design.json and a placeholder page per
   artboard, which you then overwrite. The JSON is \`{"title", "kind", "description"?, "artboards": [{"id",
-  "title", "width", "height"?, "group"?, "file"?}]}\`; \`file\` defaults to \`<id>.html\`.
+  "title", "width", "height"?, "group"?, "file"?}]}\`; \`file\` defaults to \`<id>.html\`. When your request's
+  create command ends in \`--request <id>\`, keep it: it records that you made the design.
 - \`${CLI} list\`: the designs, with artboard and open-comment counts.
 - \`${CLI} read <slug> [--all]\`: the manifest, open comments (each with the element it points at) and
   the tweak values the user set.
-- \`${CLI} resolve <slug> <number> "<what you changed>" [<number> "<what you changed>" ...]\`: marks
-  comments resolved, one line each. The canvas shows each note on its comment.
+- \`${CLI} resolve <slug> <id> "<what you changed>" [<id> "<what you changed>" ...]\`: marks
+  comments resolved, one line each. The canvas shows each note on its comment. Use the comment ids
+  your request's resolve command names (\`read\` lists them too), so you resolve exactly those.
 - \`${CLI} tweaks <slug> '<json list>'\`: replaces the design's tweaks (below); \`@file.json\` reads a file.
 - \`${CLI} validate [slug]\`: checks manifests, comments and pages. Run it when you finish.
 

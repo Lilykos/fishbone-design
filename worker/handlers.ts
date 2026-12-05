@@ -21,7 +21,8 @@ import { createInbox } from "./inbox";
 import { BoundedCache, Transfers, UploadBuffer } from "./chunks";
 import { newDesignPrompt } from "../shared/prompts";
 import { designKindSchema } from "../shared/design";
-import { assertInsideDesign, designDir, migrateCanvas, PathError } from "./paths";
+import { assertInsideDesign, designDir, PathError } from "./paths";
+import { migrateOnOpen } from "./migrate";
 import * as store from "./store";
 import { summarizePaths, watchRoot } from "./watch";
 import { designHome, HostCodeError, listWorkspaceRows, resolveRoot, resolveWorkspace, workspaceDisplayName, type HostCaller } from "./workspace";
@@ -131,7 +132,7 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
       // Opening a canvas entry is an explicit open of that one workspace's canvas: only it may move to its current name.
       const opened = async (ws: string) => {
         const { root, cwd } = await resolveWorkspace(host, ws);
-        await migrateCanvas(root, cwd);
+        await migrateOnOpen(host, ws, root, cwd);
         return { ws };
       };
       if (matches.length <= 1) return matches[0] ? opened(matches[0]) : { ws: null };
@@ -148,7 +149,7 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
 
   // Creating a canvas (New design) is an explicit open: a canvas under an older name moves first.
   handle("dc.init", ws, async ({ ws: workspaceId }, root) => {
-    await migrateCanvas(root, (await resolveWorkspace(host, workspaceId)).cwd);
+    await migrateOnOpen(host, workspaceId, root, (await resolveWorkspace(host, workspaceId)).cwd);
     return { created: await store.initCanvas(root) };
   });
 
