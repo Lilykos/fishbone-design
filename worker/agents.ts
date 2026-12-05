@@ -10,6 +10,7 @@ import * as store from "./store";
 import { watchRoot } from "./watch";
 import { designRoot, migrateCanvas } from "./paths";
 import type { HostCaller } from "./workspace";
+import { markCreate } from "../shared/prompts";
 import { clearWork, dropCreated, noteBrief, noteRun, noteWork } from "./focus";
 import { isOwned, markOwned, ownedReady } from "./owned";
 
@@ -113,8 +114,9 @@ export interface Pointer {
   line: string;
 }
 
-async function prepare(place: Place, slug: string | null, kind: RequestKind, text: string, now: number): Promise<Pointer> {
-  const request = await writeRequest(place.root, slug, kind, localize(place, text), now);
+async function prepare(place: Place, slug: string | null, kind: RequestKind, text: string, now: number, requestId?: string): Promise<Pointer> {
+  const marked = requestId ? markCreate(text, requestId) : text;
+  const request = await writeRequest(place.root, slug, kind, localize(place, marked), now);
   // The comment ids it sends, so the agent's "resolve <slug> 3" resolves the #3 it was sent.
   if (slug && kind === "comments") await store.recordSentIds(place.root, path.join(place.root, request), text);
   const shown = forAgent(place, request);
@@ -255,6 +257,7 @@ async function launchWith(
   host: HostCaller,
   { workspaceId, agent, nativePicker, signal }: LaunchInput,
   prepareRequest: () => Promise<Pointer>,
+  beforeDelivery?: (terminalId: string, row: AgentRow) => void,
 ): Promise<LaunchResult> {
   const params = { workspaceId, ...(agent ? { agent } : {}) };
   const failLaunch = (error: unknown): never => {
@@ -281,6 +284,7 @@ async function launchWith(
   markOwned(terminalId, workspaceId);
   const row = await waitForAgent(host, workspaceId, terminalId);
   if (!row) throw coded("action_failed", `[agent_not_ready] The ${launchedAgent} agent didn't start in time. It's still open in its terminal, so send again once it shows a prompt.`);
+  beforeDelivery?.(terminalId, row);
   await deliver(host, terminalId, pointer, true);
   return { terminalId, request: pointer.request, agent: launchedAgent };
 }
@@ -329,13 +333,19 @@ export async function send(host: HostCaller, input: SendInput, now = Date.now())
   if (isOwned(terminalId)) markOwned(terminalId!, input.workspaceId);
   const chosen = rows.find((row) => row.terminalId === terminalId);
   if (input.slug && !recorded && chosen && recordOf(chosen)) await store.rememberDesignAgent(input.root, input.slug, recordOf(chosen)!);
-  const pointer = await prepare({ root: input.root, cwd: input.cwd ?? input.root }, input.slug, input.kind, input.text, now);
+  // A new design's request carries an id its create command passes on, so the design is recorded as this agent's.
+  const requestId = !input.slug && input.kind === "new" ? newRequestId() : undefined;
+  const pointer = await prepare({ root: input.root, cwd: input.cwd ?? input.root }, input.slug, input.kind, input.text, now, requestId);
   if (input.slug) {
     noteWork(input.workspaceId, input.slug, now);
     await dropCreated(input.workspaceId, input.slug);
   } else {
     clearWork(input.workspaceId);
-    await noteBrief(input.workspaceId, await store.listSlugs(input.root), now);
+    const known = await store.listSlugs(input.root);
+    await noteBrief(input.workspaceId, known, now);
+    if (requestId) {
+      trackCreation(host, { workspaceId: input.workspaceId, root: input.root, terminalId: terminalId!, requestId, known, record: chosen ? recordOf(chosen) : null });
+    }
   }
   await deliver(host, terminalId!, pointer, resumed);
   noteRun(input.workspaceId, terminalId!, input.slug, now);
@@ -366,8 +376,8 @@ export async function launch(
 }
 
 /**
- * Starts an agent on a brief. When a new design folder appears afterwards, it is recorded as that
- * agent's, so the canvas sends its comments back to the same session.
+ * Starts an agent on a brief. The design it creates is recorded as that agent's (see trackCreation), so
+ * the canvas sends its comments back to the same session.
  */
 export async function start(
   host: HostCaller,
@@ -375,30 +385,118 @@ export async function start(
   now = Date.now(),
 ): Promise<LaunchResult> {
   clearWork(input.workspaceId);
-  const known = new Set(await store.listSlugs(input.root));
-  await noteBrief(input.workspaceId, [...known], now);
-  const result = await launchWith(host, input, async () => {
-    // New design: a canvas under an older name moves first (see migrateCanvas).
-    await migrateCanvas(input.root, input.cwd ?? input.root);
-    await store.initCanvas(input.root);
-    return prepare({ root: input.root, cwd: input.cwd ?? input.root }, null, "new", input.text, now);
-  });
+  const known = await store.listSlugs(input.root);
+  await noteBrief(input.workspaceId, known, now);
+  const requestId = newRequestId();
+  const result = await launchWith(
+    host,
+    input,
+    async () => {
+      // New design: a canvas under an older name moves first (see migrateCanvas).
+      await migrateCanvas(input.root, input.cwd ?? input.root);
+      await store.initCanvas(input.root);
+      return prepare({ root: input.root, cwd: input.cwd ?? input.root }, null, "new", input.text, now, requestId);
+    },
+    // Before the agent gets its request, so nothing it creates can be missed.
+    (terminalId, row) => trackCreation(host, { workspaceId: input.workspaceId, root: input.root, terminalId, requestId, known, record: recordOf(row) }),
+  );
   if (result.cancelled) return result;
-  const { terminalId } = result;
-  noteRun(input.workspaceId, terminalId, null, now);
-  const stop = watchRoot(input.root, () => {
-    void (async () => {
-      const fresh = (await store.listSlugs(input.root)).filter((slug) => !known.has(slug));
-      if (fresh.length === 0) return;
-      const row = (await listAgents(host, input.workspaceId)).find((candidate) => candidate.terminalId === terminalId);
-      const record = row && recordOf(row);
-      if (!record) return;
-      for (const slug of fresh) await store.rememberDesignAgent(input.root, slug, record);
-      stop();
-      clearTimeout(timer);
-    })().catch(() => {});
-  });
-  const timer = setTimeout(stop, TRACK_MS);
-  timer.unref?.();
+  noteRun(input.workspaceId, result.terminalId, null, now);
   return result;
+}
+
+// ---- Which agent created a design (review C8) ----------------------------------------------------
+
+function newRequestId(): string {
+  return `r-${randomBytes(6).toString("hex")}`;
+}
+
+/** Per workspace, the new-design requests whose design is still awaited. */
+const creating = new Map<string, Set<string>>();
+const trackers = new Set<() => void>();
+const TRACK_POLL_MS = 2_000;
+
+interface Creation {
+  workspaceId: string;
+  root: string;
+  terminalId: string;
+  requestId: string;
+  /** The designs there were before the request. */
+  known: readonly string[];
+  /** The agent's session, when Orca has reported it already. */
+  record: string | null;
+}
+
+/**
+ * Waits for the design a new-design request creates and records it as made by that request's agent. A
+ * design names its request in .requests/created.json (written by the CLI's create --request), so two
+ * agents started at once each get their own. A design without that mark is taken only when this is the
+ * workspace's one request waiting for a design; otherwise it is left unrecorded. The agent's session is
+ * taken from Orca as soon as it reports one, so an agent that ends quickly is still known.
+ */
+function trackCreation(host: HostCaller, creation: Creation): void {
+  const waiting = creating.get(creation.workspaceId) ?? new Set<string>();
+  waiting.add(creation.requestId);
+  creating.set(creation.workspaceId, waiting);
+  const seen = new Set(creation.known);
+  let record = creation.record;
+  let running: Promise<void> | null = null;
+  let again = false;
+  let done = false;
+
+  const scan = async () => {
+    if (!record) {
+      const row = (await listAgents(host, creation.workspaceId)).find((candidate) => candidate.terminalId === creation.terminalId);
+      record = row ? recordOf(row) : null;
+    }
+    for (const slug of await store.listSlugs(creation.root)) {
+      if (done || seen.has(slug)) continue;
+      const by = await store.readCreatedBy(creation.root, slug);
+      const ours = by !== null ? by === creation.requestId : creating.get(creation.workspaceId)?.size === 1;
+      if (!ours) {
+        seen.add(slug);
+        continue;
+      }
+      // Recorded once Orca reports the session; until then the next look tries again.
+      if (!record) continue;
+      await store.rememberDesignAgent(creation.root, slug, record);
+      finish();
+    }
+  };
+  const check = () => {
+    if (done) return;
+    if (running) {
+      again = true;
+      return;
+    }
+    running = (async () => {
+      do {
+        again = false;
+        await scan().catch(() => {});
+      } while (again && !done);
+    })().finally(() => {
+      running = null;
+    });
+  };
+  const unwatch = watchRoot(creation.root, check);
+  const poll = setInterval(check, TRACK_POLL_MS);
+  poll.unref?.();
+  const timer = setTimeout(finish, TRACK_MS);
+  timer.unref?.();
+  function finish() {
+    if (done) return;
+    done = true;
+    unwatch();
+    clearInterval(poll);
+    clearTimeout(timer);
+    trackers.delete(finish);
+    waiting.delete(creation.requestId);
+    if (waiting.size === 0 && creating.get(creation.workspaceId) === waiting) creating.delete(creation.workspaceId);
+  }
+  trackers.add(finish);
+}
+
+/** Stops waiting for new designs (the worker is stopping). */
+export function stopTracking(): void {
+  for (const finish of [...trackers]) finish();
 }

@@ -14,7 +14,8 @@ import { designDir, designRoot, PathError, resolveInside } from "../worker/paths
 import * as store from "../worker/store";
 
 const USAGE = `node ${DESIGN_DIR}/${CLI_FILE} <command>
-  create <slug> '<json>'            {"title","kind","description"?,"artboards":[{"id","title","width","height"?,"group"?,"file"?}]}
+  create <slug> '<json>' [--request <id>]
+                                    {"title","kind","description"?,"artboards":[{"id","title","width","height"?,"group"?,"file"?}]}
   list                              designs with artboard and open-comment counts
   read <slug> [--all]               manifest, open comments (--all: resolved too) and tweak values
   resolve <slug> <id|n> <note> ...  mark comments resolved, one note each (by the ids your request names)
@@ -98,6 +99,10 @@ const createInput = z.object({
 
 async function create(root: string, args: string[]) {
   const slug = slugArg(args[0]);
+  // --request <id>: the new-design request this design answers, so it is recorded as that agent's.
+  const flag = args.indexOf("--request");
+  const requestId = flag >= 2 ? args[flag + 1] : undefined;
+  if (flag >= 0 && (flag < 2 || !requestId || !store.REQUEST_ID.test(requestId))) throw usage("--request takes the id your request gives, after the slug and the JSON");
   const input = createInput.safeParse(parseJson(args[1], "the design JSON"));
   if (!input.success) throw invalid(`Invalid design: ${issues(input.error)}`);
   const dir = designDir(root, slug);
@@ -114,6 +119,8 @@ async function create(root: string, args: string[]) {
   if (!checked.success) throw invalid(`Invalid design: ${issues(checked.error)}`);
   await store.initCanvas(root);
   await store.mkdirInside(root, dir);
+  // Before design.json, so the design never shows without it.
+  if (requestId) await store.markCreated(root, slug, requestId);
   await store.writeManifest(root, slug, checked.data);
   for (const artboard of checked.data.artboards) {
     await writeFile(path.join(dir, artboard.file), placeholderPage(checked.data.title, artboard.title), "utf8");

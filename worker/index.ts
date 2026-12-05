@@ -6,6 +6,7 @@ import { registerHandlers } from "./handlers";
 import { bindFocus } from "./focus";
 import { loadOwned } from "./owned";
 import { closeAll } from "./watch";
+import { stopTracking } from "./agents";
 
 let stop: (() => void) | null = null;
 
@@ -19,5 +20,6 @@ export default function activate(orca: OrcaWorkerApi): void {
 export function deactivate(): void {
   stop?.();
   stop = null;
+  stopTracking();
   closeAll();
 }

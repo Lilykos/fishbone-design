@@ -654,6 +654,34 @@ async function readAgentsFrom(root: string, name: string): Promise<Record<string
   }
 }
 
+// ---- Which request created a design (review C8) -------------------------------------------------
+// A new-design request marks its create command with its id; the CLI writes that id into the new
+// design's .requests/created.json before its design.json, so the worker sees it as soon as the design.
+
+const CREATED_FILE = "created.json";
+
+/** A request id as the worker makes them. */
+export const REQUEST_ID = /^r-[0-9a-f]{12}$/;
+
+export async function markCreated(root: string, slug: string, requestId: string): Promise<void> {
+  const dir = path.join(designDir(root, slug), REQUESTS_DIR);
+  await mkdirInside(root, dir);
+  const ignore = path.join(dir, ".gitignore");
+  if ((await readOrNull(ignore)) === null) await writeFileAtomic(ignore, "*\n");
+  await writeFileAtomic(path.join(dir, CREATED_FILE), `${JSON.stringify({ version: 1, request: requestId }, null, 2)}\n`);
+}
+
+/** The id of the request whose agent created the design, or null when its creator left no mark. */
+export async function readCreatedBy(root: string, slug: string): Promise<string | null> {
+  try {
+    const file = await inDesign(root, slug, path.join(REQUESTS_DIR, CREATED_FILE));
+    const { request } = JSON.parse(await readFile(file, "utf8")) as { request?: unknown };
+    return typeof request === "string" && REQUEST_ID.test(request) ? request : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The agent session that created each design, by slug: from canvas.design.json, else Paseo's canvas.json. */
 export async function readDesignAgents(root: string): Promise<Record<string, string>> {
   return (

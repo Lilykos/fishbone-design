@@ -8950,6 +8950,7 @@ function formatComment(comment, manifest) {
   if (comment.status === "resolved" && comment.resolution) lines.push(`  Resolved: ${oneLine(comment.resolution, 200)}`);
   return lines.join("\n");
 }
+var CREATE_COMMAND = `${CLI} create <slug> '<json>'`;
 function formatTweaks(manifest, values) {
   const tweaks2 = manifest.tweaks ?? [];
   if (tweaks2.length === 0) return "No tweaks declared.";
@@ -8986,7 +8987,8 @@ drop the prefix and use \`node .canvas/dc.mjs\` instead. Each prints JSON and ex
 
 - \`${CLI2} create <slug> '<json>'\`: makes \`${folder}/<slug>/\` with design.json and a placeholder page per
   artboard, which you then overwrite. The JSON is \`{"title", "kind", "description"?, "artboards": [{"id",
-  "title", "width", "height"?, "group"?, "file"?}]}\`; \`file\` defaults to \`<id>.html\`.
+  "title", "width", "height"?, "group"?, "file"?}]}\`; \`file\` defaults to \`<id>.html\`. When your request's
+  create command ends in \`--request <id>\`, keep it: it records that you made the design.
 - \`${CLI2} list\`: the designs, with artboard and open-comment counts.
 - \`${CLI2} read <slug> [--all]\`: the manifest, open comments (each with the element it points at) and
   the tweak values the user set.
@@ -9641,6 +9643,16 @@ async function statKey(file) {
 function hash(parts) {
   return createHash("sha1").update(parts.join("\n")).digest("hex").slice(0, 16);
 }
+var CREATED_FILE = "created.json";
+var REQUEST_ID = /^r-[0-9a-f]{12}$/;
+async function markCreated(root, slug, requestId) {
+  const dir = path3.join(designDir(root, slug), REQUESTS_DIR);
+  await mkdirInside(root, dir);
+  const ignore = path3.join(dir, ".gitignore");
+  if (await readOrNull(ignore) === null) await writeFileAtomic(ignore, "*\n");
+  await writeFileAtomic(path3.join(dir, CREATED_FILE), `${JSON.stringify({ version: 1, request: requestId }, null, 2)}
+`);
+}
 var MAX_EXPORT_BYTES = 20 * 1024 * 1024;
 var MAX_IMPORT_BYTES = 50 * 1024 * 1024;
 async function summarize(root, slug) {
@@ -9722,7 +9734,8 @@ async function exists(file) {
 
 // tools/dc.ts
 var USAGE = `node ${DESIGN_DIR}/${CLI_FILE} <command>
-  create <slug> '<json>'            {"title","kind","description"?,"artboards":[{"id","title","width","height"?,"group"?,"file"?}]}
+  create <slug> '<json>' [--request <id>]
+                                    {"title","kind","description"?,"artboards":[{"id","title","width","height"?,"group"?,"file"?}]}
   list                              designs with artboard and open-comment counts
   read <slug> [--all]               manifest, open comments (--all: resolved too) and tweak values
   resolve <slug> <id|n> <note> ...  mark comments resolved, one note each (by the ids your request names)
@@ -9794,6 +9807,9 @@ var createInput = kp.object({
 });
 async function create(root, args) {
   const slug = slugArg(args[0]);
+  const flag = args.indexOf("--request");
+  const requestId = flag >= 2 ? args[flag + 1] : void 0;
+  if (flag >= 0 && (flag < 2 || !requestId || !REQUEST_ID.test(requestId))) throw usage("--request takes the id your request gives, after the slug and the JSON");
   const input = createInput.safeParse(parseJson(args[1], "the design JSON"));
   if (!input.success) throw invalid(`Invalid design: ${issues(input.error)}`);
   const dir = designDir(root, slug);
@@ -9810,6 +9826,7 @@ async function create(root, args) {
   if (!checked.success) throw invalid(`Invalid design: ${issues(checked.error)}`);
   await initCanvas(root);
   await mkdirInside(root, dir);
+  if (requestId) await markCreated(root, slug, requestId);
   await writeManifest(root, slug, checked.data);
   for (const artboard of checked.data.artboards) {
     await writeFile2(path4.join(dir, artboard.file), placeholderPage(checked.data.title, artboard.title), "utf8");

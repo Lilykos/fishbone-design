@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import path from 'node:path'
 import { makeRoot, workspaces } from '../tests/helpers.ts'
 import { execFileSync } from 'node:child_process'
-import { commentsPrompt } from '../shared/prompts.ts'
+import { commentsPrompt, newDesignPrompt } from '../shared/prompts.ts'
 import { addComment, deleteComment, initCanvas } from './store.ts'
 import * as main from './index.ts'
 import { launch, pickTarget, pointerLine, start, typing, writeRequest } from './agents.ts'
@@ -532,5 +532,94 @@ test('a line that Orca refuses does not hold up the next one for that terminal',
   ])
   assert.deepEqual(outcomes.map((outcome) => outcome.status).sort(), ['fulfilled', 'rejected'])
   assert.equal(calls, 2)
+  await worker.deactivate()
+})
+
+// ---- Which agent created a design (review C8) ----
+
+const designJson = JSON.stringify({ title: 'Made', kind: 'other', artboards: [{ id: 'a', title: 'A', width: 390 }] })
+const recorded = (root: string) => {
+  try { return JSON.parse(readFileSync(path.join(root, 'fishbone-design/canvas.design.json'), 'utf8')).agents ?? {} } catch { return {} }
+}
+
+/** What an agent does with a new-design request: runs the create command it gives, with its own slug, by a shell. */
+function createAsAgent(root: string, request: string, slug: string, { dropFlags = false } = {}) {
+  const text = readFileSync(path.join(root, request), 'utf8')
+  const command = /`(node \S+ create <slug> '<json>'[^`]*)`/.exec(text)?.[1]
+  assert.ok(command, 'the request gives the create command')
+  let line = command!.replace('<slug>', slug).replace("'<json>'", `'${designJson}'`)
+  if (dropFlags) line = line.replace(/ --\S+ \S+/g, '')
+  execFileSync('sh', ['-c', line], { cwd: root, encoding: 'utf8' })
+}
+
+async function waitFor(check: () => boolean, ms = 8000) {
+  const end = Date.now() + ms
+  while (!check() && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 50))
+}
+
+const requestOf = (host: any, terminalId: string) => {
+  const typed = (host.callsOf('terminal.sendText') as any[]).find((call) => call.terminalId === terminalId)
+  return typed.text.slice(5, typed.text.indexOf(' and do'))
+}
+
+test('two agents started at once in one workspace each get the design they created (review C8)', async () => {
+  const root = makeRoot([])
+  const launched: string[] = []
+  const { host, worker } = await boot(root, {
+    'agents.list': () => listed(launched.map((t) => row({ terminalId: t, sessionId: `s-${t}` }))),
+    'agent.launch': () => { const t = launched.length ? 'tb' : 'ta'; launched.push(t); return { terminalId: t } },
+  })
+  await Promise.all([
+    worker.request('dc.start', { ws: 'w1', brief: 'A pricing page', agent: 'claude' }),
+    worker.request('dc.start', { ws: 'w1', brief: 'A login screen', agent: 'claude' }),
+  ])
+  // Both create their design after both starts, so each sees the other's new folder too.
+  createAsAgent(root, requestOf(host, 'tb'), 'login')
+  createAsAgent(root, requestOf(host, 'ta'), 'pricing')
+  await waitFor(() => Object.keys(recorded(root)).length === 2)
+  await new Promise((resolve) => setTimeout(resolve, 800))
+  assert.deepEqual(recorded(root), { pricing: 'claude:s-ta', login: 'claude:s-tb' })
+  await worker.deactivate()
+})
+
+test('a brief sent to an agent that is already running records the design it creates (review C8)', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  const { host, worker } = await boot(root, { 'agents.list': listed([row({ terminalId: 'term-9', sessionId: 's-run' })]) })
+  await worker.request('dc.send', { ws: 'w1', kind: 'new', text: newDesignPrompt('A landing page') })
+  createAsAgent(root, requestOf(host, 'term-9'), 'landing')
+  await waitFor(() => 'landing' in recorded(root))
+  assert.deepEqual(recorded(root), { landing: 'claude:s-run' })
+  await worker.deactivate()
+})
+
+test('a design made without the request’s mark is not claimed when two agents could have made it (review C8)', async () => {
+  const root = makeRoot([])
+  const launched: string[] = []
+  const { host, worker } = await boot(root, {
+    'agents.list': () => listed(launched.map((t) => row({ terminalId: t, sessionId: `s-${t}` }))),
+    'agent.launch': () => { const t = launched.length ? 'tb' : 'ta'; launched.push(t); return { terminalId: t } },
+  })
+  await Promise.all([
+    worker.request('dc.start', { ws: 'w1', brief: 'A pricing page', agent: 'claude' }),
+    worker.request('dc.start', { ws: 'w1', brief: 'A login screen', agent: 'claude' }),
+  ])
+  createAsAgent(root, requestOf(host, 'ta'), 'unmarked', { dropFlags: true })
+  await new Promise((resolve) => setTimeout(resolve, 1500))
+  assert.deepEqual(recorded(root), {})
+  await worker.deactivate()
+})
+
+test('with one agent started, a design it made without the mark is still recorded as its own', async () => {
+  const root = makeRoot([])
+  let launched = false
+  const { host, worker } = await boot(root, {
+    'agents.list': () => listed(launched ? [row({ terminalId: 'ta', sessionId: 's-ta' })] : []),
+    'agent.launch': () => { launched = true; return { terminalId: 'ta' } },
+  })
+  await worker.request('dc.start', { ws: 'w1', brief: 'A pricing page', agent: 'claude' })
+  createAsAgent(root, requestOf(host, 'ta'), 'pricing', { dropFlags: true })
+  await waitFor(() => 'pricing' in recorded(root))
+  assert.deepEqual(recorded(root), { pricing: 'claude:s-ta' })
   await worker.deactivate()
 })

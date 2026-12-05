@@ -29,7 +29,8 @@ drop the prefix and use \`node .canvas/dc.mjs\` instead. Each prints JSON and ex
 
 - \`${CLI} create <slug> '<json>'\`: makes \`${folder}/<slug>/\` with design.json and a placeholder page per
   artboard, which you then overwrite. The JSON is \`{"title", "kind", "description"?, "artboards": [{"id",
-  "title", "width", "height"?, "group"?, "file"?}]}\`; \`file\` defaults to \`<id>.html\`.
+  "title", "width", "height"?, "group"?, "file"?}]}\`; \`file\` defaults to \`<id>.html\`. When your request's
+  create command ends in \`--request <id>\`, keep it: it records that you made the design.
 - \`${CLI} list\`: the designs, with artboard and open-comment counts.
 - \`${CLI} read <slug> [--all]\`: the manifest, open comments (each with the element it points at) and
   the tweak values the user set.

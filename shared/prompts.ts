@@ -64,6 +64,17 @@ const KIND_NAMES: Record<DesignKind, string> = {
   other: "design",
 };
 
+/** The command a new-design prompt gives for setting the design up. */
+export const CREATE_COMMAND = `${CLI} create <slug> '<json>'`;
+
+/**
+ * The prompt with its create command carrying the request's mark (`--request <id>`), so the design it
+ * creates says which request made it and is recorded as that request's agent's (review C8).
+ */
+export function markCreate(text: string, requestId: string): string {
+  return text.replaceAll(CREATE_COMMAND, `${CREATE_COMMAND} --request ${requestId}`);
+}
+
 /** The message that starts a new design. */
 export function newDesignPrompt(brief: string, kind?: DesignKind): string {
   return [
@@ -72,7 +83,7 @@ export function newDesignPrompt(brief: string, kind?: DesignKind): string {
     brief.trim(),
     ...(kind ? ["", `Make it a ${KIND_NAMES[kind]} (kind "${kind}").`] : []),
     "",
-    `Read ${GUIDE_PATH} for the conventions, set the design up with \`${CLI} create <slug> '<json>'\` (the guide shows the JSON), then write each artboard as a complete, self-contained HTML page with local CSS and assets only. Give the elements I might comment on a data-dc-id. When the request leaves room for interpretation, show 2 or 3 variants as artboards in one group. Finish with \`${CLI} validate\`.`,
+    `Read ${GUIDE_PATH} for the conventions, set the design up with \`${CREATE_COMMAND}\` (the guide shows the JSON), then write each artboard as a complete, self-contained HTML page with local CSS and assets only. Give the elements I might comment on a data-dc-id. When the request leaves room for interpretation, show 2 or 3 variants as artboards in one group. Finish with \`${CLI} validate\`.`,
   ].join("\n");
 }
 
