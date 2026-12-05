@@ -455,6 +455,34 @@ test('the New design modal says where it will send', async () => {
   assert.equal(c.$('[data-testid="design-canvas-target"]')!.textContent, 'New Claude in Playground')
 })
 
+test('the New design dialog is modal: the canvas behind it inert, Tab kept inside, Escape from any control closes it and focus goes back (review U3)', async () => {
+  const c = await mount()
+  const trigger = c.byName('More')
+  trigger.focus()
+  c.handle.startNew()
+  await c.settle(20)
+  const dialog = c.$('[data-testid="design-canvas-new"]') as HTMLElement
+  assert.ok(trigger.closest('[inert]'), 'the toolbar behind the dialog is inert')
+  assert.equal(dialog.closest('[inert]'), null)
+  const doc = dialog.ownerDocument
+  const stops = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled), textarea')]
+  const tab = (shiftKey: boolean) => {
+    const event = new (doc.defaultView as any).KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true })
+    ;(doc.activeElement as HTMLElement).dispatchEvent(event)
+    return event
+  }
+  stops.at(-1)!.focus()
+  assert.equal(tab(false).defaultPrevented, true)
+  assert.equal(doc.activeElement, stops[0], 'Tab from the last control goes to the first')
+  assert.equal(tab(true).defaultPrevented, true)
+  assert.equal(doc.activeElement, stops.at(-1), 'and Shift+Tab back')
+  stops[0]!.dispatchEvent(new (doc.defaultView as any).KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  await c.settle(150)
+  assert.equal(c.$('[data-testid="design-canvas-new"]'), null, 'Escape on a kind button closes it too')
+  assert.equal(trigger.closest('[inert]'), null)
+  assert.equal(doc.activeElement, trigger)
+})
+
 test('the New design card begins on the kind the "Start new designs as" setting names', async () => {
   const c = (m = await mountFake(Window, {}, { startKind: 'wireframe' }))
   c.handle.startNew()

@@ -1,6 +1,7 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
 import { type Anchor, type Comment, type CommentStatus, DESIGN_DIR, type DesignKind, isOpen, type MoveStyle, type Rect, type TextTarget } from "../shared/design";
 import { applyTweaksPrompt, commentsPrompt, fixDesignPrompt, tweaksPrompt } from "../shared/prompts";
+import { holdModal } from "./modal";
 import { commentsSummary, pickedName, sheetModel } from "./send-sheet";
 import type { AgentRow, HomeDesign, RequestKind } from "../shared/protocol";
 import { short } from "../panel/home-dom";
@@ -644,6 +645,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   let unreadable: HTMLDivElement | null = null;
   let empty: HTMLDivElement | null = null;
   let modal: HTMLDivElement | null = null;
+  /** Undoes what made the new-design dialog modal (editor/modal.ts), focus back to what opened it. */
+  let releaseModal = () => {};
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
   let layoutQueued = false;
   applyPinColor();
@@ -4135,8 +4138,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       // A brief that has been typed is never thrown away by a stray click on the veil.
       if (event.target === modal && !lastBrief.trim()) closeModal();
     });
-    modal.append(newDesignCard(true));
+    const card = newDesignCard(true);
+    modal.append(card);
     root.append(modal);
+    releaseModal = holdModal(modal, card, closeModal);
   }
 
   // ---- Waiting for the agent's first artboard ----------------------------------------------
@@ -4207,6 +4212,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   function closeModal(): void {
     const gone = modal;
     modal = null;
+    releaseModal();
     if (!gone) return;
     // The veil fades out over 100 ms; it is inert meanwhile, so it takes no clicks or focus.
     gone.classList.add("dc-leaving");
