@@ -21,7 +21,7 @@ import { createInbox } from "./inbox";
 import { sliceChunk, UploadBuffer } from "./chunks";
 import { newDesignPrompt } from "../shared/prompts";
 import { designKindSchema } from "../shared/design";
-import { assertInsideDesign, designDir, PathError } from "./paths";
+import { assertInsideDesign, designDir, migrateCanvas, PathError } from "./paths";
 import * as store from "./store";
 import { summarizePaths, watchRoot } from "./watch";
 import { designHome, HostCodeError, listWorkspaceRows, resolveRoot, resolveWorkspace, workspaceDisplayName, type HostCaller } from "./workspace";
@@ -119,11 +119,17 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
           if (id ? entryId(entry) === id : entry === text) matches.push(row.id);
         }),
       );
-      if (matches.length <= 1) return { ws: matches[0] ?? null };
+      // Opening a canvas entry is an explicit open of that one workspace's canvas: only it may move to its current name.
+      const opened = async (ws: string) => {
+        const { root, cwd } = await resolveWorkspace(host, ws);
+        await migrateCanvas(root, cwd);
+        return { ws };
+      };
+      if (matches.length <= 1) return matches[0] ? opened(matches[0]) : { ws: null };
       // Worktrees of one repo share the committed entry: only the focused one is a safe guess.
       const focused = ((await host.call("workspace.readContext", {})) as { workspaceId?: string } | null)?.workspaceId;
       const chosen = matches.find((candidate) => candidate === focused);
-      return chosen ? { ws: chosen } : { ws: null, candidates: matches.sort() };
+      return chosen ? opened(chosen) : { ws: null, candidates: matches.sort() };
     } catch (error) {
       throw translate(error);
     }
@@ -131,7 +137,11 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
 
   handle("dc.context", ws, async (_input, root) => ({ root, initialized: await store.isInitialized(root) }));
 
-  handle("dc.init", ws, async (_input, root) => ({ created: await store.initCanvas(root) }));
+  // Creating a canvas (New design) is an explicit open: a canvas under an older name moves first.
+  handle("dc.init", ws, async ({ ws: workspaceId }, root) => {
+    await migrateCanvas(root, (await resolveWorkspace(host, workspaceId)).cwd);
+    return { created: await store.initCanvas(root) };
+  });
 
   handle("dc.list", ws, async (_input, root) => {
     const [initialized, slugs, version] = await Promise.all([store.isInitialized(root), store.listSlugs(root), store.listVersion(root)]);
@@ -286,8 +296,10 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
   }));
 
   // The agent is looked up again, so Stop never reaches a terminal the panel only remembers.
-  handle("dc.stop", ws, async ({ ws: workspaceId }) => {
-    const answer = await stopAgent(host, await agents.listAgents(host, workspaceId), deps.now(), (message) => coded("action_failed", message));
+  // Only the agent on the design (the request's terminal, or the design's recorded author) is ever stopped.
+  handle("dc.stop", ws, async ({ ws: workspaceId }, root) => {
+    const target = await inbox.stopTarget(workspaceId, root);
+    const answer = await stopAgent(host, target ? [target] : [], deps.now(), (message) => coded("action_failed", message));
     if (!answer.blocked) return answer;
     // Orca would not bring the agent's workspace to the front: say which one to open.
     return { ...answer, workspace: workspaceDisplayName((await listWorkspaceRows(host)).find((row) => row.id === workspaceId)) };

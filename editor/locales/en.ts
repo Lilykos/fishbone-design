@@ -310,6 +310,8 @@ const en = {
   "panelAllDesigns": "Designs",
   "panelOtherDesigns_one": "1 design in another workspace",
   "panelOtherDesigns_other": "{{count}} designs in other workspaces",
+  "panelOlderCanvas_one": "1 design is still in {{folder}}/. Move it into fishbone-design/ to see it here.",
+  "panelOlderCanvas_other": "{{count}} designs are still in {{folder}}/. Move them into fishbone-design/ to see them here.",
   "panelOpenAria": "Open {{title}}",
   "panelSend": "Send",
   "panelOpen": "Open",

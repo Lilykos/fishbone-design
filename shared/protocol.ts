@@ -161,6 +161,8 @@ export interface HomeWorkspace {
   project: string | null;
   /** The workspace's agent, drawing progress, counts and banner sentence. */
   status: WorkspaceStatus;
+  /** A canvas under an older name (design/, orcanvas/) whose designs aren't listed because fishbone-design/ is used. */
+  olderCanvas?: { folder: string; designs: number } | null;
 }
 
 declare module "orca" {

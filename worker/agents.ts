@@ -1,15 +1,16 @@
 // Talks to the agents in a workspace. A prompt is written to a request file and the agent gets one
 // line pointing at it: multi-line text typed into an agent's terminal is unreliable, and the file
 // keeps a record of what was asked.
-import { mkdir } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { link, mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { CLI_FILE, DESIGN_DIR, REQUESTS_DIR } from "../shared/design";
 import type { AgentRow, LaunchChoice, LaunchResult, RequestKind } from "../shared/protocol";
 import * as store from "./store";
 import { watchRoot } from "./watch";
-import { assertInsideDesign, designRoot } from "./paths";
+import { assertInsideDesign, designRoot, migrateCanvas } from "./paths";
 import type { HostCaller } from "./workspace";
-import { clearWork, dropCreated, noteBrief, noteWork } from "./focus";
+import { clearWork, dropCreated, noteBrief, noteRun, noteWork } from "./focus";
 import { isOwned, markOwned, ownedReady } from "./owned";
 
 export type Target = { kind: "one"; row: AgentRow } | { kind: "choose"; rows: AgentRow[] } | { kind: "none" };
@@ -57,10 +58,22 @@ export async function writeRequest(root: string, slug: string | null, kind: Requ
   // The request history is a record, not something to commit by default. A .gitignore the person edited stays.
   const ignore = path.join(folder, ".gitignore");
   if (!(await exists(ignore))) await store.writeFileAtomic(ignore, "*\n");
-  let rel = path.join(dir, `${stamp(now)}-${kind}.md`);
-  for (let n = 2; await exists(path.join(root, rel)); n++) rel = path.join(dir, `${stamp(now)}-${kind}-${n}.md`);
-  await store.writeFileAtomic(path.join(root, rel), text.endsWith("\n") ? text : `${text}\n`);
-  return rel.split(path.sep).join("/");
+  // The name is claimed with an exclusive link, so two requests in the same second never share a file.
+  const temporary = path.join(folder, `.${randomBytes(6).toString("hex")}.tmp`);
+  await writeFile(temporary, text.endsWith("\n") ? text : `${text}\n`, "utf8");
+  try {
+    for (let n = 1; ; n++) {
+      const rel = path.join(dir, `${stamp(now)}-${kind}${n === 1 ? "" : `-${n}`}.md`);
+      try {
+        await link(temporary, path.join(root, rel));
+        return rel.split(path.sep).join("/");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+    }
+  } finally {
+    await rm(temporary, { force: true });
+  }
 }
 
 async function exists(file: string): Promise<boolean> {
@@ -107,8 +120,10 @@ export interface Pointer {
 
 async function prepare(place: Place, slug: string | null, kind: RequestKind, text: string, now: number): Promise<Pointer> {
   const request = await writeRequest(place.root, slug, kind, localize(place, text), now);
-  const path = forAgent(place, request);
-  return { request, path, line: pointerLine(path) };
+  // The comment ids it sends, so the agent's "resolve <slug> 3" resolves the #3 it was sent.
+  if (slug && kind === "comments") await store.recordSentIds(place.root, slug, path.join(place.root, request), text);
+  const shown = forAgent(place, request);
+  return { request, path: shown, line: pointerLine(shown) };
 }
 
 const RECORD_WAIT_MS = 30_000;
@@ -171,8 +186,8 @@ async function resume(host: HostCaller, workspaceId: string, recorded: { agent: 
   return terminalId;
 }
 
-const TYPE_RETRY_MS = 1_000;
-const TYPE_WAIT_MS = 20_000;
+/** How long a just-started agent's refusals are retried; tests shorten it. */
+export const typing = { retryMs: 1_000, waitMs: 20_000 };
 
 /** The request is saved even when its pointer can't be typed, so the message names the file to paste. */
 function notAccepted(pointer: Pointer): Error {
@@ -182,20 +197,28 @@ function notAccepted(pointer: Pointer): Error {
   );
 }
 
+/** Host refusals that will not change by waiting: the text is not tried again. */
+const LASTING = new Set(["invalid_request", "invalid_params", "unknown_method", "capability_denied", "not_permitted", "cancelled", "too_large"]);
+
 /**
- * Types into a just-started agent. Orca lists a new agent before its terminal takes plugin input,
- * and refuses the text meanwhile (seen live as consent_required), so it is retried for a while.
+ * Types the pointer into the agent's terminal. It counts as delivered only when Orca answers
+ * { accepted: true }. A just-started agent (launched or resumed) is listed before its terminal takes
+ * plugin input, and Orca refuses the text meanwhile (seen live as consent_required, or as
+ * { accepted: false }), so those refusals are retried for a while; a running agent gets one try.
+ * On a final refusal the request file stays and the error says how to hand it over by hand.
  */
-async function typeWhenAccepted(host: HostCaller, terminalId: string, pointer: Pointer): Promise<void> {
-  const end = Date.now() + TYPE_WAIT_MS;
+async function deliver(host: HostCaller, terminalId: string, pointer: Pointer, starting: boolean): Promise<void> {
+  const end = Date.now() + (starting ? typing.waitMs : 0);
   for (;;) {
+    let lasting = false;
     try {
-      await host.call("terminal.sendText", { terminalId, text: pointer.line, enter: true });
-      return;
-    } catch {
-      if (Date.now() > end) throw notAccepted(pointer);
-      await new Promise((resolve) => setTimeout(resolve, TYPE_RETRY_MS));
+      const sent = (await host.call("terminal.sendText", { terminalId, text: pointer.line, enter: true })) as { accepted?: unknown } | undefined;
+      if (sent?.accepted === true) return;
+    } catch (error) {
+      lasting = LASTING.has((error as { code?: string } | null)?.code ?? "");
     }
+    if (lasting || Date.now() >= end) throw notAccepted(pointer);
+    await new Promise((resolve) => setTimeout(resolve, typing.retryMs));
   }
 }
 
@@ -234,7 +257,7 @@ async function launchWith(
   markOwned(terminalId, workspaceId);
   const row = await waitForAgent(host, workspaceId, terminalId);
   if (!row) throw coded("action_failed", `[agent_not_ready] The ${launchedAgent} agent didn't start in time. It's still open in its terminal, so send again once it shows a prompt.`);
-  await typeWhenAccepted(host, terminalId, pointer);
+  await deliver(host, terminalId, pointer, true);
   return { terminalId, request: pointer.request, agent: launchedAgent };
 }
 
@@ -283,7 +306,6 @@ export async function send(host: HostCaller, input: SendInput, now = Date.now())
   const chosen = rows.find((row) => row.terminalId === terminalId);
   if (input.slug && !recorded && chosen && recordOf(chosen)) await store.rememberDesignAgent(input.root, input.slug, recordOf(chosen)!);
   const pointer = await prepare({ root: input.root, cwd: input.cwd ?? input.root }, input.slug, input.kind, input.text, now);
-  // A just-resumed agent refuses input for a moment, like a launched one.
   if (input.slug) {
     noteWork(input.workspaceId, input.slug, now);
     await dropCreated(input.workspaceId, input.slug);
@@ -291,10 +313,8 @@ export async function send(host: HostCaller, input: SendInput, now = Date.now())
     clearWork(input.workspaceId);
     await noteBrief(input.workspaceId, await store.listSlugs(input.root), now);
   }
-  if (resumed) await typeWhenAccepted(host, terminalId!, pointer);
-  else await host.call("terminal.sendText", { terminalId: terminalId!, text: pointer.line, enter: true }).catch(() => {
-    throw notAccepted(pointer);
-  });
+  await deliver(host, terminalId!, pointer, resumed);
+  noteRun(input.workspaceId, terminalId!, input.slug, now);
   return { terminalId: terminalId!, request: pointer.request };
 }
 
@@ -313,6 +333,7 @@ export async function launch(
     prepare({ root: input.root, cwd: input.cwd ?? input.root }, input.slug, input.kind, input.text, now),
   );
   if (!result.cancelled) {
+    noteRun(input.workspaceId, result.terminalId, input.slug, now);
     noteWork(input.workspaceId, input.slug, now);
     await dropCreated(input.workspaceId, input.slug);
   }
@@ -333,11 +354,14 @@ export async function start(
   const known = new Set(await store.listSlugs(input.root));
   await noteBrief(input.workspaceId, [...known], now);
   const result = await launchWith(host, input, async () => {
+    // New design: a canvas under an older name moves first (see migrateCanvas).
+    await migrateCanvas(input.root, input.cwd ?? input.root);
     await store.initCanvas(input.root);
     return prepare({ root: input.root, cwd: input.cwd ?? input.root }, null, "new", input.text, now);
   });
   if (result.cancelled) return result;
   const { terminalId } = result;
+  noteRun(input.workspaceId, terminalId, null, now);
   const stop = watchRoot(input.root, () => {
     void (async () => {
       const fresh = (await store.listSlugs(input.root)).filter((slug) => !known.has(slug));

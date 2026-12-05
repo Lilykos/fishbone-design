@@ -88,9 +88,10 @@ node fishbone-design/.canvas/dc.mjs validate [slug]
 Everything lives under `fishbone-design/`: `<slug>/design.json` (artboards, tweaks), one `<artboard>.html` per
 artboard, `comments.json`, `tweaks.json`/`tweaks.css`, and `.requests/`; `canvas.design.json` opens the
 canvas and remembers which agent session drew each design; `.canvas/` holds the CLI and guide. A
-`fishbone-design/README.md` you (or Paseo) wrote is left alone. A canvas from an earlier version, in `orcanvas/` or `design/`, is renamed to `fishbone-design/` the first time
-fishbone Design opens it. Close any tab showing its old `canvas.design.json` first.
-If the old folder also holds project materials, move only the canvas files and their local dependencies.
+`fishbone-design/README.md` you (or Paseo) wrote is left alone. A canvas from an earlier version, in `orcanvas/` or `design/`, keeps working where it is. It is renamed to
+`fishbone-design/` only when you open it (Design: Open canvas, its `canvas.design.json`, or New design); close any tab
+showing its old `canvas.design.json` first. A `design/` that holds anything besides the canvas's own files and design
+folders is not renamed and stays in use where it is, and nothing is renamed when the workspace is the canvas folder itself.
 
 For repeatable canvas work across projects, install the [fishbone Design skill](skills/fishbone-design/SKILL.md).
 
@@ -98,11 +99,13 @@ For repeatable canvas work across projects, install the [fishbone Design skill](
 
 The plugin runs a Node worker with your user's access (`trusted-worker`) and asks for: `workspace:read`,
 `workspace:write`, `agent:read`, `agent:launch`, `terminal:send` (only to type the one-line pointer into an
-agent), `storage:own`, `settings:own`, `notifications:show`. The worker reads and writes only under each workspace's
-`fishbone-design/`, refusing paths and symlinks that lead outside it. Artboards run in sandboxed iframes with a
-content security policy, placed before any of the page's markup, that blocks network loads; a design's own
-script can still navigate its frame, so open only designs you trust. Thumbnails and previews are drawn without
-running the page's scripts.
+agent), `storage:own`, `settings:own`, `notifications:show`. The worker and the agents' command-line tool read and write only
+under each workspace's `fishbone-design/`. Before each read or write they follow symlinks, and refuse a design
+folder, a file in one, or `.trash/` that leads outside `fishbone-design/`, and a `fishbone-design/` that leads
+outside its workspace. A link swapped in between that check and the write itself is not caught. Artboards run in
+sandboxed iframes with a content security policy, placed before any of the page's markup, that blocks network loads;
+a design's own script can still navigate its frame, so open only designs you trust. Thumbnails and previews are
+drawn without running the page's scripts.
 
 ## Develop
 

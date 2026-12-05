@@ -122,7 +122,9 @@ export function createList(actions: ListActions, deps: { newButton: HTMLElement 
   const showAllButton = el("button", "linkrow action");
   showAllButton.type = "button";
   showAllButton.addEventListener("click", () => actions.showAll());
-  all.body.append(filterInput, allList, allMessage, showAllButton);
+  // Designs still in an older canvas folder that isn't the one listed (see worker/paths.ts olderCanvas).
+  const olderNote = el("div", "linkrow quiet older");
+  all.body.append(filterInput, allList, allMessage, olderNote, showAllButton);
 
   const needsList = el("div");
   needs.body.append(needsList);
@@ -349,6 +351,9 @@ export function createList(actions: ListActions, deps: { newButton: HTMLElement 
     allMessage.textContent = needle ? t("noMatchingDesigns") : "";
     rowsFor(matching.slice(0, cap).map((design) => ({ kind, design, drawing: view.drawing, ...where(design) })), used, allList, asRows ? "" : "grid");
     allList.hidden = !hasCurrent;
+    const older = chosen?.olderCanvas;
+    olderNote.hidden = !older;
+    olderNote.textContent = older ? counted("panelOlderCanvas", older.designs, { folder: older.folder }) : "";
 
     // The other workspaces: one row to open, then their designs under each workspace's name.
     const matchOthers = others.filter(fits);

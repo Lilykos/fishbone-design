@@ -13,6 +13,7 @@ import {
   idleBar,
   notificationTitle,
   groupRounds,
+  agentStateOf,
   parseRequestName,
   progressOf,
   stateOf,
@@ -26,14 +27,15 @@ import {
 } from "../shared/inbox";
 import { readSettings } from "../shared/settings";
 import type { DesignSummary } from "../shared/views";
+import type { AgentRow } from "../shared/protocol";
 import { listAgents, parseRecorded } from "./agents";
-import { briefed, createdIn, forgetWorkspace, noteCreated, noteWork, workedOn } from "./focus";
+import { briefed, createdIn, forgetWorkspace, lastRun as lastRequestRun, noteCreated, noteWork, workedOn } from "./focus";
 import { pruneOwned, ownedReady } from "./owned";
-import { canStop } from "./stop";
+import { canStop, stopTarget } from "./stop";
 import { STATUS_ITEM } from "./commands";
 import { focusedWorkspace } from "./home";
 import { TWEAKS_FILE } from "../shared/tweaks";
-import { designDir } from "./paths";
+import { designDir, PathError } from "./paths";
 import * as store from "./store";
 import { summarizePaths, watchRoot } from "./watch";
 import { resolveWorkspace, workspaceDisplayName, listWorkspaceRows, type HostCaller } from "./workspace";
@@ -117,6 +119,8 @@ export interface Inbox {
   /** The person resolved this comment themselves: it doesn't count as the agent resolving it. */
   ownResolved(ws: string, slug: string, commentId: string): Promise<void>;
   rounds(root: string, slug: string): Promise<CommentRounds>;
+  /** The agent Stop is for in the workspace right now (see stop.ts stopTarget), or null. */
+  stopTarget(ws: string, root: string): Promise<AgentRow | null>;
   /** Recomputes a workspace's status and pushes it when it changed. Files changing while the agent works call it too. */
   refresh(ws: string, cause?: "event", touched?: ReadonlySet<string>): Promise<void>;
   stop(): void;
@@ -267,19 +271,29 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
   const cache = new Map<string, Map<string, SnapshotDesign>>();
 
   /** The agent, and the design it is drawing (null unless it is working); `listed` is every design with its summary. */
-  async function drawingOf(root: string, listed: readonly Listed[], seen: Seen, agent: ReturnType<typeof summarizeAgents>, now: number): Promise<DrawingProgress | null> {
-    return agent.state === "working" ? findDrawing(root, listed, seen, agent.since ?? now - UNKNOWN_START_MS) : null;
+  /** Any working agent counts, even when another agent of the workspace waits for an answer and leads the summary. */
+  async function drawingOf(root: string, listed: readonly Listed[], seen: Seen, rows: readonly AgentRow[], now: number): Promise<DrawingProgress | null> {
+    const busy = summarizeAgents(rows.filter((row) => agentStateOf(row, now) === "working"), now);
+    return busy.state === "working" ? findDrawing(root, listed, seen, busy.since ?? now - UNKNOWN_START_MS) : null;
+  }
+
+  /** A canvas folder that links out of its workspace lists nothing here, so one such workspace doesn't empty the home panel for the rest. */
+  async function listedSlugs(root: string): Promise<string[]> {
+    return store.listSlugs(root).catch((error: unknown) => {
+      if (error instanceof PathError) return [];
+      throw error;
+    });
   }
 
   /** The design the workspace's agent is drawing right now, or null. A new one is noted as created in this run. */
   async function drawingNow(ws: string, root: string, seen: Seen): Promise<DrawingProgress | null> {
     const now = deps.now();
-    const agent = summarizeAgents(await listAgents(host, ws).catch(() => []), now);
-    if (agent.state !== "working") return null;
-    const slugs = await store.listSlugs(root);
+    const rows = await listAgents(host, ws).catch(() => [] as AgentRow[]);
+    if (!rows.some((row) => row.agent && agentStateOf(row, now) === "working")) return null;
+    const slugs = await listedSlugs(root);
     await adoptBriefed(ws, root, slugs, now);
     const listed = await Promise.all(slugs.map(async (slug) => ({ slug, summary: await store.summarize(root, slug), updatedAt: await store.designUpdatedAt(root, slug) })));
-    const found = await drawingOf(root, listed, seen, agent, now);
+    const found = await drawingOf(root, listed, seen, rows, now);
     if (found?.mode === "creating") await noteCreated(ws, found.slug, now);
     return found;
   }
@@ -291,7 +305,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     const initialized = await store.isInitialized(root).catch(() => false);
     let listedOk = false;
     const [slugs, seen, rows] = await Promise.all([
-      store.listSlugs(root),
+      listedSlugs(root),
       loadSeen(ws, initialized),
       initialized ? listAgents(host, ws).then((list) => ((listedOk = true), list), () => []) : Promise.resolve([]),
       ownedReady(),
@@ -307,7 +321,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
       }),
     );
     await adoptBriefed(ws, root, slugs, now);
-    const found = await drawingOf(root, listed, seen, agent, now);
+    const found = await drawingOf(root, listed, seen, rows, now);
     // A design the agent made in this run is drawn until the run ends, even when every board exists already.
     if (found?.mode === "creating") await noteCreated(ws, found.slug, now);
     const drawing = found && found.mode === "revising" && (await createdIn(ws, now)).includes(found.slug) ? { ...found, mode: "creating" as const, position: found.total } : found;
@@ -328,6 +342,8 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     const focus = drawing?.slug ?? (await workedOn(ws))?.slug ?? null;
     const banner = bannerFor({ agent, fallbackName: agentDisplayName(drew?.agent), drawing, focus, created: await createdIn(ws, now), designs: designs.map((design) => ({ slug: design.slug, title: design.summary.title, state: design.state, updatedAt: design.updatedAt })) }, t);
     if (banner.slug) banner.round = (await rounds(root, banner.slug)).rounds.length || null;
+    // Stop is for the agent on this design, never the workspace's most urgent agent.
+    const target = stopTarget(rows, now, drawing, await lastRequestRun(ws), recorded);
     const status: WorkspaceStatus = {
       ws,
       agent,
@@ -339,7 +355,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
         working: designs.filter((design) => design.state.state === "working").length,
       },
       banner,
-      canStop: canStop(host, agent.terminalId, agent.agent),
+      canStop: target !== null && canStop(host, target.terminalId, target.agent),
       drewBy: agentDisplayName(drew?.agent),
       designs: designs.map((design) => ({ slug: design.slug, state: design.state })),
     };
@@ -528,6 +544,14 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
 
   return {
     snapshot,
+    async stopTarget(ws, root) {
+      const now = deps.now();
+      const seen = await loadSeen(ws);
+      const rows = await listAgents(host, ws);
+      const drawing = await drawingNow(ws, root, seen);
+      const recorded = await store.readDesignAgents(root).catch(() => ({}) as Record<string, string>);
+      return stopTarget(rows, now, drawing, await lastRequestRun(ws), recorded);
+    },
     async designState(ws, root, slug, since) {
       const seen = await loadSeen(ws);
       return stateFor(ws, root, slug, seen, (await drawingNow(ws, root, seen))?.slug === slug, since);

@@ -38,8 +38,8 @@ test('a launched agent is remembered in plugin storage and still stoppable after
   await new Promise((resolve) => setTimeout(resolve, 20))
   assert.deepEqual(Object.keys(stored(first.host) ?? {}), ['new-t'])
   await first.worker.deactivate()
-  // A new worker: nothing in memory, only what storage kept.
-  const second = await boot(root, () => [agent('new-t')], { owned: stored(first.host) })
+  // A new worker: nothing in memory, only what storage kept (the owned terminals and the request's run).
+  const second = await boot(root, () => [agent('new-t')], { ...first.host.data().storage })
   assert.equal(await canStopNow(second.worker), true)
   await second.worker.deactivate()
 })

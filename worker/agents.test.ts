@@ -1,9 +1,12 @@
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { makeRoot, workspaces } from '../tests/helpers.ts'
+import { execFileSync } from 'node:child_process'
+import { commentsPrompt } from '../shared/prompts.ts'
+import { addComment, deleteComment, initCanvas } from './store.ts'
 import * as main from './index.ts'
-import { launch, pickTarget, pointerLine, start, writeRequest } from './agents.ts'
+import { launch, pickTarget, pointerLine, start, typing, writeRequest } from './agents.ts'
 import { resetWorkspaceCache } from './workspace.ts'
 import type { AgentRow } from '../shared/protocol.ts'
 
@@ -244,4 +247,178 @@ test('a resumed session gets its pointer only once it accepts input', async () =
   assert.equal(out.terminalId, 'R')
   assert.equal(tries, 2)
   await worker.deactivate()
+})
+
+// ---- Delivery counts only when Orca accepts the text (review C2) ----
+
+const refusedFast = () => { typing.retryMs = 5; typing.waitMs = 60 }
+const typingDefaults = { ...typing }
+const restoreTyping = () => Object.assign(typing, typingDefaults)
+const notAccepted = (e: any) => e.code === 'action_failed' && /\[input_not_accepted\]/.test(e.message) && /\.requests\//.test(e.message)
+const requestsIn = (root: string) => {
+  const dir = path.join(root, 'fishbone-design/minimal/.requests')
+  return existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith('.md')) : []
+}
+
+for (const answer of ['refused', 'thrown'] as const) {
+  const sendText = () => { if (answer === 'thrown') throw hostError('not_permitted', 'no'); return { accepted: false } }
+
+  test(`a running agent that ${answer} the pointer fails the send and keeps the request`, async () => {
+    const root = makeRoot(['minimal'])
+    const { host, worker } = await boot(root, { 'agents.list': listed([row({ terminalId: 'term-9' })]), 'terminal.sendText': sendText })
+    await assert.rejects(worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'Fix the title' }), notAccepted)
+    assert.equal(host.callsOf('terminal.sendText').length, 1)
+    assert.equal(requestsIn(root).length, 1)
+    await worker.deactivate()
+  })
+
+  test(`a launched agent that keeps ${answer === 'refused' ? 'refusing' : 'throwing on'} the pointer fails the launch and keeps the request`, async () => {
+    refusedFast()
+    try {
+      const root = makeRoot(['minimal'])
+      let launched = false
+      const { worker } = await boot(root, {
+        'agents.list': () => listed(launched ? [row({ terminalId: 'L9', sessionId: 's9' })] : []),
+        'agent.launch': () => { launched = true; return { terminalId: 'L9' } },
+        'terminal.sendText': sendText
+      })
+      await assert.rejects(worker.request('dc.launch', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'x', agent: 'claude' }), notAccepted)
+      assert.equal(requestsIn(root).length, 1)
+      await worker.deactivate()
+    } finally { restoreTyping() }
+  })
+
+  test(`a resumed agent that keeps ${answer === 'refused' ? 'refusing' : 'throwing on'} the pointer fails the send and keeps the request`, async () => {
+    refusedFast()
+    try {
+      const root = makeRoot(['minimal'])
+      writeFileSync(path.join(root, 'fishbone-design/canvas.design.json'), JSON.stringify({ version: 1, agents: { minimal: 'claude:s-old' } }))
+      let resumed = false
+      const { worker } = await boot(root, {
+        'agents.list': () => listed(resumed ? [row({ terminalId: 'R', sessionId: 's-old' })] : []),
+        'agent.resume': () => { resumed = true; return { terminalId: 'R', started: true } },
+        'terminal.sendText': sendText
+      })
+      await assert.rejects(worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'x' }), notAccepted)
+      assert.equal(requestsIn(root).length, 1)
+      await worker.deactivate()
+    } finally { restoreTyping() }
+  })
+}
+
+test('a launched agent that refuses the pointer for a moment gets it once it accepts', async () => {
+  refusedFast()
+  try {
+    const root = makeRoot(['minimal'])
+    let launched = false
+    let tries = 0
+    const { worker } = await boot(root, {
+      'agents.list': () => listed(launched ? [row({ terminalId: 'L4', sessionId: 's4' })] : []),
+      'agent.launch': () => { launched = true; return { terminalId: 'L4' } },
+      'terminal.sendText': () => ({ accepted: ++tries >= 3 })
+    })
+    const out = await worker.request('dc.launch', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'x', agent: 'claude' })
+    assert.ok(!out.cancelled)
+    assert.equal(tries, 3)
+    await worker.deactivate()
+  } finally { restoreTyping() }
+})
+
+test('a resumed agent that refuses the pointer for a moment gets it once it accepts', async () => {
+  refusedFast()
+  try {
+    const root = makeRoot(['minimal'])
+    writeFileSync(path.join(root, 'fishbone-design/canvas.design.json'), JSON.stringify({ version: 1, agents: { minimal: 'claude:s-old' } }))
+    let resumed = false
+    let tries = 0
+    const { worker } = await boot(root, {
+      'agents.list': () => listed(resumed ? [row({ terminalId: 'R', sessionId: 's-old' })] : []),
+      'agent.resume': () => { resumed = true; return { terminalId: 'R', started: true } },
+      'terminal.sendText': () => ({ accepted: ++tries >= 2 })
+    })
+    const out = await worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'x' })
+    assert.equal(out.terminalId, 'R')
+    assert.equal(tries, 2)
+    await worker.deactivate()
+  } finally { restoreTyping() }
+})
+
+test('a brief the started agent never accepts fails the start and keeps the request', async () => {
+  refusedFast()
+  try {
+    const root = makeRoot([])
+    let launched = false
+    const { worker } = await boot(root, {
+      'agents.list': () => listed(launched ? [row({ terminalId: 'N' })] : []),
+      'agent.launch': () => { launched = true; return { terminalId: 'N' } },
+      'terminal.sendText': { accepted: false }
+    })
+    await assert.rejects(worker.request('dc.start', { ws: 'w1', brief: 'A pricing page', agent: 'claude' }), notAccepted)
+    assert.equal(readdirSync(path.join(root, 'fishbone-design/.requests')).filter((name) => name.endsWith('.md')).length, 1)
+    await worker.deactivate()
+  } finally { restoreTyping() }
+})
+
+test('two requests written in the same moment get their own files and keep their own text (review C5)', async () => {
+  const root = makeRoot(['minimal'])
+  const at = Date.UTC(2026, 10, 25, 9, 8, 7, 500)
+  const rels = await Promise.all(['first', 'second', 'third'].map((text) => writeRequest(root, 'minimal', 'fix', text, at)))
+  assert.equal(new Set(rels).size, 3)
+  assert.deepEqual(rels.map((rel) => readFileSync(path.join(root, rel), 'utf8')).sort(), ['first\n', 'second\n', 'third\n'])
+  assert.ok(rels.includes('fishbone-design/minimal/.requests/20261125-090807-fix.md'))
+  for (const rel of rels) assert.match(path.basename(rel), /^20261125-090807-fix(-\d+)?\.md$/)
+})
+
+// ---- A request resolves the comments it sent, not whichever comment has that number now (review C7) ----
+
+const pin = { artboardId: 'a', dcId: 'title', path: 'h1', tag: 'h1', text: 'T', html: '<h1>', rect: { x: 0, y: 0, width: 1, height: 1 } }
+const cli = (root: string, args: string[]) => {
+  try {
+    execFileSync(process.execPath, [path.resolve('assets/dc.mjs'), ...args], { cwd: root, encoding: 'utf8' })
+    return 0
+  } catch (error: any) {
+    return error.status as number
+  }
+}
+const commentsOf = (root: string) => JSON.parse(readFileSync(path.join(root, 'fishbone-design/minimal/comments.json'), 'utf8')).comments as any[]
+
+async function sendComments(root: string, numbers: number[]) {
+  const manifest = JSON.parse(readFileSync(path.join(root, 'fishbone-design/minimal/design.json'), 'utf8'))
+  const sent = commentsOf(root).filter((c) => numbers.includes(c.number))
+  const { worker } = await boot(root, { 'agents.list': listed([row({ terminalId: 'term-9' })]) })
+  await worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: commentsPrompt('minimal', manifest, sent) })
+  await worker.deactivate()
+}
+
+test('resolving a pin number from an old request never resolves a newer comment that took the number', async () => {
+  const root = makeRoot(['minimal'])
+  await initCanvas(root)
+  const old = await addComment(root, 'minimal', 'Make it blue', pin, 1)
+  assert.equal(old.number, 1)
+  await sendComments(root, [1])
+  await deleteComment(root, 'minimal', old.id)
+  const fresh = await addComment(root, 'minimal', 'Not sent yet', pin, 2)
+  assert.equal(fresh.number, 1, 'the pin number is reused, as the canvas numbers pins')
+  assert.equal(cli(root, ['resolve', 'minimal', '1', 'Made it blue']), 2)
+  assert.equal(commentsOf(root).find((c) => c.id === fresh.id).status, 'pending')
+})
+
+test('a pin number from a request resolves the comment that request sent', async () => {
+  const root = makeRoot(['minimal'])
+  await initCanvas(root)
+  const one = await addComment(root, 'minimal', 'First', pin, 1)
+  const two = await addComment(root, 'minimal', 'Second', pin, 2)
+  await sendComments(root, [1, 2])
+  assert.equal(cli(root, ['resolve', 'minimal', '2', 'Done two', '#1', 'Done one']), 0)
+  const after = commentsOf(root)
+  assert.equal(after.find((c) => c.id === one.id).resolution, 'Done one')
+  assert.equal(after.find((c) => c.id === two.id).resolution, 'Done two')
+})
+
+test('a pin number no request sent still resolves the comment with that number', async () => {
+  const root = makeRoot(['minimal'])
+  await initCanvas(root)
+  const one = await addComment(root, 'minimal', 'Found by reading', pin, 1)
+  assert.equal(cli(root, ['resolve', 'minimal', '1', 'Done']), 0)
+  assert.equal(commentsOf(root).find((c) => c.id === one.id).status, 'resolved')
 })

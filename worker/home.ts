@@ -6,6 +6,7 @@ import type { HomeDesign, HomeWorkspace } from "../shared/protocol";
 import type { ArtboardView } from "../shared/views";
 import { sliceChunk } from "./chunks";
 import { openCanvas } from "./commands";
+import { olderCanvas } from "./paths";
 import type { Inbox } from "./inbox";
 import * as store from "./store";
 import { designHome, listWorkspaceRows, type HostCaller } from "./workspace";
@@ -37,7 +38,7 @@ export async function listHome(host: HostCaller, inbox: Inbox): Promise<{ design
           });
         }
       }
-      return { ws: row.id, name: row.name, project: row.project ?? null, status };
+      return { ws: row.id, name: row.name, project: row.project ?? null, status, olderCanvas: olderCanvas(root) };
     }),
   );
   designs.sort((a, b) => b.updatedAt - a.updatedAt);

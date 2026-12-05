@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Fixes from the independent review (worker and storage):**
+  - A request counts as sent only when Orca accepts the line typed into the agent's terminal. When it is refused, the comments stay unsent, the request file stays, and the message says how to hand it over by hand.
+  - The worker and the agents' CLI read and write only inside the workspace's canvas folder, also when a design folder, a design.json, a comments.json, .trash or the canvas folder itself is a link that leads out.
+  - A canvas still in orcanvas/ or design/ is renamed to fishbone-design/ only when you open it (Open canvas, its canvas.design.json, New design), never while lists or other workspaces are read. A design/ that also holds other project files stays where it is and keeps working, and nothing is renamed when the workspace is the canvas folder itself. When both folders hold designs, the panel says how many are still in the older one.
+  - Two requests sent in the same second get their own files. A comment added in the canvas while the agent resolves another can no longer drop either change. An old request can't resolve a newer comment that got the same pin number.
+  - Stop is for the agent working on the design, not whichever agent of the workspace needs you most; when that agent isn't known, Stop isn't shown.
 - **Fixes from the independent review (canvas and panel):**
   - Work started on a design stays with that design: a move, text edit, artboard drag, tweak change, Undo, send or comment made just before you open another design is written to the design it was made in, never to the new one. Undo and Redo are kept per design.
   - Thumbnails in the panel and the canvas design picker are drawn without running the design's scripts. Artboards can no longer open alert or confirm dialogs over the editor.
