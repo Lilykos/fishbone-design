@@ -485,6 +485,22 @@ test('a workspace whose project has the same name shows that name once (R13)', a
   assert.equal(c.$('[data-testid="design-canvas-target"]')!.textContent, 'New Claude in design · orca')
 })
 
+test('S4: a page over the rendering budget shows on its board what happened and what to do', async () => {
+  const c = await mount()
+  const cases: Array<[string, string]> = [
+    ['[page_assets_too_big] the files pricing.html uses add up to over 24 MB', "Couldn't show this page: the images, fonts and styles it uses add up to over 24 MB. Ask the agent to use smaller files, or fewer copies of them."],
+    ['[page_source_too_big] pricing.html is over 8 MB of HTML', "Couldn't show this page: its HTML is over 8 MB. Ask the agent to make it smaller, or split it into more artboards."],
+    ['[page_too_many_files] pricing.html refers to files more than 2000 times', "Couldn't show this page: it uses files more than 2000 times. Ask the agent to use fewer images and stylesheet imports."],
+  ]
+  for (const [error, shown] of cases) {
+    c.fake.state.artboards = [c.fake.state.artboards[0]!, { ...c.fake.state.artboards[1]!, html: null, error, version: `v-${error.length}` }]
+    c.fake.state.version++
+    c.handle.refresh(['landing'], true)
+    await c.settle(20)
+    assert.equal(c.$('[data-board="pricing"] .dc-board-error')!.textContent, shown)
+  }
+})
+
 test('an artboard whose page cannot be read shows the reason on the board', async () => {
   const c = await mount()
   const broken = { ...c.fake.state.artboards[1]!, html: null, error: 'pricing.html is missing', version: 'v-broken' }

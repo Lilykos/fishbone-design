@@ -119,3 +119,18 @@ test('C6: a page that keeps changing while it loads shows as a page that could n
   assert.equal(view.artboards[0]!.html, null)
   assert.equal(view.artboards[0]!.error, t('pageChanging'))
 })
+
+test('S4: the pages the editor keeps between loads stay within their budget', async () => {
+  const fetched: string[] = []
+  const request: Requester = async (name, input: any) => {
+    if (name === 'dc.design') return { ...meta, slug: input.slug, artboards: [{ ...meta.artboards[0]!, version: input.slug }] }
+    fetched.push(input.slug)
+    return { chunk: input.slug.repeat(40), offset: 40, total: 40, done: true, version: input.slug, transfer: 't', source: 's', error: null }
+  }
+  const api = createApi('w1', request, {}, { pageCacheChars: 100 })
+  for (const slug of ['a', 'b', 'c']) await api.getDesign(slug)
+  await api.getDesign('c')
+  assert.deepEqual(fetched, ['a', 'b', 'c'], 'the newest page is still kept')
+  await api.getDesign('a')
+  assert.deepEqual(fetched, ['a', 'b', 'c', 'a'], 'the oldest was let go to stay within 100 characters')
+})

@@ -104,10 +104,32 @@ function base64ToBytes(base64: string): Uint8Array {
   return bytes;
 }
 
-export function createApi(ws: string, request: Requester, hooks: ApiHooks = {}): CanvasApi {
+/** The pages the editor keeps between loads, in characters: a few designs' worth of the biggest pages (S4). */
+export const PAGE_CACHE_CHARS = 128 * 1024 * 1024;
+
+export function createApi(ws: string, request: Requester, hooks: ApiHooks = {}, options: { pageCacheChars?: number } = {}): CanvasApi {
   const call = (name: string, input: Record<string, unknown> = {}) => request(name, { ws, ...input });
-  /** Each board's page as it last came whole, by its version: a page whose version has not changed is not fetched again. */
+  const budget = options.pageCacheChars ?? PAGE_CACHE_CHARS;
+  /**
+   * Each board's page as it last came whole, by its version: a page whose version has not changed is not
+   * fetched again. Oldest used first out, so what is kept stays within `budget`.
+   */
   const pages = new Map<string, { version: string; html: string }>();
+  let kept = 0;
+  const forgetPage = (key: string) => {
+    const page = pages.get(key);
+    if (page) kept -= page.html.length;
+    pages.delete(key);
+  };
+  const keepPage = (key: string, page: { version: string; html: string }) => {
+    forgetPage(key);
+    for (const oldest of pages.keys()) {
+      if (kept + page.html.length <= budget) break;
+      forgetPage(oldest);
+    }
+    pages.set(key, page);
+    kept += page.html.length;
+  };
 
   async function deliver(request: SendRequest, onConfirm?: () => void): Promise<void> {
     if (hooks.confirm) {
@@ -148,7 +170,10 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = {}):
       const artboards = await inBatches(meta.artboards, PARALLEL_PAGES, async (board): Promise<ArtboardView> => {
         const key = `${slug}\0${board.id}`;
         const known = pages.get(key);
-        if (known && known.version === board.version) return { ...board, html: known.html };
+        if (known && known.version === board.version) {
+          keepPage(key, known);
+          return { ...board, html: known.html };
+        }
         let read: { text: string; last: { error: string | null; version: string; source: string } };
         try {
           read = await readChunks((offset, transfer) => call("dc.artboard", { slug, artboardId: board.id, offset, ...(transfer ? { transfer } : {}) }));
@@ -159,12 +184,12 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = {}):
         }
         const { text, last } = read;
         const html = last.error ? null : text;
-        if (html !== null) pages.set(key, { version: last.version, html });
+        if (html !== null) keepPage(key, { version: last.version, html });
         return { ...board, html, error: last.error, version: last.version, source: last.source };
       });
       // Pages of artboards this design no longer has are dropped; other designs' pages stay.
       const live = new Set(meta.artboards.map((board) => `${slug}\0${board.id}`));
-      for (const key of pages.keys()) if (key.startsWith(`${slug}\0`) && !live.has(key)) pages.delete(key);
+      for (const key of [...pages.keys()]) if (key.startsWith(`${slug}\0`) && !live.has(key)) forgetPage(key);
       return { ...meta, artboards };
     },
     getDesignVersion: async (slug) => (await call("dc.version", { slug })).version,

@@ -29,7 +29,7 @@ import {
   type TweakValues,
   usesVariable,
 } from "../shared/tweaks";
-import { describeDesignError, describeFailure } from "./errors";
+import { describeDesignError, describeFailure, describePageError } from "./errors";
 import { fileToBase64 } from "./files";
 import { claudeMark, icon, type IconName, PLUGIN_ICON_SVG } from "./icons";
 import {
@@ -1307,7 +1307,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       board.idle?.remove();
       board.idle = null;
       board.ready = false;
-      const error = el("div", "dc-board-error", board.view.error ?? t("pageMissing"));
+      const error = el("div", "dc-board-error", board.view.error ? describePageError(board.view.error) : t("pageMissing"));
       board.error = error;
       board.wrap.append(error);
       markLoad(board);
