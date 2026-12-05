@@ -2,6 +2,7 @@
 // this and screenshots it in headless Chrome). Not shipped: the plugin's editor entry is editor/main.ts.
 import { mountCanvas } from "../editor/canvas";
 import { t } from "../editor/i18n";
+import { openSendSheet } from "../editor/send-sheet";
 import { makeFake, makeComment } from "../editor/test-dom";
 import type { ThemeColors } from "../editor/styles";
 
@@ -64,9 +65,28 @@ const fake = makeFake({
   openedState: { unsent: 0, resolved: 0, changedArtboards: scene.includes("changed") ? ["home", "mobile"] : [], isNew: false },
 });
 
+// Sends go through the real send sheet, as main.ts does, with a Claude session that drew the design and a Codex one.
+fake.api.sendToAgent = async (text, kind, onConfirm, summary, _terminalId, facts) => {
+  await openSendSheet({
+    host: document.querySelector(".dc-root") as HTMLElement, text, kind, ...(onConfirm ? { onConfirm } : {}), ...(summary ? { summary } : {}), ...(facts ? { facts } : {}),
+    rows: [{ terminalId: "t0330", title: "Claude", agent: "claude", state: "waiting", sessionId: "s1" }], preferred: "claude:s1", onSend: async () => {}, onLaunch: async () => {},
+  });
+};
+fake.api.sendAgents = async () => ({
+  rows: [
+    { terminalId: "t0330", title: "Claude", agent: "claude", state: "waiting", sessionId: "s1" },
+    { terminalId: "t0412", title: "Codex", agent: "codex", state: "waiting", sessionId: "s2" },
+  ],
+  preferred: "claude:s1", nativePicker: false,
+});
+
 const handle = mountCanvas({
   host: document.body, t, api: fake.api, theme: colors, initialSlug: "quiet-leaf", onSlugChange: () => {}, initialSide: true, pollMs: 3_600_000,
 });
+handle.setWorkspaceStatus({
+  ws: "w", agent: { state: "idle", agent: "claude", name: "Claude", terminalId: "t1", since: at(30) }, drawing: null,
+  counts: { designs: 3, toSend: 1, needsYou: 1, working: 0 }, banner: { kind: "idle" } as never, designs: [],
+} as never);
 if (revising) {
   handle.setAgentStatus("running", "Claude");
   handle.setWorkspaceStatus({

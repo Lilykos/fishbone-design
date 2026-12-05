@@ -7,7 +7,7 @@ import type { AgentRow, RequestKind } from "../shared/protocol";
 import { DEFAULT_AGENTS, type DefaultAgent } from "../shared/settings";
 import { button, el } from "./dom";
 import { describeFailure } from "./errors";
-import { icon } from "./icons";
+import { claudeMark, icon } from "./icons";
 import { t } from "./i18n";
 
 /** The option value that resumes the design's recorded agent session (the worker does the resume). */
@@ -118,6 +118,8 @@ export interface SheetOptions {
   kind?: RequestKind;
   /** The person's own words, shown in place of `text`. The full request always sits behind a disclosure. */
   summary?: string;
+  /** Fact labels and values shown in a row under the title (Comments, Design, Artboard). */
+  facts?: Array<[string, string]>;
   /** Called once the person confirms in the sheet, as the send or launch starts. */
   onConfirm?(): void;
   rows: readonly AgentRow[];
@@ -188,18 +190,32 @@ export function openSendSheet(options: SheetOptions): Promise<boolean> {
     const error = el("div", "dc-error");
     error.setAttribute("role", "alert");
     queued.hidden = true;
-    sheet.append(title, subline);
+    const head = el("div", "dc-sheet-head");
+    head.append(title, subline);
+    sheet.append(head);
+    if (options.facts?.length) {
+      const facts = el("div", "dc-facts");
+      for (const [label, value] of options.facts) {
+        const fact = el("span", "dc-fact");
+        fact.append(el("span", "dc-fact-label", label), el("span", "dc-fact-value", value));
+        facts.append(fact);
+      }
+      sheet.append(facts);
+    }
     // What the agent reads, in plain words when there is a summary; the request itself (file names, commands) is one click away.
     if (options.summary) sheet.append(el("pre", "", options.summary));
     const full = el("details");
     full.append(el("summary", "", t("sendSheetFull")), el("pre", "", options.text));
-    sheet.append(full);
+    const discs = el("div", "dc-discs");
+    discs.append(full);
+    sheet.append(discs);
     // The file-path explanation is for the curious: plain words, behind a disclosure.
     const how = el("details", "dc-how");
     how.append(el("summary", "", t("sendSheetHow")), el("p", "", t("sendSheetHint")));
-    sheet.append(how, queued, error);
-    const row = el("div", "dc-row");
-    const cancel = button(t("cancel"), null, () => close(false));
+    discs.append(how);
+    sheet.append(queued);
+    const row = el("div", "dc-sheet-acts");
+    const cancel = button(t("cancel"), null, () => close(false), "dc-btn dc-ghost");
 
     // Runs one action. Cancel and Escape stay blocked until it settles: a send that is cancelled but
     // still delivered would be sent again. The sheet takes focus while it waits, so Tab stays inside.
@@ -243,8 +259,11 @@ export function openSendSheet(options: SheetOptions): Promise<boolean> {
       : "");
     const select = el("select");
     select.id = "dc-sheet-agent";
-    const agentName = el("label", "dc-hint", t("sendSheetTo"));
+    const agentName = el("label", "", t("sendSheetTo"));
     agentName.setAttribute("for", select.id);
+    // The chosen agent's own mark (guide 3.5) stands before the picker: Claude's, or a terminal for any other.
+    const agentMark = el("span", "dc-agent-mark");
+    agentMark.setAttribute("aria-hidden", "true");
     if (!selected) select.append(new Option(t("sendSheetChoose"), "", true, true));
     for (const option of model.options) select.append(new Option(option.label, option.terminalId));
     if (options.onPickAgent) select.append(new Option(t("sendSheetPickAgent"), PICK_AGENT));
@@ -269,6 +288,7 @@ export function openSendSheet(options: SheetOptions): Promise<boolean> {
       send.disabled = !select.value;
       const picking = select.value === PICK_AGENT;
       label.textContent = picking ? t("sendSheetChooseAgentAction") : start ? t("sendSheetLaunch", { agent: agentTitle(start) }) : t("sendSheetSend");
+      agentMark.innerHTML = picked?.agent === "claude" || (select.value === RESUME && model.resume === "claude") || (select.value.startsWith(START_PREFIX) && select.value.endsWith("claude")) ? claudeMark() : select.value ? icon("terminal") : "";
       subline.textContent = picking
         ? t("sendSheetLeadPickAgent")
         : start ? t("sendSheetLeadNew", { agent: agentTitle(start) })
@@ -277,8 +297,13 @@ export function openSendSheet(options: SheetOptions): Promise<boolean> {
     };
     select.addEventListener("change", update);
     update();
-    row.append(agentName, select, cancel, send);
-    sheet.append(row);
+    row.append(cancel, send);
+    const field = el("div", "dc-sheet-agent");
+    const pick = el("div", "dc-select-row");
+    pick.append(agentMark, select);
+    field.append(agentName, pick);
+    // The error sits just above the buttons.
+    sheet.append(field, error, row);
     veil.addEventListener("keydown", (event) => {
       event.stopPropagation();
       if (event.key === "Escape") close(false);

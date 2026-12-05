@@ -469,13 +469,15 @@ test('a manual close is remembered for the workspace, and wins over the default'
   assert.deepEqual(seen, [true])
 })
 
-test('a toast uses the panel surface and the normal foreground, not the inverted pill', async () => {
+test('a toast is an opaque family surface with the normal foreground, not the inverted pill and not a coloured strip', async () => {
   const c = await mount()
   const css = [...c.root.querySelectorAll('style')].map((node) => node.textContent).join('')
   const rule = /\.dc-toast \{[^}]*\}/.exec(css)![0]
-  assert.match(rule, /background: var\(--dc-surface\)/)
+  assert.match(rule, /background: var\(--dc-opaque\)/)
   assert.match(rule, /color: var\(--dc-fg\)/)
-  assert.match(rule, /border: 1px solid var\(--dc-border\)/)
+  assert.match(rule, /box-shadow: var\(--dc-floating\)/)
+  assert.match(rule, /border-radius: 8px/)
+  assert.ok(!/\.dc-toast[^{]*\{[^}]*border-left/.test(css), 'no 3px strip on any toast: the icon and the ink carry the state')
 })
 
 test('the first paint names the last design and shows a loading line, before the canvas mounts', async () => {
@@ -887,6 +889,26 @@ test('the state pill takes no room until setStatePill gives it text, and clears 
   assert.equal(pill.hidden, true)
 })
 
+test('the tabs follow the W3C tab pattern: arrows and Home/End move and select, one tab stop, a tabpanel each', async () => {
+  const c = await mount()
+  const [review, tweaks] = c.$$('.dc-tab')
+  assert.equal(c.$('[role="tablist"]')!.contains(review!), true)
+  assert.deepEqual([review!.tabIndex, tweaks!.tabIndex], [0, -1], 'only the selected tab is a tab stop')
+  assert.equal(review!.getAttribute('aria-controls'), c.$('[role="tabpanel"]:not([hidden])')!.id)
+  review!.focus()
+  press(c, review!, 'ArrowRight')
+  assert.equal(tweaks!.getAttribute('aria-selected'), 'true')
+  assert.equal(c.dom.document.activeElement, tweaks)
+  assert.equal(c.$('#dc-pane-tweaks')!.hidden, false)
+  press(c, tweaks!, 'Home')
+  assert.equal(review!.getAttribute('aria-selected'), 'true')
+  press(c, review!, 'End')
+  assert.equal(tweaks!.getAttribute('aria-selected'), 'true')
+  press(c, tweaks!, 'ArrowLeft')
+  assert.equal(review!.getAttribute('aria-selected'), 'true')
+  assert.equal(c.$('#dc-pane-review')!.getAttribute('aria-labelledby'), review!.id)
+})
+
 test('the Comment tool carries the count of unsent comments', async () => {
   const c = await mount()
   const badge = c.$('[data-tool="comment"] .dc-badge')!
@@ -896,7 +918,9 @@ test('the Comment tool carries the count of unsent comments', async () => {
 
 test('the side panel has Review and Tweaks tabs and no close button; the header button toggles it', async () => {
   const c = await mount()
-  assert.deepEqual(c.$$('.dc-tab').map((b) => b.textContent), ['Review', 'Tweaks'])
+  assert.deepEqual(c.$$('.dc-tab').map((b) => b.textContent), ['Review2', 'Tweaks3'], 'each tab carries its count')
+  assert.deepEqual(c.$$('.dc-tab').map((b) => b.getAttribute('role')), ['tab', 'tab'])
+  assert.deepEqual(c.$$('.dc-tab').map((b) => b.getAttribute('aria-selected')), ['true', 'false'])
   assert.equal(c.$('.dc-side .dc-close'), null)
 })
 
@@ -1033,7 +1057,7 @@ test('the Review tab is a thread: not sent yet first, then each round with the a
   assert.ok(cards[0]!.classList.contains('dc-draft'))
   assert.ok(cards[1]!.classList.contains('dc-dim'), 'resolved is dimmed')
   assert.ok(cards[1]!.querySelector('.dc-item-done'), 'with a check')
-  assert.equal(cards[1]!.querySelector('.dc-resolved-note')!.textContent, '✓ The agent: Cut it down.')
+  assert.equal(cards[1]!.querySelector('.dc-resolved-note')!.textContent, 'The agentResolvedCut it down.', 'the agent\'s note: who, a Resolved pill, then what it did')
   assert.ok(!cards[2]!.classList.contains('dc-dim'))
 })
 

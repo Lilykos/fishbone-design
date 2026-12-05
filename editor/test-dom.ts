@@ -304,7 +304,8 @@ export async function mountFake(WindowCtor: WindowClass, overrides: Partial<Fake
     $: (selector) => root.querySelector(selector) as HTMLElement | null,
     $$,
     byName(name) {
-      const hit = $$('button').find((b) => b.getAttribute('aria-label') === name || b.textContent?.trim() === name || b.dataset.tip === name)
+      // A tab's count ("Tweaks3") is not part of the name the tests use.
+      const hit = $$('button').find((b) => b.getAttribute('aria-label') === name || b.textContent?.trim() === name || b.dataset.tip === name || b.querySelector('.dc-tab-n')?.previousSibling?.textContent === name)
       if (!hit) throw new Error(`No button named "${name}"`)
       return hit as HTMLButtonElement
     },

@@ -180,7 +180,7 @@ test('a failed send shows its error above the buttons, and Send is usable again'
   await new Promise((resolve) => setTimeout(resolve, 0))
   const error = host.querySelector('.dc-error')!
   assert.equal(error.textContent?.trim(), "Couldn't send. terminal closed")
-  assert.equal(error.nextElementSibling?.className, 'dc-row')
+  assert.equal(error.nextElementSibling?.className, 'dc-sheet-acts')
   assert.equal(byLabel('Send').disabled, false)
   byLabel('Cancel').click()
   assert.equal(await pending, false)

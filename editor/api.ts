@@ -23,6 +23,8 @@ export interface SendRequest {
   summary?: string;
   /** The agent the person picked beside the Send button; the sheet opens with it chosen. */
   terminalId?: string;
+  /** Fact labels and values for the sheet's top row (Comments, Design, Artboard). */
+  facts?: Array<[string, string]>;
 }
 
 /** The person closed the send sheet: nothing was sent, and nothing should be marked sent. */
@@ -112,8 +114,8 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = { cu
     await call("dc.send", { ...(request.slug ? { slug: request.slug } : {}), kind: request.kind, text: request.text });
   }
 
-  async function sendToAgent(text: string, kind: RequestKind = "comments", onConfirm?: () => void, summary?: string, terminalId?: string): Promise<void> {
-    await deliver({ text, kind, slug: kind === "new" ? null : hooks.currentSlug(), ...(summary ? { summary } : {}), ...(terminalId ? { terminalId } : {}) }, onConfirm);
+  async function sendToAgent(text: string, kind: RequestKind = "comments", onConfirm?: () => void, summary?: string, terminalId?: string, facts?: Array<[string, string]>): Promise<void> {
+    await deliver({ text, kind, slug: kind === "new" ? null : hooks.currentSlug(), ...(summary ? { summary } : {}), ...(terminalId ? { terminalId } : {}), ...(facts?.length ? { facts } : {}) }, onConfirm);
   }
 
   return {

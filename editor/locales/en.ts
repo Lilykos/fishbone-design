@@ -400,6 +400,19 @@ const en = {
   "zoomMenuTip": "Zoom",
   "zoomMenuIn": "Zoom in",
   "zoomMenuOut": "Zoom out",
-  "zoomMenuFit": "Fit to window"
+  "zoomMenuFit": "Fit to window",
+  "sendMenuHeading": "Choose who gets this",
+  "factComments": "Comments",
+  "factDesign": "Design",
+  "factArtboard": "Artboard",
+  "factArtboards": "Artboards",
+  "factSent": "Sent",
+  "factDone": "Done",
+  "factResolved": "Resolved",
+  "factAgent": "Agent",
+  "factOf": "{{done}} of {{total}}",
+  "sentComments_one": "1 comment",
+  "sentComments_other": "{{count}} comments",
+  "roundRevising": "{{agent}} is revising"
 } as const;
 export default en;
