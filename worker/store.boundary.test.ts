@@ -76,6 +76,26 @@ test('a fishbone-design that is a link to nowhere is refused in a bare root, and
   assert.equal(existsSync(path.join(root, 'nowhere')), false)
 })
 
+test('the canvas folder is not made in a workspace root that is a file or missing, and a root that links to a folder works (#71)', async () => {
+  const dir = makeBareRoot()
+  const file = path.join(dir, 'a-file')
+  writeFileSync(file, 'x')
+  await assert.rejects(store.initCanvas(file))
+  await assert.rejects(store.initCanvas(path.join(dir, 'missing')))
+  assert.equal(existsSync(path.join(dir, 'missing')), false)
+  const link = path.join(dir, 'link')
+  symlinkSync(dir, link)
+  assert.equal(await store.initCanvas(link), true)
+  assert.ok(existsSync(path.join(dir, 'fishbone-design/canvas.design.json')))
+})
+
+test('mkdirInside makes nothing next to the canvas folder in the workspace root (#71)', async () => {
+  const root = makeBareRoot()
+  await assert.rejects(store.mkdirInside(root, path.join(root, 'elsewhere')), /outside/)
+  await assert.rejects(store.mkdirInside(root, path.join(root, 'fishbone-design', '..', 'elsewhere')), /outside/)
+  assert.equal(existsSync(path.join(root, 'elsewhere')), false)
+})
+
 test('a design folder that links out of the canvas folder is refused for reads and writes', async () => {
   const root = makeRoot([])
   const away = outside()

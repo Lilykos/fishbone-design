@@ -1,10 +1,11 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { randomBytes } from 'node:crypto'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { makeBareRoot, makeRoot, workspaces } from '../tests/helpers.ts'
 import * as main from './index.ts'
 import { inlineHtml } from './inline.ts'
+import { exportDesign, initCanvas } from './store.ts'
 import { resetWorkspaceCache } from './workspace.ts'
 import '../shared/protocol.ts'
 
@@ -34,6 +35,29 @@ test('New design (dc.init) in a bare workspace root creates the canvas (#71)', a
   const worker = await boot(root)
   assert.deepEqual(await worker.request('dc.init', { ws: 'w1' }), { created: true })
   assert.ok(existsSync(path.join(root, 'fishbone-design/canvas.design.json')))
+  await worker.deactivate()
+})
+
+test('dc.list replaces an older CLI copy with the plugin\'s bundle, as after a plugin update (T02)', async () => {
+  const root = makeRoot(['minimal'])
+  await initCanvas(root)
+  const installed = path.join(root, 'fishbone-design/.canvas/dc.mjs')
+  mkdirSync(path.dirname(installed), { recursive: true })
+  writeFileSync(installed, '// an older CLI\n')
+  const worker = await boot(root)
+  await worker.request('dc.list', { ws: 'w1' })
+  assert.ok(readFileSync(installed).equals(readFileSync(path.resolve('assets/dc.mjs'))))
+  await worker.deactivate()
+})
+
+test('dc.import.commit installs the agent CLI into a workspace that lacks it (T02)', async () => {
+  const { zip } = await exportDesign(makeRoot(['minimal']), 'minimal')
+  const root = makeBareRoot()
+  const worker = await boot(root)
+  const { id } = await worker.request('dc.import.begin', { ws: 'w1' })
+  await worker.request('dc.import.part', { ws: 'w1', id, part: zip.toString('base64') })
+  await worker.request('dc.import.commit', { ws: 'w1', id })
+  assert.ok(readFileSync(path.join(root, 'fishbone-design/.canvas/dc.mjs')).equals(readFileSync(path.resolve('assets/dc.mjs'))))
   await worker.deactivate()
 })
 

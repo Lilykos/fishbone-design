@@ -122,6 +122,7 @@ test('dc.start in a bare workspace root creates the canvas folder and writes the
   const out = await worker.request('dc.start', { ws: 'w1', brief: 'A pricing page', kind: 'wireframe', agent: 'claude' })
   assert.ok(!out.cancelled)
   assert.ok(existsSync(path.join(root, 'fishbone-design/canvas.design.json')))
+  assert.ok(readFileSync(path.join(root, 'fishbone-design/.canvas/dc.mjs')).equals(readFileSync(CLI_ASSET as string)), 'the CLI is installed (T02)')
   await worker.deactivate()
 })
 
