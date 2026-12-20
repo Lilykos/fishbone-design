@@ -65,9 +65,11 @@ settings and panel preferences reset. It requires Orca 1.4.274 or newer (for the
 - **Comment rounds:** a design's comments are grouped by the request that carried them.
 - **Comments and tweaks that can't be read** are shown as such, never as no comments or the default tweaks. The
   canvas names the file, offers Try again and keeps what it last read; the Tweaks tab saves nothing until the file
-  reads; the panel lists the design under Needs you. Declaring tweaks over an unreadable `tweaks.json` is refused.
+  reads; the panel lists the design under Needs you. The error belongs to that design: the design list and every other
+  design still load. Declaring tweaks over an unreadable `tweaks.json` is refused.
 - **Export** takes every file its pages use, also when a page is too big to draw, and refuses (naming the page) when
   a page is too big to read, rather than leaving files out.
+
 **Panel.**
 
 - **An inbox:** the logo and workspace picker, a banner that says what the agent is doing (neutral, info blue while
@@ -90,7 +92,8 @@ settings and panel preferences reset. It requires Orca 1.4.274 or newer (for the
   shows up here and on the canvas as soon as something is drawn", which is true for a new design and for a revision.
 - **Headline and status:** the headline shows again after a workspace with no designs. The status bar item follows
   the focused workspace and the agent's status in every workspace, goes back to plain "Design" when that workspace
-  doesn't use the canvas, and stops counting a workspace that was removed. It also listens for workspaces being
+  doesn't use the canvas, and stops counting a workspace that was removed. A removed project's designs no longer count under "designs in other
+  workspaces". It also listens for workspaces being
   created and removed.
 - **Workspaces:** a workspace whose folder can't be read shows its own error and no longer fails the list for the
   others. All designs and search include every design, so an older workspace's designs are not cut off by the newest
