@@ -403,7 +403,7 @@ export async function launch(
  */
 export async function start(
   host: HostCaller,
-  input: LaunchInput & { text: string },
+  input: LaunchInput & { text: string; cli?: string },
   now = Date.now(),
 ): Promise<LaunchResult> {
   clearWork(input.workspaceId);
@@ -417,7 +417,7 @@ export async function start(
     async () => {
       // New design: a canvas under an older name moves first, when that is safe (see migrateOnOpen).
       await migrateOnOpen(host, input.workspaceId, input.root, input.cwd ?? input.root);
-      await store.initCanvas(input.root);
+      await store.initCanvas(input.root, input.cli);
       return prepare({ root: input.root, cwd: input.cwd ?? input.root }, null, "new", input.text, now, requestId);
     },
     // Before the agent gets its request, so nothing it creates can be missed.

@@ -18,26 +18,26 @@ async function focused(host: HostCaller): Promise<string> {
 }
 
 /** Sets the workspace up for the canvas and opens its canvas entry in an editor tab. */
-export async function openCanvas(host: HostCaller, workspaceId: string): Promise<void> {
+export async function openCanvas(host: HostCaller, workspaceId: string, cli?: string): Promise<void> {
   const { root, cwd } = await resolveWorkspace(host, workspaceId);
   // An explicit open: the one place (with New design and opening the entry) a canvas under an older name moves.
   await migrateOnOpen(host, workspaceId, root, cwd);
-  await store.initCanvas(root);
+  await store.initCanvas(root, cli);
   const entry = path.relative(cwd, path.join(designRoot(root), CANVAS_ENTRY)).split(path.sep).join("/");
   await host.call("editor.open", { workspaceId, path: entry });
 }
 
-export function registerCommands(orca: OrcaWorkerApi): void {
+export function registerCommands(orca: OrcaWorkerApi, cli?: string): void {
   const host = orca.host as unknown as HostCaller;
   orca.commands.register("fishbone-design.openCanvas", async () => {
-    await openCanvas(host, await focused(host));
+    await openCanvas(host, await focused(host), cli);
   });
   orca.commands.register("fishbone-design.openPanel", () => openPanel(pluginRoot()));
   orca.commands.register("fishbone-design.newDesign", async () => {
     const workspaceId = await focused(host);
     // The canvas reads this when it opens (or is already open) and shows its new-design card.
     await orca.storage.set(`pendingNew:${workspaceId}`, true);
-    await openCanvas(host, workspaceId);
+    await openCanvas(host, workspaceId, cli);
   });
   // Handlers run concurrently and can finish out of order: only the latest event's answer is shown.
   // The item is the plugin's only discoverability outside the sidebar: shown whenever a workspace is focused.

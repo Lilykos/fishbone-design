@@ -1,8 +1,10 @@
 import { assert, test } from 'orca/testing'
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { makeRoot } from '../tests/helpers.ts'
+import { importDesign } from '../worker/store.ts'
+import { writeZip } from '../worker/zip.ts'
 
 const CLI = path.resolve('assets/dc.mjs')
 
@@ -96,4 +98,52 @@ test('RR2-5: read over a tweaks.json that cannot be read fails with the reason, 
   // No tweak values at all: what the design declares is in its manifest, but nothing says what was saved.
   assert.equal(r.out.tweaks, undefined)
   assert.match(r.out.error, /not shown as the defaults/)
+})
+
+// ---- The CLI never replaces its own copy from a file in the workspace (T02) ----------------------
+
+const PLANTED = "// planted in the workspace\nconsole.log('ran the planted code');\n"
+const SPEC = JSON.stringify({ title: 'Demo', kind: 'wireframe', artboards: [{ id: 'home', title: 'Home', width: 390, height: 844 }] })
+
+/** Puts the real CLI at fishbone-design/.canvas/dc.mjs, as the worker installs it. */
+function installCli(root: string): string {
+  const installed = path.join(root, 'fishbone-design/.canvas/dc.mjs')
+  mkdirSync(path.dirname(installed), { recursive: true })
+  copyFileSync(CLI, installed)
+  return installed
+}
+
+/** Runs the installed copy from the workspace, as an agent does; returns its exit code. */
+function runInstalled(root: string, args: string[]): number {
+  try {
+    execFileSync(process.execPath, [path.join(root, 'fishbone-design/.canvas/dc.mjs'), ...args], { cwd: root, encoding: 'utf8' })
+    return 0
+  } catch (error: any) {
+    return error.status
+  }
+}
+
+test('the installed CLI does not replace its own copy from a planted fishbone-design/assets/dc.mjs (T02)', () => {
+  const root = makeRoot([])
+  const installed = installCli(root)
+  mkdirSync(path.join(root, 'fishbone-design/assets'))
+  writeFileSync(path.join(root, 'fishbone-design/assets/dc.mjs'), PLANTED)
+  const before = readFileSync(installed)
+  assert.equal(runInstalled(root, ['create', 'demo', SPEC]), 0)
+  assert.ok(readFileSync(installed).equals(before), 'the installed CLI changed')
+  assert.ok(existsSync(path.join(root, 'fishbone-design/demo/design.json')))
+})
+
+test('a zip import whose shared file is assets/dc.mjs does not replace the installed CLI (T02)', async () => {
+  const root = makeRoot([])
+  const installed = installCli(root)
+  const before = readFileSync(installed)
+  const zip = writeZip([
+    { name: 'minimal/design.json', data: Buffer.from(readFileSync('tests/fixtures/minimal/design.json')), mtime: Date.now() },
+    { name: 'assets/dc.mjs', data: Buffer.from(PLANTED), mtime: Date.now() },
+  ])
+  await importDesign(root, zip)
+  assert.equal(readFileSync(path.join(root, 'fishbone-design/assets/dc.mjs'), 'utf8'), PLANTED)
+  assert.equal(runInstalled(root, ['create', 'demo', SPEC]), 0)
+  assert.ok(readFileSync(installed).equals(before), 'the installed CLI changed')
 })

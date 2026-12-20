@@ -68,7 +68,7 @@ const COVER_TRANSFER_CHARS = 64 * 1024 * 1024;
 /** One per worker run: a panel that sees it change knows the worker restarted and what it holds is old. */
 const WORKER_RUN = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
-export function registerHome(orca: OrcaWorkerApi, handle: (name: string, schema: z.ZodType, fn: (input: any, root: string) => Promise<unknown>) => void, inbox: Inbox): void {
+export function registerHome(orca: OrcaWorkerApi, handle: (name: string, schema: z.ZodType, fn: (input: any, root: string) => Promise<unknown>) => void, inbox: Inbox, cli?: string): void {
   const host = orca.host as unknown as HostCaller;
 
   orca.panels.handle("dc.home" as never, (async () => ({ ...(await listHome(host, inbox)), worker: WORKER_RUN })) as never);
@@ -97,13 +97,13 @@ export function registerHome(orca: OrcaWorkerApi, handle: (name: string, schema:
   handle("dc.open", z.object({ ws: z.string(), slug: slugSchema }), async ({ ws, slug }) => {
     await host.call("workspace.open", { workspaceId: ws });
     await orca.storage.set(`open:${ws}`, slug);
-    await openCanvas(host, ws);
+    await openCanvas(host, ws, cli);
     return {};
   });
 
   handle("dc.openCanvas", z.object({ ws: z.string() }), async ({ ws }) => {
     await host.call("workspace.open", { workspaceId: ws });
-    await openCanvas(host, ws);
+    await openCanvas(host, ws, cli);
     return {};
   });
 

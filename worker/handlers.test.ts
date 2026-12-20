@@ -1,6 +1,6 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { randomBytes } from 'node:crypto'
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { makeBareRoot, makeRoot, workspaces } from '../tests/helpers.ts'
 import * as main from './index.ts'
@@ -34,6 +34,14 @@ test('New design (dc.init) in a bare workspace root creates the canvas (#71)', a
   const worker = await boot(root)
   assert.deepEqual(await worker.request('dc.init', { ws: 'w1' }), { created: true })
   assert.ok(existsSync(path.join(root, 'fishbone-design/canvas.design.json')))
+  await worker.deactivate()
+})
+
+test('New design (dc.init) installs the agent CLI into a workspace that lacks it (T02)', async () => {
+  const root = makeRoot([])
+  const worker = await boot(root)
+  await worker.request('dc.init', { ws: 'w1' })
+  assert.ok(readFileSync(path.join(root, 'fishbone-design/.canvas/dc.mjs')).equals(readFileSync(path.resolve('assets/dc.mjs'))))
   await worker.deactivate()
 })
 
