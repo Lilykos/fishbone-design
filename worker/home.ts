@@ -24,6 +24,22 @@ function remoteStatus(ws: string): WorkspaceStatus {
   };
 }
 
+/**
+ * A local workspace whose folder could not be read (a permission, a broken link): its status says so and it lists no designs,
+ * so one such folder does not fail the list for every workspace (#88).
+ */
+function unreadableStatus(ws: string, error: unknown): WorkspaceStatus {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return {
+    ws,
+    agent: summarizeAgents([], 0),
+    drawing: null,
+    counts: { designs: 0, toSend: 0, needsYou: 0, working: 0 },
+    banner: { kind: "facts", tone: "neutral", text: `This workspace's designs can't be read${code ? ` (${code})` : ""}.`, short: "fishbone Design", slug: null, round: null },
+    designs: [],
+  };
+}
+
 export async function listHome(host: HostCaller, inbox: Inbox): Promise<{ designs: HomeDesign[]; workspaces: HomeWorkspace[] }> {
   const rows = await listWorkspaceRows(host, true);
   const seen = new Set<string>();
@@ -31,29 +47,33 @@ export async function listHome(host: HostCaller, inbox: Inbox): Promise<{ design
   const workspaces = await Promise.all(
     rows.map(async (row): Promise<HomeWorkspace> => {
       if (!isLocalRow(row)) return { ws: row.id, name: row.name, project: row.project ?? null, status: remoteStatus(row.id), remote: true };
-      const root = designHome(row.path);
-      const { status, designs: found } = await inbox.snapshot(row.id, root);
-      // Dedupe by the folder that holds design/: a workspace opened at design/ maps to its parent, so the two show its designs once.
-      if (!seen.has(root)) {
-        seen.add(root);
-        for (const { slug, summary, updatedAt, state } of found) {
-          designs.push({
-            ws: row.id,
-            workspaceName: row.name,
-            project: row.project ?? null,
-            slug,
-            title: summary.title,
-            kind: summary.kind,
-            artboards: summary.artboards,
-            openComments: summary.openComments,
-            updatedAt,
-            error: summary.error,
-            storageError: summary.storageError ?? null,
-            state,
-          });
+      try {
+        const root = designHome(row.path);
+        const { status, designs: found } = await inbox.snapshot(row.id, root);
+        // Dedupe by the folder that holds design/: a workspace opened at design/ maps to its parent, so the two show its designs once.
+        if (!seen.has(root)) {
+          seen.add(root);
+          for (const { slug, summary, updatedAt, state } of found) {
+            designs.push({
+              ws: row.id,
+              workspaceName: row.name,
+              project: row.project ?? null,
+              slug,
+              title: summary.title,
+              kind: summary.kind,
+              artboards: summary.artboards,
+              openComments: summary.openComments,
+              updatedAt,
+              error: summary.error,
+              storageError: summary.storageError ?? null,
+              state,
+            });
+          }
         }
+        return { ws: row.id, name: row.name, project: row.project ?? null, status, olderCanvas: olderCanvas(root), keptCanvas: keptCanvas(row.id, root) };
+      } catch (error) {
+        return { ws: row.id, name: row.name, project: row.project ?? null, status: unreadableStatus(row.id, error) };
       }
-      return { ws: row.id, name: row.name, project: row.project ?? null, status, olderCanvas: olderCanvas(root), keptCanvas: keptCanvas(row.id, root) };
     }),
   );
   designs.sort((a, b) => b.updatedAt - a.updatedAt);

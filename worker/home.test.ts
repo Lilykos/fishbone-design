@@ -1,5 +1,5 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { cpSync, existsSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { makeRoot, workspaces } from '../tests/helpers.ts'
 import * as main from './index.ts'
@@ -39,6 +39,25 @@ test('dc.home says why a design cannot be read', async () => {
   assert.equal(home.designs.length, 1)
   assert.match(home.designs[0].error ?? '', /minimal\/design\.json is not valid JSON/)
   await worker.deactivate()
+})
+
+test('one workspace whose folder cannot be read shows its own error, and the other workspaces still list (#88)', async () => {
+  const a = makeRoot(['minimal'])
+  await initCanvas(a)
+  const broken = makeRoot(['minimal'])
+  await initCanvas(broken)
+  chmodSync(path.join(broken, 'fishbone-design'), 0o000)
+  try {
+    const { worker } = await boot({ wa: a, wb: broken })
+    const home = await worker.request('dc.home', {})
+    assert.deepEqual(home.designs.map((d) => `${d.ws}/${d.slug}`), ['wa/minimal'])
+    const status = home.workspaces.find((w) => w.ws === 'wb')!.status
+    assert.match(status.banner.text, /can't be read/)
+    assert.equal(status.counts.designs, 0)
+    await worker.deactivate()
+  } finally {
+    chmodSync(path.join(broken, 'fishbone-design'), 0o755)
+  }
 })
 
 test('dc.cover streams the first artboard in chunks', async () => {
