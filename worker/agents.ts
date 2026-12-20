@@ -18,12 +18,30 @@ import { isOwned, markOwned, ownedReady } from "./owned";
 
 export type Target = { kind: "one"; row: AgentRow } | { kind: "choose"; rows: AgentRow[] } | { kind: "none" };
 
-/** A recorded agent is `<agent>:<sessionId>`; Paseo recorded bare agent ids, which never match. */
+/** The agent kinds Orca's agent.resume takes (its host API). A record that names another kind is not used. */
+const AGENT_KINDS: ReadonlySet<string> = new Set([
+  "claude", "codebuddy", "codex", "qoder", "qoder-cn", "qwen-code", "gemini", "antigravity", "opencode", "opencode2", "pi", "mimo-code",
+  "droid", "grok", "devin", "omp", "prime-agent", "copilot", "cursor", "kimi", "muse", "zcode", "dsh", "jcode", "kiro", "hermes",
+]);
+
+/**
+ * A session id as the agents write them: letters, digits, dots, dashes and underscores (a UUID or a short name).
+ * The record is in a file the person may have edited, so anything else, such as shell text, is refused.
+ */
+const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+/**
+ * A recorded agent is `<agent>:<sessionId>`; Paseo recorded bare agent ids, which never match. A record
+ * that names an unknown agent or has a session id that isn't plain is treated as no record.
+ */
 export function parseRecorded(recorded: string | null): { agent: string; sessionId: string } | null {
   if (!recorded) return null;
   const at = recorded.indexOf(":");
-  if (at <= 0 || at === recorded.length - 1) return null;
-  return { agent: recorded.slice(0, at), sessionId: recorded.slice(at + 1) };
+  if (at <= 0) return null;
+  const agent = recorded.slice(0, at);
+  const sessionId = recorded.slice(at + 1);
+  if (!AGENT_KINDS.has(agent) || !SESSION_ID.test(sessionId)) return null;
+  return { agent, sessionId };
 }
 
 export function recordOf(row: AgentRow): string | null {
@@ -176,7 +194,12 @@ async function waitForAgent(host: HostCaller, workspaceId: string, terminalId: s
 
 /** Resumes a recorded session and waits until Orca lists it, idle, in that terminal. */
 async function resume(host: HostCaller, workspaceId: string, recorded: { agent: string; sessionId: string }): Promise<string> {
-  const { terminalId } = (await host.call("agent.resume", { workspaceId, ...recorded })) as { terminalId: string };
+  const { terminalId, started } = (await host.call("agent.resume", { workspaceId, ...recorded })) as { terminalId: string; started: boolean };
+  // Orca did not start this one: a terminal already runs the session (in another worktree, say). It is not ours to
+  // stop, and waiting for it to show a prompt here would only time out, so the send fails now.
+  if (!started) {
+    throw coded("action_failed", `[agent_elsewhere] The ${recorded.agent} session for this design is already running elsewhere in Orca. Send from its terminal there, or stop it there and send again.`);
+  }
   markOwned(terminalId, workspaceId);
   // Never type into the terminal unless Orca lists an agent there (plan focus item 5).
   if (!(await waitForAgent(host, workspaceId, terminalId))) {
@@ -323,7 +346,9 @@ export interface SendInput {
 /** Writes the request and types its pointer into the chosen, recorded, resumed or only agent. */
 export async function send(host: HostCaller, input: SendInput, now = Date.now()): Promise<{ terminalId: string; request: string }> {
   const rows = await listAgents(host, input.workspaceId);
-  const recorded = input.slug ? ((await store.readDesignAgents(input.root))[input.slug] ?? null) : null;
+  // A record that parseRecorded refuses is no record: it is never resumed, and the next agent that answers replaces it.
+  const stored = input.slug ? ((await store.readDesignAgents(input.root))[input.slug] ?? null) : null;
+  const recorded = parseRecorded(stored) ? stored : null;
   let terminalId = input.terminalId ?? null;
   let resumed = false;
   if (terminalId && !rows.some((row) => row.terminalId === terminalId && row.agent)) {
