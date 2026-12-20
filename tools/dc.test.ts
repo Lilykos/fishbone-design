@@ -337,6 +337,15 @@ test('T17: a file that cannot be read is a usage error that names it', () => {
   assert.match(r.out.error, /nope\.json/)
 })
 
+test('T16: validate does not flag a page that links tweaks.css before the canvas has written it, and flags a srcset address from the web', () => {
+  const root = makeRoot(['minimal'])
+  writePage(root, 'minimal', 'a.html', PAGE('<link rel="stylesheet" href="tweaks.css">', '<img srcset="https://cdn.example.com/a.png 1x, local.png 2x">'))
+  const r = dc(root, ['validate', 'minimal'])
+  assert.equal(r.code, 2, JSON.stringify(r.out))
+  assert.ok(problemsOf(r).some((problem) => /^minimal\/a\.html loads https:\/\/cdn\.example\.com\/a\.png from the web/.test(problem)), JSON.stringify(r.out))
+  assert.ok(!problemsOf(r).some((problem) => /tweaks\.css/.test(problem)), JSON.stringify(r.out))
+})
+
 test('T17: a JSON file with a byte-order mark, as Windows PowerShell writes it, is read', () => {
   const root = makeRoot([])
   writeFileSync(path.join(root, 'brief.json'), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(SPEC_T17))]))

@@ -10,7 +10,7 @@ import { z } from "../vendor/zod.js";
 import { artboardSchema, CLI_FILE, designKindSchema, DESIGN_DIR, isOneLine, isOpen, LEGACY_DESIGN_DIRS, MANIFEST_FILE, type Manifest, manifestSchema, slugSchema } from "../shared/design";
 import { formatComment, formatTweaks } from "../shared/prompts";
 import { megabytes } from "../shared/page-budget";
-import { tweaksListSchema } from "../shared/tweaks";
+import { TWEAKS_CSS, tweaksListSchema } from "../shared/tweaks";
 import { inlineHtml, MAX_ASSET_BYTES, PageBudgetError, readPageSource } from "../worker/inline";
 import { designDir, designRoot, PathError, resolveInside } from "../worker/paths";
 import * as store from "../worker/store";
@@ -116,6 +116,13 @@ function webLoads(html: string): string[] {
   const found: string[] = [];
   for (const tag of html.matchAll(/<(script|link|img|source|video|audio|track|iframe|embed|image|use|input)\b[^>]*>/gi)) {
     const text = tag[0];
+    // srcset lists "url 2x" candidates, so each address in it is looked at.
+    for (const set of text.matchAll(/\ssrcset\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
+      for (const candidate of (set[1] ?? set[2] ?? "").split(",")) {
+        const value = candidate.trim().split(/\s+/)[0] ?? "";
+        if (/^(?:https?:)?\/\//i.test(value)) found.push(value);
+      }
+    }
     if (/^<link\b/i.test(text) && !/\brel\s*=\s*["']?[^"'>]*\b(?:stylesheet|icon|preload|prefetch|modulepreload)\b/i.test(text)) continue;
     for (const attr of text.matchAll(/\s(?:src|poster|href|xlink:href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
       const value = (attr[1] ?? attr[2] ?? attr[3] ?? "").trim();
@@ -325,6 +332,8 @@ async function validate(root: string, args: string[]) {
         throw error;
       }
       for (const used of inlined.files) {
+        // tweaks.css is written when the user first moves a tweak; a page that links it before then is right to.
+        if (used === path.join(dir, TWEAKS_CSS)) continue;
         const reference = path.relative(dir, used);
         if (!existsSync(used)) problems.push(`${name} refers to ${reference}, which is missing`);
         else if (statSync(used).size > MAX_ASSET_BYTES) problems.push(`${name} refers to ${reference}, which is over ${megabytes(MAX_ASSET_BYTES)}, so the canvas can't show it`);

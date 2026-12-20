@@ -9895,6 +9895,12 @@ function webLoads(html) {
   const found = [];
   for (const tag of html.matchAll(/<(script|link|img|source|video|audio|track|iframe|embed|image|use|input)\b[^>]*>/gi)) {
     const text = tag[0];
+    for (const set of text.matchAll(/\ssrcset\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
+      for (const candidate of (set[1] ?? set[2] ?? "").split(",")) {
+        const value = candidate.trim().split(/\s+/)[0] ?? "";
+        if (/^(?:https?:)?\/\//i.test(value)) found.push(value);
+      }
+    }
     if (/^<link\b/i.test(text) && !/\brel\s*=\s*["']?[^"'>]*\b(?:stylesheet|icon|preload|prefetch|modulepreload)\b/i.test(text)) continue;
     for (const attr of text.matchAll(/\s(?:src|poster|href|xlink:href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
       const value = (attr[1] ?? attr[2] ?? attr[3] ?? "").trim();
@@ -10077,6 +10083,7 @@ async function validate(root, args) {
         throw error;
       }
       for (const used of inlined.files) {
+        if (used === path4.join(dir, TWEAKS_CSS)) continue;
         const reference = path4.relative(dir, used);
         if (!existsSync(used)) problems.push(`${name} refers to ${reference}, which is missing`);
         else if (statSync(used).size > MAX_ASSET_BYTES) problems.push(`${name} refers to ${reference}, which is over ${megabytes(MAX_ASSET_BYTES)}, so the canvas can't show it`);
