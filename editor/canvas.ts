@@ -209,6 +209,8 @@ interface Board {
   writing: Promise<void>;
   /** The user is typing in this page, so it must not reload. */
   editing: boolean;
+  /** A new version arrived while the user was typing; the page loads it when the typing ends. */
+  reloadWaiting: boolean;
   /** How many of this page's elements each listed tweak drives, once the page has said. */
   tweakCounts: Record<string, number> | null;
   /** The label's parts, drawn once and patched in place. */
@@ -226,6 +228,22 @@ interface Board {
   /** The page has not reported ready within STALL_MS. */
   stalled: boolean;
   stallTimer: ReturnType<typeof setTimeout> | null;
+  /** How many px the last resize from the page's height grew the board by (0 when it shrank). */
+  grownBy: number;
+  /** The page's height answered a growth with the same growth again (it sizes itself with vh): the board stops following it. */
+  followStopped: boolean;
+  /** When that growth was applied. */
+  grownAt: number;
+  /** What this load's page signs its messages with (see buildSrcdoc): a page that took the frame over does not have it. */
+  token: string;
+  /** How many times the frame has finished loading since the canvas set its page. */
+  loads: number;
+  /** The page of this load said its window finished loading. */
+  pageLoaded: boolean;
+  /** The frame no longer shows the design's page (it navigated by itself): nothing is sent to it, and the design is loaded again. */
+  left: boolean;
+  /** When the design was last loaded again because its page left, so a page that keeps leaving is not loaded forever. */
+  leftAt: number;
 }
 
 type UndoEntry =
@@ -645,6 +663,20 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   /** While the agent draws a new design: the designs there were before, so the new one can be shown. */
   let expectingNew: Set<string> | null = null;
   let spaceHeld = false;
+  /** The artboard whose page said Space is held; a page that is loaded again takes its Space with it, with no keyup. */
+  let spaceBoard: Board | null = null;
+  /** Space is held (here or in an artboard): a press and drag pans the canvas. Released with the key, or when the window loses focus. */
+  function holdSpace(held: boolean): void {
+    spaceHeld = held;
+    if (held) {
+      viewport.classList.add("dc-grab");
+      world.classList.add("dc-panning");
+      return;
+    }
+    if (mode === "hand") return;
+    viewport.classList.remove("dc-grab");
+    if (!drag) world.classList.remove("dc-panning");
+  }
   let banner: HTMLDivElement | null = null;
   let unreadable: HTMLDivElement | null = null;
   let empty: HTMLDivElement | null = null;
@@ -744,6 +776,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   function post(board: Board, message: RuntimeCommand): void {
+    // A frame that navigated by itself is not the design's page: it is sent nothing.
+    if (board.left) return;
     board.frame?.contentWindow?.postMessage({ mark: PROTOCOL_MARK, ...message }, "*");
   }
 
@@ -1266,6 +1300,51 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     board.wrap.classList.toggle("dc-loading", board.view.html !== null && !!board.frame && !board.ready && !board.stalled);
   }
 
+  /** A page that leaves again this soon after the design was loaded again for leaving is left as it is (a page that refreshes itself does this every time). */
+  const LEAVE_AGAIN_MS = 10_000;
+  /** A page that sizes itself by its frame answers a resize within this long; a growth by the same amount later is new content. */
+  const LOOP_MS = 2000;
+  /** The page's "loaded" message follows its frame's load; this long is allowed for it to arrive. */
+  const LOADED_AFTER_LOAD_MS = 1000;
+
+  /**
+   * The frame shows something other than the page the canvas set: a script, a meta refresh or a link took it elsewhere,
+   * or the page loaded itself again. Its messages stop counting, and the design is loaded again, unless this page left
+   * straight after the last time, when the board stays with its Reload button rather than looping.
+   */
+  function leftDesign(board: Board): void {
+    if (board.left) return;
+    board.left = true;
+    board.ready = false;
+    stopStall(board);
+    const now = Date.now();
+    if (board.leftAt && now - board.leftAt < LEAVE_AGAIN_MS) {
+      board.stalled = true;
+      markLoad(board);
+      boardLabel(board);
+      return;
+    }
+    board.leftAt = now;
+    void reloadBoard(board);
+  }
+
+  /**
+   * The canvas sets a page once, and that page's frame loads once, and its runtime says so ("loaded"). A second load is
+   * another document; so is a load that the runtime never answers (a page that navigated before it finished loading).
+   */
+  function frameLoaded(board: Board, frame: HTMLIFrameElement): void {
+    if (board.frame !== frame || board.left) return;
+    board.loads++;
+    if (board.loads > 1) {
+      leftDesign(board);
+      return;
+    }
+    const token = board.token;
+    setTimeout(() => {
+      if (board.frame === frame && board.token === token && !board.pageLoaded) leftDesign(board);
+    }, LOADED_AFTER_LOAD_MS);
+  }
+
   function stopStall(board: Board): void {
     if (board.stallTimer) clearTimeout(board.stallTimer);
     board.stallTimer = null;
@@ -1331,12 +1410,28 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       frame.title = board.view.title;
       frame.style.width = `${board.view.width}px`;
       if (board.placed) frame.style.height = `${board.placed.height}px`;
+      frame.addEventListener("load", () => frameLoaded(board, frame));
       board.frame = frame;
-      board.wrap.append(frame);
+    }
+    if (spaceBoard === board) {
+      spaceBoard = null;
+      holdSpace(false);
     }
     board.ready = false;
+    board.left = false;
+    board.loads = 0;
+    board.pageLoaded = false;
+    board.token = crypto.randomUUID().replace(/-/g, "");
+    // A new page is measured afresh: the height it reports is followed again.
+    board.grownBy = 0;
+    board.followStopped = false;
+    // A new page starts with no text being typed in it, so the editing flag set by the old page no longer holds.
+    board.editing = false;
+    board.reloadWaiting = false;
     board.loadStartedAt = Date.now();
-    board.frame.srcdoc = buildSrcdoc(board.view.html);
+    board.frame.srcdoc = buildSrcdoc(board.view.html, board.token);
+    // The frame joins the page after its document is set: a frame with no document yet reports a load of its own, empty one.
+    if (!board.frame.isConnected) board.wrap.append(board.frame);
     watchStall(board);
     markLoad(board);
   }
@@ -1462,6 +1557,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       selfVersion: null,
       writing: Promise.resolve(),
       editing: false,
+      reloadWaiting: false,
       tweakCounts: null,
       nodes,
       reloading: false,
@@ -1469,6 +1565,14 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       cropped: false,
       stalled: false,
       stallTimer: null,
+      grownBy: 0,
+      followStopped: false,
+      grownAt: 0,
+      token: "",
+      loads: 0,
+      pageLoaded: false,
+      left: false,
+      leftAt: 0,
     };
     label.addEventListener("pointerdown", (event) => {
       clearChanged(artboard.id);
@@ -1520,7 +1624,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       if (existing.frame) existing.frame.style.width = `${artboard.width}px`;
       if (existing.idle) existing.idle.style.width = `${artboard.width}px`;
       if (artboard.height) existing.height = artboard.height;
-      if (reload) loadFrame(existing);
+      // Every reload waits for the typing in this page: a reload would lose what is being typed.
+      if (reload) {
+        if (existing.editing) existing.reloadWaiting = true;
+        else loadFrame(existing);
+      }
       boardLabel(existing);
       if (resized || reload) queueLayout();
     }
@@ -1903,9 +2011,16 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   // ---- Popover -----------------------------------------------------------------------------
 
+  /** Removing the popover (or the part of it with focus) would drop focus to the page body, where no shortcut listens: the canvas takes it back. */
+  function focusAfterRemoving(hadFocus: boolean): void {
+    if (hadFocus && (!doc.activeElement || doc.activeElement === doc.body)) root.focus({ preventScroll: true });
+  }
+
   function closePopover(): void {
     if (!popover) return;
+    const hadFocus = popover.node.contains(doc.activeElement);
     popover.node.remove();
+    focusAfterRemoving(hadFocus);
     popover = null;
     selectedBoardId = null;
     broadcast({ type: "clear-selection" });
@@ -1914,7 +2029,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   function openPopover(state: Popover): void {
+    const hadFocus = !!popover && popover.node.contains(doc.activeElement);
     popover?.node.remove();
+    focusAfterRemoving(hadFocus);
     popover = { state, node: el("div", "dc-popover") };
     popover.node.dataset.testid = "design-canvas-popover";
     popover.node.addEventListener("pointerdown", (event) => event.stopPropagation());
@@ -2040,7 +2157,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   function renderPopover(): void {
     if (!popover) return;
     const { state, node } = popover;
+    const hadFocus = node.contains(doc.activeElement);
     node.innerHTML = "";
+    if (hadFocus) queueMicrotask(() => focusAfterRemoving(true));
     if (state.kind === "new") {
       const head = el("div", "dc-popover-head");
       const target = elementName(t, state.picked);
@@ -2486,6 +2605,29 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     );
   }
 
+  /**
+   * A new version waited while text was typed in this page. The typed text is written first, and the page then loads from
+   * what the file holds, so it shows the new version and the typing; loading the version that came would drop the typing
+   * from the screen while the file keeps it.
+   */
+  async function reloadAfterTyping(board: Board): Promise<void> {
+    const frame = board.frame;
+    const wrote = board.selfVersion;
+    await board.writing;
+    if (board.frame !== frame || !board.frame) return;
+    // Typing began again while the write was going: it waits for that typing too.
+    if (board.editing) {
+      board.reloadWaiting = true;
+      return;
+    }
+    if (board.selfVersion === wrote) {
+      loadFrame(board);
+      return;
+    }
+    board.selfVersion = null;
+    await loadDesign();
+  }
+
   /** Writes one text node's text, which the page shows already. */
   function writeText(board: Board, owner: string, target: TextTarget, from: string, to: string): Promise<boolean> {
     return writePage(
@@ -2530,9 +2672,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
   }
 
-  /** Writes now the moves still waiting, each to its own design (before another design is shown, or the canvas closes). */
-  function flushMoves(): void {
-    for (const key of [...pendingMoves.keys()]) void flush(key);
+  /**
+   * Writes now the moves still waiting, each to its own design (before another design is shown, or the canvas closes),
+   * and waits until every write to a page has landed: Undo and Redo start from what is in the file.
+   */
+  async function flushMoves(): Promise<void> {
+    await Promise.all([...pendingMoves.keys()].map((key) => flush(key)));
+    await Promise.all([...boards.values()].map((board) => board.writing));
   }
 
   async function applyEntry(owner: string, entry: UndoEntry, side: "before" | "after"): Promise<boolean> {
@@ -2546,7 +2692,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (entry.kind === "text") {
       const [from, to] = side === "before" ? [entry.after, entry.before] : [entry.before, entry.after];
       post(board, { type: "set-text", target: entry.target, text: to });
-      return writeText(board, owner, entry.target, from, to);
+      const written = await writeText(board, owner, entry.target, from, to);
+      // A refused change leaves the page showing text the file does not have: the board is loaded again from the design.
+      if (!written && slug === owner) void reloadBoard(board);
+      return written;
     }
     const position = entry[side];
     try {
@@ -2562,6 +2711,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   async function undo(): Promise<void> {
     const owner = slug;
     if (!owner) return;
+    await flushMoves();
     const list = history(owner);
     const entry = list.undo.pop();
     if (!entry) return;
@@ -2571,6 +2721,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   async function redo(): Promise<void> {
     const owner = slug;
     if (!owner) return;
+    await flushMoves();
     const list = history(owner);
     const entry = list.redo.pop();
     if (!entry) return;
@@ -4420,7 +4571,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   function onMessage(event: MessageEvent): void {
     const board = boardFor(event.source);
-    if (!board) return;
+    // Only the page the canvas set signs its messages with this load's token; a page that took the frame over cannot.
+    if (!board || board.left || (event.data as { token?: unknown } | null)?.token !== board.token) return;
     const parsed = fromRuntimeSchema.safeParse(event.data);
     if (!parsed.success) return;
     handle(board, parsed.data);
@@ -4428,8 +4580,18 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   function handle(board: Board, message: FromRuntime): void {
     switch (message.type) {
+      case "loaded":
+        board.pageLoaded = true;
+        break;
       case "ready":
+        // A page reports ready once. A second one is the page loading itself again, which the canvas did not ask for.
+        if (board.ready) {
+          leftDesign(board);
+          break;
+        }
         board.ready = true;
+        // The page reports what it does from here; an editing state from before it loaded is not its own.
+        board.editing = false;
         stopStall(board);
         markLoad(board);
         // A place in the batch is free: the next page in line starts.
@@ -4480,6 +4642,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       case "key":
         handleKey(message.key, message.meta, message.shift);
         break;
+      case "space":
+        spaceBoard = message.held ? board : null;
+        holdSpace(message.held);
+        break;
       case "moved":
       case "resized":
         if (mode === "move") queueMove(board, message.dcId, message.before, message.after);
@@ -4489,6 +4655,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         break;
       case "editing":
         board.editing = message.on;
+        // The typing is over: a new version that came meanwhile loads now.
+        if (!message.on && board.reloadWaiting) {
+          board.reloadWaiting = false;
+          void reloadAfterTyping(board);
+        }
         queueMounts();
         break;
       case "tweak-uses":
@@ -4530,7 +4701,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   function resize(board: Board, height: number): void {
-    if (board.view.height) return;
+    if (board.view.height || board.followStopped) return;
     const cropped = Math.ceil(height) > MAX_PAGE_HEIGHT;
     if (cropped !== board.cropped) {
       board.cropped = cropped;
@@ -4538,6 +4709,16 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
     const next = Math.min(MAX_PAGE_HEIGHT, Math.max(120, Math.ceil(height)));
     if (Math.abs(next - board.height) < 1) return;
+    // A page that sizes itself with vh grows by every resize it is given: the same growth answering our resize means the loop has started.
+    // The page answers within moments; a repeat of the same growth long after is the page's content changing, which is followed.
+    const grew = next - board.height;
+    const now = Date.now();
+    if (board.grownBy > 0 && grew === board.grownBy && now - board.grownAt < LOOP_MS) {
+      board.followStopped = true;
+      return;
+    }
+    board.grownBy = grew > 0 ? grew : 0;
+    board.grownAt = now;
     board.height = next;
     queueLayout();
   }
@@ -4610,20 +4791,14 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const control = event.target instanceof win!.HTMLElement && !!event.target.closest("button, a, summary");
     if (event.key === " " && control) return;
     if (event.key === " " && !event.repeat) {
-      spaceHeld = true;
-      viewport.classList.add("dc-grab");
-      world.classList.add("dc-panning");
+      holdSpace(true);
       event.preventDefault();
       return;
     }
     if (handleKey(event.key, event.metaKey || event.ctrlKey, event.shiftKey)) event.preventDefault();
   });
   root.addEventListener("keyup", (event) => {
-    if (event.key !== " ") return;
-    spaceHeld = false;
-    if (mode === "hand") return;
-    viewport.classList.remove("dc-grab");
-    if (!drag) world.classList.remove("dc-panning");
+    if (event.key === " ") holdSpace(false);
   });
 
   // A press anywhere else, or into an artboard (which takes focus), closes the design menu.
@@ -4641,6 +4816,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (sideOverlays() && !popover) userSide(null);
   }, true);
   win.addEventListener("blur", closeMenu);
+  // A Space held when the window loses focus never sees its keyup: the canvas would go on panning.
+  const releaseSpace = () => holdSpace(false);
+  win.addEventListener("blur", releaseSpace);
   // A slider dragged past its row keeps the outlines until it is let go.
   tweakList.addEventListener("mouseleave", () => {
     if (!tweakDragging) showTweak(null);
@@ -4919,6 +5097,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       win.removeEventListener("message", onMessage);
       doc.removeEventListener("pointerdown", closeMenuOutside, true);
       win.removeEventListener("blur", closeMenu);
+      win.removeEventListener("blur", releaseSpace);
       win.removeEventListener("pointerup", endTweakDrag);
       root.remove();
     },

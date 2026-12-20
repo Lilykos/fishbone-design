@@ -368,9 +368,13 @@ export function press(m: { dom: TestDom }, target: Element, key: string, init: R
 export function fromPage(m: Mounted, boardId: string, message: Record<string, unknown>): void {
   const frame = m.$(`[data-board="${boardId}"] iframe`) as HTMLIFrameElement | null
   if (!frame) throw new Error(`Board ${boardId} has no frame`)
-  m.dom.win.dispatchEvent(
-    new m.dom.win.MessageEvent('message', { data: { mark: 'design-canvas/1', ...message }, source: frame.contentWindow as never }),
-  )
+  // The runtime signs each message with the token the canvas put in the page it set.
+  const token = /var TOKEN = "([A-Za-z0-9]*)"/.exec(frame.srcdoc)?.[1] ?? ''
+  const send = (data: Record<string, unknown>) =>
+    m.dom.win.dispatchEvent(new m.dom.win.MessageEvent('message', { data: { mark: 'design-canvas/1', token, ...data }, source: frame.contentWindow as never }))
+  send(message)
+  // A page that is ready has loaded too: its window's load follows it.
+  if (message.type === 'ready') send({ type: 'loaded' })
 }
 
 /** Sets a text field's value and fires `input`, like typing. */

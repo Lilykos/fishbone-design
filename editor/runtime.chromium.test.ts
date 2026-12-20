@@ -6,7 +6,7 @@
 import { assert, test } from 'orca/testing'
 import { execFile } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
+import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -31,18 +31,51 @@ const PAGES = (url: (tag: string) => string): Array<[string, string]> => {
   ]
 }
 
+/** A local server that answers every request with an empty page (or `page`) and records the path asked for. */
+async function recordingServer(page = ''): Promise<{ server: Server; seen: string[]; port: number }> {
+  const seen: string[] = []
+  const server = createServer((req, res) => {
+    seen.push(req.url ?? '')
+    // Closing each connection lets Chrome exit when the page is done; a kept-alive socket holds it open until its watchdog.
+    res.writeHead(200, { 'content-type': page ? 'text/html' : 'text/plain', connection: 'close' }).end(page)
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  return { server, seen, port: (server.address() as AddressInfo).port }
+}
+
+/** Loads one HTML file in headless Chrome and waits for the page to settle, so every request it makes has been sent. */
+function loadInChrome(file: string, profile: string): Promise<void> {
+  return new Promise<void>((resolve, reject) =>
+    execFile(CHROME!, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, '--virtual-time-budget=3000', '--dump-dom', `file://${file}`], { timeout: 60_000 }, (error) =>
+      error ? reject(error) : resolve()),
+  )
+}
+
+/**
+ * Opens one HTML file in headless Chrome in real time (not the virtual time of `loadInChrome`, which does not wait for a
+ * server) until `done()` is true, then closes Chrome. For pages that navigate after they have loaded.
+ */
+async function runInChrome(file: string, profile: string, done: () => boolean): Promise<void> {
+  const chrome = execFile(CHROME!, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, `file://${file}`])
+  try {
+    for (let waited = 0; !done() && waited < 30_000; waited += 100) await new Promise((resolve) => setTimeout(resolve, 100))
+  } finally {
+    // Chrome writes its profile until it is gone, so the caller can remove the folder only after it has exited.
+    const exited = new Promise((resolve) => chrome.once('exit', resolve))
+    chrome.kill()
+    await exited
+  }
+}
+
+/** An iframe with the canvas's sandbox and the given document as its srcdoc. */
+const sandboxed = (doc: string) => `<iframe sandbox="allow-scripts" srcdoc="${doc.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></iframe>`
+
 test('N2: in Chrome, no artboard or preview loads from the network, whatever the page starts with', async () => {
   if (!CHROME) {
     console.log('skipped: no Chrome to load the documents in (set CHROME_PATH)')
     return
   }
-  const seen: string[] = []
-  const server = createServer((req, res) => {
-    seen.push(req.url ?? '')
-    res.writeHead(200, { 'content-type': 'text/plain' }).end('')
-  })
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const port = (server.address() as AddressInfo).port
+  const { server, seen, port } = await recordingServer()
   const dir = mkdtempSync(join(tmpdir(), 'dc-n2-'))
   try {
     const frames: string[] = []
@@ -53,14 +86,213 @@ test('N2: in Chrome, no artboard or preview loads from the network, whatever the
     frame(`<img src="http://127.0.0.1:${port}/control/img">`)
     const file = join(dir, 'frames.html')
     writeFileSync(file, `<!doctype html><html><body>${frames.join('')}</body></html>`)
-    await new Promise<void>((resolve, reject) =>
-      execFile(CHROME, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${join(dir, 'profile')}`, '--virtual-time-budget=3000', '--dump-dom', `file://${file}`], { timeout: 60_000 }, (error) =>
-        error ? reject(error) : resolve()),
-    )
+    await loadInChrome(file, join(dir, 'profile'))
     assert.ok(seen.includes('/control/img'), `the harness sees a request that is not blocked: ${JSON.stringify(seen)}`)
     assert.deepEqual(seen.filter((url) => !url.startsWith('/control/')), [], 'nothing from an artboard or a preview reached the network')
   } finally {
     server.close()
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('N3: in Chrome, a link or a form in an artboard does not take the frame to another page', async () => {
+  if (!CHROME) {
+    console.log('skipped: no Chrome to load the documents in (set CHROME_PATH)')
+    return
+  }
+  const { server, seen, port } = await recordingServer()
+  const dir = mkdtempSync(join(tmpdir(), 'dc-n3-'))
+  try {
+    const url = (tag: string) => `http://127.0.0.1:${port}/${tag}`
+    // One frame per action, each clicked or submitted by its own page's script as the frame loads (the runtime is in its head),
+    // so one frame's navigation cannot hide another's.
+    const frames = [
+      sandboxed(buildSrcdoc(`<a id="out" href="${url('external-link')}">out</a><script>document.getElementById('out').click()</script>`)),
+      sandboxed(buildSrcdoc(`<form action="${url('external-form')}"><button>send</button></form><script>document.forms[0].requestSubmit()</script>`)),
+      sandboxed(buildSrcdoc(`<svg width="40" height="20"><a id="out" xlink:href="${url('external-svg')}" xmlns:xlink="http://www.w3.org/1999/xlink"><rect width="40" height="20"/></a></svg><script>document.getElementById('out').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))</script>`)),
+      // The control: the same link with no runtime must take its frame to the server, so the harness sees a navigation that gets through.
+      sandboxed(`<a href="${url('control-link')}">out</a><script>document.querySelector('a').click()</script>`),
+    ]
+    const file = join(dir, 'links.html')
+    writeFileSync(file, `<!doctype html><html><body>${frames.join('')}</body></html>`)
+    await loadInChrome(file, join(dir, 'profile'))
+    assert.ok(seen.includes('/control-link'), `the control link reaches the server: ${JSON.stringify(seen)}`)
+    assert.deepEqual(seen.filter((path) => !path.startsWith('/control-')), [], 'the artboard\'s link and form went nowhere')
+  } finally {
+    server.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('N4: in Chrome, a meta refresh in an artboard goes nowhere; a page that navigates by script is told apart by its load and its token', async () => {
+  if (!CHROME) {
+    console.log('skipped: no Chrome to load the documents in (set CHROME_PATH)')
+    return
+  }
+  // The page a frame is taken to: it posts the key message for Undo, as a page that is not the design's would.
+  const stranger = `<script>parent.postMessage({ mark: 'design-canvas/1', type: 'key', key: 'z', meta: true, shift: false }, '*')</script>`
+  const { server, seen, port } = await recordingServer(stranger)
+  const dir = mkdtempSync(join(tmpdir(), 'dc-n4-'))
+  try {
+    const url = (tag: string) => `http://127.0.0.1:${port}/${tag}`
+    const token = 'tok123'
+    const pages = [
+      // Each of these is a refresh that would take the frame away: at once, after a wait, and added by script once the page has loaded.
+      buildSrcdoc(`<meta http-equiv="refresh" content="0;url=${url('meta-now')}"><p>a</p>`, token),
+      buildSrcdoc(`<meta http-equiv="refresh" content="1;url=${url('meta-later')}"><p>b</p>`, token),
+      buildSrcdoc(`<p>c</p><script>setTimeout(function () { document.head.append(Object.assign(document.createElement('meta'), { httpEquiv: 'refresh', content: '0;url=${url('meta-added')}' })) }, 300)</script>`, token),
+      // A script cannot be stopped: the canvas has to see it. At once, before the page has loaded; and after.
+      buildSrcdoc(`<script>location.href = ${JSON.stringify(url('script-now'))}</script>`, token),
+      buildSrcdoc(`<p>e</p><script>setTimeout(function () { location.href = ${JSON.stringify(url('script-later'))} }, 300)</script>`, token),
+      // The control: the same refresh with no runtime must reach the server.
+      `<meta http-equiv="refresh" content="0;url=${url('control-meta')}">`,
+    ]
+    // What the canvas sees of each frame: its loads, the messages that carry the token, and the ones that do not.
+    const outer = `<!doctype html><html><body><script>
+      var docs = ${JSON.stringify(pages).replace(/</g, '\\u003c')}, token = ${JSON.stringify(token)}, frames = [];
+      var seen = docs.map(function () { return { loads: 0, ready: 0, loaded: 0, foreign: 0 } });
+      addEventListener('message', function (e) {
+        var i = frames.findIndex(function (f) { return f.contentWindow === e.source });
+        if (i < 0 || !e.data || e.data.mark !== 'design-canvas/1') return;
+        if (e.data.token !== token) seen[i].foreign++;
+        else if (e.data.type === 'ready') seen[i].ready++;
+        else if (e.data.type === 'loaded') seen[i].loaded++;
+      });
+      docs.forEach(function (doc, i) {
+        var f = document.createElement('iframe');
+        f.setAttribute('sandbox', 'allow-scripts');
+        f.addEventListener('load', function () { seen[i].loads++ });
+        f.srcdoc = doc;
+        frames.push(f);
+        document.body.append(f);
+      });
+      setTimeout(function () { fetch(${JSON.stringify(url('result?'))} + encodeURIComponent(JSON.stringify(seen)), { mode: 'no-cors' }) }, 3500);
+    </script></body></html>`
+    const file = join(dir, 'navigation.html')
+    writeFileSync(file, outer)
+    await runInChrome(file, join(dir, 'profile'), () => seen.some((path) => path.startsWith('/result?')))
+    const hit = seen.find((path) => path.startsWith('/result?'))
+    assert.ok(hit, `the page reported: ${JSON.stringify(seen)}`)
+    const result = JSON.parse(decodeURIComponent(hit.slice('/result?'.length))) as Array<{ loads: number; ready: number; loaded: number; foreign: number }>
+    assert.ok(seen.includes('/control-meta'), `the control refresh reaches the server: ${JSON.stringify(seen)}`)
+    assert.deepEqual(seen.filter((path) => path.startsWith('/meta-')), [], 'no meta refresh in an artboard went anywhere, however it came or how long it waited')
+    for (const i of [0, 1, 2]) assert.deepEqual(result[i], { loads: 1, ready: 1, loaded: 1, foreign: 0 }, `artboard ${i} stayed on its own page, loaded once`)
+    // The canvas sees a navigation as a second load, or a load the page's own "loaded" does not answer; and the other page's message has no token.
+    assert.deepEqual(result[3], { loads: 1, ready: 0, loaded: 0, foreign: 1 }, 'a page that navigates before it has loaded: a load with no "ready" and no "loaded", and a message without the token')
+    assert.deepEqual(result[4], { loads: 2, ready: 1, loaded: 1, foreign: 1 }, 'a page that navigates later: a second load, and a message without the token')
+  } finally {
+    server.close()
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  }
+})
+
+test('N5: in Chrome, a page shorter than its frame reports its own height, and a page that fills the frame reports more than it', async () => {
+  if (!CHROME) {
+    console.log('skipped: no Chrome to load the documents in (set CHROME_PATH)')
+    return
+  }
+  const { server, seen, port } = await recordingServer()
+  const dir = mkdtempSync(join(tmpdir(), 'dc-n5-'))
+  try {
+    const token = 'tok456'
+    const pages = [
+      // 40 + 600 + 24 of body padding is 664, and the last paragraph's own margin is inside the 600.
+      buildSrcdoc(`<body style="margin:0;padding:40px 0 24px"><div style="height:600px">content</div></body>`, token),
+      // A body that is as tall as its frame, with a footer under it: the page is taller than the frame.
+      buildSrcdoc(`<body style="margin:0"><div style="min-height:100vh">screen</div><footer style="height:100px">footer</footer></body>`, token),
+      // The ordinary page with default margins.
+      buildSrcdoc(`<body><h1>Title</h1><p>Text</p></body>`, token),
+    ]
+    const outer = `<!doctype html><html><body><script>
+      var docs = ${JSON.stringify(pages).replace(/</g, '\\u003c')}, token = ${JSON.stringify(token)}, frames = [], heights = [];
+      addEventListener('message', function (e) {
+        var i = frames.findIndex(function (f) { return f.contentWindow === e.source });
+        if (i >= 0 && e.data && e.data.token === token && (e.data.type === 'ready' || e.data.type === 'size')) heights[i] = e.data.height;
+      });
+      docs.forEach(function (doc) {
+        var f = document.createElement('iframe');
+        f.setAttribute('sandbox', 'allow-scripts');
+        // On top of one another, so that every frame is in view: a frame out of view is not laid out, and reports nothing.
+        f.style.cssText = 'position:absolute;left:0;top:0;width:600px;height:900px;border:0';
+        f.srcdoc = doc;
+        frames.push(f);
+        document.body.append(f);
+      });
+      // A page reports its height once it has been laid out, which a slow run does later: report when all three have, or at the end.
+      function report() { fetch(${JSON.stringify(`http://127.0.0.1:${port}/result?`)} + encodeURIComponent(JSON.stringify(heights)), { mode: 'no-cors' }) }
+      var poll = setInterval(function () { if (heights.length === 3 && heights.every(function (h) { return h > 100 })) { clearInterval(poll); setTimeout(report, 300) } }, 100);
+      setTimeout(report, 12000);
+    </script></body></html>`
+    const file = join(dir, 'heights.html')
+    writeFileSync(file, outer)
+    await runInChrome(file, join(dir, 'profile'), () => seen.some((path) => path.startsWith('/result?')))
+    const hit = seen.find((path) => path.startsWith('/result?'))
+    assert.ok(hit, `the page reported: ${JSON.stringify(seen)}`)
+    const heights = JSON.parse(decodeURIComponent(hit.slice('/result?'.length))) as number[]
+    assert.equal(heights[0], 664, 'a page in a taller frame is as tall as its content and its body padding, not as the frame (900)')
+    assert.ok(heights[1]! > 900, `a page that fills the frame and has a footer is taller than the frame: ${heights[1]}`)
+    assert.ok(heights[2]! < 200, `a short page with the default margins is far shorter than the frame: ${heights[2]}`)
+  } finally {
+    server.close()
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  }
+})
+
+test('N6: in Chrome, a Space held in an artboard turns a drag on an element into a pan of the canvas, and moves nothing', async () => {
+  if (!CHROME) {
+    console.log('skipped: no Chrome to load the documents in (set CHROME_PATH)')
+    return
+  }
+  const { server, seen, port } = await recordingServer()
+  const dir = mkdtempSync(join(tmpdir(), 'dc-n6-'))
+  try {
+    const token = 'tok789'
+    // The page does what a person does once the Move tool is on: presses on the named element and drags it, with or without Space held.
+    const drag = (withSpace: boolean) => buildSrcdoc(`<div data-dc-id="box" style="position:absolute;left:20px;top:20px;width:100px;height:60px;background:#ccc">box</div><script>
+      addEventListener('message', function (e) {
+        if (!e.data || e.data.type !== 'mode' || e.data.mode !== 'move') return;
+        setTimeout(function () {
+          var box = document.querySelector('[data-dc-id=box]');
+          if (${withSpace}) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+          var at = function (type, x) { return new PointerEvent(type, { pointerId: 1, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: 40, bubbles: true, cancelable: true }) };
+          box.dispatchEvent(at('pointerdown', 50));
+          box.dispatchEvent(at('pointermove', 70));
+          box.dispatchEvent(at('pointermove', 90));
+          box.dispatchEvent(at('pointerup', 90));
+        }, 100);
+      });
+    </script>`, token)
+    const pages = [drag(true), drag(false)]
+    const outer = `<!doctype html><html><body><script>
+      var docs = ${JSON.stringify(pages).replace(/</g, '\\u003c')}, token = ${JSON.stringify(token)}, frames = [];
+      var seen = docs.map(function () { return { wheel: 0, moved: 0, space: 0 } });
+      addEventListener('message', function (e) {
+        var i = frames.findIndex(function (f) { return f.contentWindow === e.source });
+        if (i >= 0 && e.data && e.data.token === token && e.data.type in seen[i]) seen[i][e.data.type]++;
+      });
+      docs.forEach(function (doc) {
+        var f = document.createElement('iframe');
+        f.setAttribute('sandbox', 'allow-scripts');
+        f.style.cssText = 'width:300px;height:200px;border:0';
+        f.addEventListener('load', function () { f.contentWindow.postMessage({ mark: 'design-canvas/1', type: 'mode', mode: 'move' }, '*') });
+        f.srcdoc = doc;
+        frames.push(f);
+        document.body.append(f);
+      });
+      setTimeout(function () { fetch(${JSON.stringify(`http://127.0.0.1:${port}/result?`)} + encodeURIComponent(JSON.stringify(seen)), { mode: 'no-cors' }) }, 2000);
+    </script></body></html>`
+    const file = join(dir, 'space.html')
+    writeFileSync(file, outer)
+    await runInChrome(file, join(dir, 'profile'), () => seen.some((path) => path.startsWith('/result?')))
+    const hit = seen.find((path) => path.startsWith('/result?'))
+    assert.ok(hit, `the page reported: ${JSON.stringify(seen)}`)
+    const [held, plain] = JSON.parse(decodeURIComponent(hit.slice('/result?'.length))) as Array<{ wheel: number; moved: number; space: number }>
+    assert.ok(plain!.moved >= 1, `the control drag moves the element: ${JSON.stringify(plain)}`)
+    assert.equal(held!.moved, 0, 'a drag with Space held writes no move')
+    assert.ok(held!.wheel >= 1, `and it pans the canvas: ${JSON.stringify(held)}`)
+    assert.equal(held!.space, 1, 'the canvas is told the Space is held')
+  } finally {
+    server.close()
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   }
 })

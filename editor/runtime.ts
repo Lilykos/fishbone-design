@@ -19,6 +19,9 @@ export const RUNTIME_SOURCE = String.raw`(function () {
   ${FAN_OUT_PINS_SRC}
   "use strict";
   var MARK = ${JSON.stringify(PROTOCOL_MARK)};
+  // Told by the canvas for each load (see buildSrcdoc): every message carries it, so the canvas can tell this page from
+  // another one that took its frame, which does not have it.
+  var TOKEN = "";
   var COMMENT_CURSOR = ${JSON.stringify(COMMENT_CURSOR)};
   var mode = "preview";
   var pins = [];
@@ -38,6 +41,9 @@ export const RUNTIME_SOURCE = String.raw`(function () {
   // The Move tool's selection and the drag in progress
   var selected = null;
   var drag = null;
+  // Space is held here (the canvas pans while it is): a drag then pans the canvas, and moves nothing
+  var spaceHeld = false;
+  var panDrag = null;
   // The text being edited: { span, before, target }
   var editing = null;
   var frameQueued = false;
@@ -58,16 +64,34 @@ export const RUNTIME_SOURCE = String.raw`(function () {
   var pinsKnown = null;
   var pinScale = 0;
   var PX = /^-?\d+(?:\.\d+)?px$/;
+  // A link to a sibling page: the canvas opens that page for the person (see the click handler).
+  var SIBLING_PAGE = /^(?:\.\/)?([A-Za-z0-9][A-Za-z0-9._-]*\.html)(?:[?#].*)?$/;
 
   function post(message) {
     message.mark = MARK;
+    message.token = TOKEN;
     try { window.parent.postMessage(message, "*"); } catch (e) {}
   }
 
   function pageHeight() {
     var d = document.documentElement;
     var b = document.body;
-    return Math.max(d ? d.scrollHeight : 0, b ? b.scrollHeight : 0, d ? d.offsetHeight : 0);
+    var full = Math.max(d ? d.scrollHeight : 0, b ? b.scrollHeight : 0, d ? d.offsetHeight : 0);
+    // The root is never shorter than the frame it is shown in, so a page that fits would report the frame's height.
+    // When the page fits, its own height is the bottom of what it draws.
+    if (!window.innerHeight || full > window.innerHeight || !b) return full;
+    // Space the body keeps below its last element is part of the page too.
+    var bottom = 0;
+    var all = b.getElementsByTagName("*");
+    for (var i = 0; i < all.length; i++) {
+      var r = all[i].getBoundingClientRect();
+      if (r.bottom > bottom) bottom = r.bottom;
+    }
+    var style = window.getComputedStyle(b);
+    bottom += (parseFloat(style.paddingBottom) || 0) + (parseFloat(style.marginBottom) || 0) + window.scrollY;
+    // A root that is shorter than the frame is as tall as its content (and its margins): that is the page's height too.
+    var root = d && d.offsetHeight < window.innerHeight ? d.offsetHeight : 0;
+    return Math.ceil(Math.max(bottom, root));
   }
 
   function reportSize() {
@@ -362,8 +386,9 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     if (done.span.parentNode) done.span.parentNode.replaceChild(node, done.span);
     var selection = window.getSelection();
     if (selection) selection.removeAllRanges();
-    post({ type: "editing", on: false });
+    // The text first: the canvas starts writing it before it hears the typing is over, so it can wait for the write.
     if (commit && text !== done.before) post({ type: "text-edited", target: done.target, before: done.before, after: text });
+    post({ type: "editing", on: false });
     schedule();
   }
 
@@ -994,6 +1019,13 @@ export const RUNTIME_SOURCE = String.raw`(function () {
 
   // Move: press selects the named element under the pointer, dragging moves it.
   window.addEventListener("pointerdown", function (event) {
+    // Space held: the press pans the canvas, so the page gets no press and no element moves.
+    if (spaceHeld && event.button === 0 && !isOurs(event.target)) {
+      event.preventDefault();
+      event.stopPropagation();
+      panDrag = { x: event.clientX, y: event.clientY };
+      return;
+    }
     if (mode !== "move" || event.button !== 0 || isOurs(event.target)) return;
     if (inEditor(event.target)) return;
     endEdit(true);
@@ -1020,6 +1052,13 @@ export const RUNTIME_SOURCE = String.raw`(function () {
   }, true);
 
   window.addEventListener("pointermove", function (event) {
+    if (panDrag) {
+      var pan = { x: event.clientX - panDrag.x, y: event.clientY - panDrag.y };
+      panDrag = { x: event.clientX, y: event.clientY };
+      // The canvas pans by a wheel: the content moves with the pointer, so the wheel moves the other way.
+      if (pan.x || pan.y) post({ type: "wheel", deltaX: -pan.x, deltaY: -pan.y, zoom: false, x: event.clientX, y: event.clientY });
+      return;
+    }
     if (!drag) return;
     var dx = event.clientX - drag.x, dy = event.clientY - drag.y;
     if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
@@ -1050,6 +1089,15 @@ export const RUNTIME_SOURCE = String.raw`(function () {
   }
   window.addEventListener("pointerup", endDrag, true);
   window.addEventListener("pointercancel", endDrag, true);
+  window.addEventListener("pointerup", function () { panDrag = null; }, true);
+  window.addEventListener("pointercancel", function () { panDrag = null; }, true);
+  // The canvas holds the same state: a Space that is let go, or lost with the window, must not leave the canvas panning.
+  function setSpace(held) {
+    if (spaceHeld === held) return;
+    spaceHeld = held;
+    post({ type: "space", held: held });
+  }
+  window.addEventListener("blur", function () { panDrag = null; setSpace(false); });
 
   document.addEventListener("click", function (event) {
     if (isOurs(event.target)) return;
@@ -1068,14 +1116,29 @@ export const RUNTIME_SOURCE = String.raw`(function () {
       postPick(el);
       return;
     }
-    var link = event.target && event.target.closest ? event.target.closest("a[href]") : null;
+    var link = event.target && event.target.closest ? event.target.closest("a[href],area[href]") : null;
     if (!link) return;
     var href = link.getAttribute("href") || "";
-    var match = /^(?:\.\/)?([A-Za-z0-9][A-Za-z0-9._-]*\.html)(?:[?#].*)?$/.exec(href);
+    var match = SIBLING_PAGE.exec(href);
     if (match) {
       event.preventDefault();
       post({ type: "navigate", file: match[1] });
     }
+  }, true);
+
+  // Every other link is cancelled, whatever its target: a link to another site or another path would take the frame
+  // away from the design, and the board would go on showing the other page. The same-page fragments are left alone.
+  window.addEventListener("click", function (event) {
+    // An SVG link may carry its address as xlink:href, which a browser follows just the same.
+    var link = event.target && event.target.closest ? event.target.closest("a[*|href],area[href]") : null;
+    if (!link) return;
+    var href = link.getAttribute("href") || link.getAttributeNS("http://www.w3.org/1999/xlink", "href") || "";
+    if (href.charAt(0) === "#" || SIBLING_PAGE.test(href)) return;
+    event.preventDefault();
+  }, true);
+  // A form submit would load a page in place of the design too (the design's policy refuses the request as well).
+  window.addEventListener("submit", function (event) {
+    event.preventDefault();
   }, true);
 
   window.addEventListener("wheel", function (event) {
@@ -1084,6 +1147,10 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     event.preventDefault();
     post({ type: "wheel", deltaX: event.deltaX, deltaY: event.deltaY, zoom: zoom, x: event.clientX, y: event.clientY });
   }, { passive: false });
+
+  window.addEventListener("keyup", function (event) {
+    if (event.key === " ") setSpace(false);
+  }, true);
 
   window.addEventListener("keydown", function (event) {
     var meta = event.metaKey || event.ctrlKey;
@@ -1095,6 +1162,13 @@ export const RUNTIME_SOURCE = String.raw`(function () {
         event.preventDefault();
         endEdit(key === "Enter");
       }
+      return;
+    }
+    // Space on a focused button or link activates it, and in a field it is typed; elsewhere it holds the pan.
+    var control = event.target && event.target.closest ? event.target.closest("button, a, summary") : null;
+    if (key === " " && !control && !editable(event.target)) {
+      event.preventDefault();
+      setSpace(true);
       return;
     }
     if (editable(event.target) && mode === "preview") return;
@@ -1149,7 +1223,24 @@ export const RUNTIME_SOURCE = String.raw`(function () {
         schedule();
       }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
     }
-    window.addEventListener("load", function () { reportTweakUses(); schedule(); });
+    window.addEventListener("load", function () { post({ type: "loaded" }); reportTweakUses(); schedule(); });
+    // A meta refresh would take the frame to another page with no click and no script. Stopping the window once the
+    // page has loaded cancels the refresh that is waiting (one added later is stopped as it appears).
+    function stopRefresh() {
+      if (document.readyState === "complete" && document.querySelector('meta[http-equiv="refresh" i]')) {
+        try { window.stop(); } catch (e) {}
+      }
+    }
+    window.addEventListener("load", stopRefresh);
+    if (window.MutationObserver) new MutationObserver(function (records) {
+      if (document.readyState !== "complete") return;
+      for (var r = 0; r < records.length; r++) {
+        for (var n = 0; n < records[r].addedNodes.length; n++) {
+          var added = records[r].addedNodes[n];
+          if (added.nodeType === 1 && (added.localName === "meta" || added.querySelector("meta"))) { stopRefresh(); return; }
+        }
+      }
+    }).observe(document.documentElement, { childList: true, subtree: true });
     setInterval(schedule, 1000);
     lastHeight = pageHeight();
     post({ type: "ready", height: lastHeight });
@@ -1205,9 +1296,11 @@ function inShell(html: string, trusted: string): string {
   return `<!DOCTYPE html><html><head>${trusted}${page}`;
 }
 
-/** The artboard document: the CSP first, then the runtime, then the design's own page. */
-export function buildSrcdoc(html: string): string {
-  return inShell(html, `<meta http-equiv="Content-Security-Policy" content="${DESIGN_CSP}"><script>${escapeScript(RUNTIME_SOURCE)}</script>`);
+/** The artboard document: the CSP first, then the runtime (which signs its messages with `token`), then the design's own page. */
+export function buildSrcdoc(html: string, token = ""): string {
+  // The token is letters and digits only, so it cannot end the script or the string.
+  const runtime = RUNTIME_SOURCE.replace('var TOKEN = "";', `var TOKEN = "${token.replace(/[^A-Za-z0-9]/g, "")}";`);
+  return inShell(html, `<meta http-equiv="Content-Security-Policy" content="${DESIGN_CSP}"><script>${escapeScript(runtime)}</script>`);
 }
 
 /** A preview of an artboard for the panel: no runtime, no script, and no scrolling. Load it in an iframe with an empty sandbox. */

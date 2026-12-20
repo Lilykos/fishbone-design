@@ -977,9 +977,8 @@ test('a phone at 100% on a wide editor keeps text editing; at fit zoom on 19 boa
   const c = await mount({ artboards: phones(19) })
   await c.settle(100)
   await loadAll(c)
+  // The page has reported ready once (a second ready would be the page loading itself again), so the zoom it is sent is the one each change sends.
   const got = spyZoom(c, 'p3')
-  fromPage(c, 'p3', { type: 'ready', height: 600 })
-  assert.equal(got.at(-1)!.open, true, 'a thumbnail opens')
   press(c, c.root, '1')
   await c.settle(100)
   assert.equal(got.at(-1)!.open, false, 'at 100% the board is tall, so a double-click edits text')
