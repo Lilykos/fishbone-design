@@ -1154,7 +1154,8 @@ export const RUNTIME_SOURCE = String.raw`(function () {
 
   // The key by its place on a US layout, as the canvas reads it: the tool keys work on a Greek or Cyrillic keyboard.
   function layoutKey(event) {
-    if (event.key.length !== 1 || event.key.charCodeAt(0) < 128) return event.key;
+    // Option on a Mac (and AltGr) types a different character on purpose, which is not the tool key.
+    if (event.altKey || event.key.length !== 1 || event.key.charCodeAt(0) < 128) return event.key;
     var letter = /^Key([A-Z])$/.exec(event.code || "");
     if (letter) return event.shiftKey ? letter[1] : letter[1].toLowerCase();
     var digit = /^Digit([0-9])$/.exec(event.code || "");

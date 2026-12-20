@@ -1905,6 +1905,8 @@ test('T28: the tool keys follow the key in the same place on a Greek or Cyrillic
   assert.equal(c.root.dataset.mode, 'comment', 'C on a Cyrillic layout is es, and C still picks Comment')
   press(c, c.root, 'μ', { code: 'KeyV' })
   assert.equal(c.root.dataset.mode, 'move', 'V on a Greek layout is mu, and V still picks Move')
+  press(c, c.root, 'ç', { code: 'KeyC', altKey: true })
+  assert.equal(c.root.dataset.mode, 'move', 'Option+C types a c with a cedilla and picks no tool')
 })
 
 test('T28: a move and a tweak made just before the tab closes are written at once, not after their quiet time', async () => {

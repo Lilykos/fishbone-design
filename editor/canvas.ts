@@ -365,7 +365,8 @@ function elementName(t: Translate, element: { tag: string; text?: string }): str
  * the key typed there is ν, but the key in the V place is still V. Latin keys are taken as typed.
  */
 function layoutKey(event: KeyboardEvent): string {
-  if (event.key.length !== 1 || event.key.charCodeAt(0) < 128) return event.key;
+  // Option on a Mac (and AltGr) types a different character on purpose (Option+C is ç), which is not the tool key.
+  if (event.altKey || event.key.length !== 1 || event.key.charCodeAt(0) < 128) return event.key;
   const letter = /^Key([A-Z])$/.exec(event.code)?.[1];
   if (letter) return event.shiftKey ? letter : letter.toLowerCase();
   const digit = /^Digit([0-9])$/.exec(event.code)?.[1];
