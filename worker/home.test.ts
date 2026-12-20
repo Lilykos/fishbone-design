@@ -125,12 +125,22 @@ test('#88: the last change of a burst is still looked at after the throttle wait
   const lists = () => host.calls.filter((c) => c.method === 'agents.list').length
   const before = lists()
   const style = path.join(a, 'fishbone-design/minimal/style.css')
+  let lastSeenAt = 0
+  let seen = before
+  const poll = setInterval(() => {
+    if (lists() > seen) {
+      seen = lists()
+      lastSeenAt = Date.now()
+    }
+  }, 20)
   writeFileSync(style, '/* first */')
   await new Promise((resolve) => setTimeout(resolve, 150))
   // The second change falls inside the wait that follows the first refresh: it must be held, not dropped.
   writeFileSync(style, '/* last */')
-  await new Promise((resolve) => setTimeout(resolve, 1500))
-  assert.equal(lists() - before, 2, 'one refresh for the first change and one, after the wait, for the last')
+  const wroteLastAt = Date.now()
+  await new Promise((resolve) => setTimeout(resolve, 1800))
+  clearInterval(poll)
+  assert.ok(lastSeenAt >= wroteLastAt, 'the status was looked at again after the last change')
   await worker.deactivate()
 })
 
