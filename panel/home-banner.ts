@@ -139,29 +139,42 @@ function tiles(host: HTMLElement | null, first: { label: string; value: string }
   return node;
 }
 
-/** The card's buttons, after the checklist: Watch on canvas, then Stop when the worker can stop the agent (busy while Stop is pending). When a Stop failed, the reason follows as an alert. */
-function liveFooter(input: BannerInput, actions: BannerActions, slug: string): HTMLElement[] {
-  const acts = el("div", "acts");
-  acts.append(button(t("panelWatch"), "eye", () => actions.open(slug)));
-  const { status } = input;
-  if (status.canStop) {
-    const pending = input.stop?.pending === true;
-    const stop = button(pending ? t("panelStopping") : t("panelStop"), "stop", () => actions.stop());
+/** Watch on canvas, then Stop when the worker can stop the agent (busy while Stop is pending). The buttons are updated in place, not made again, so a button with focus keeps it while the status changes. */
+function paintButtons(acts: HTMLElement, input: BannerInput, actions: BannerActions, slug: string): void {
+  if (!acts.firstElementChild) acts.append(button(t("panelWatch"), "eye", () => actions.open(slug)));
+  let stop = acts.querySelector<HTMLButtonElement>(".stop");
+  if (!input.status.canStop) {
+    stop?.remove();
+    return;
+  }
+  if (!stop) {
+    stop = button(t("panelStop"), "stop", () => actions.stop());
     stop.classList.add("stop");
-    if (pending) {
-      stop.setAttribute("aria-disabled", "true");
-      stop.classList.add("busy");
-    }
     acts.append(stop);
   }
-  const nodes: HTMLElement[] = [acts];
-  if (status.canStop && input.stop?.failed && !input.stop.pending) {
-    const { elsewhere } = input.stop;
-    const failed = el("p", "stopfail", elsewhere === undefined ? t("panelStopFailed") : elsewhere ? t("panelStopFailedAt", { workspace: elsewhere }) : t("panelStopFailedElsewhere"));
-    failed.setAttribute("role", "alert");
-    nodes.push(failed);
-  }
-  return nodes;
+  const pending = input.stop?.pending === true;
+  const label = pending ? t("panelStopping") : t("panelStop");
+  if (stop.lastChild!.textContent !== label) stop.lastChild!.textContent = label;
+  stop.classList.toggle("busy", pending);
+  if (pending) stop.setAttribute("aria-disabled", "true");
+  else stop.removeAttribute("aria-disabled");
+}
+
+/** When a Stop failed, the reason as an alert; it follows the buttons. */
+function stopFailure(input: BannerInput): HTMLElement | null {
+  if (!input.status.canStop || !input.stop?.failed || input.stop.pending) return null;
+  const { elsewhere } = input.stop;
+  const failed = el("p", "stopfail", elsewhere === undefined ? t("panelStopFailed") : elsewhere ? t("panelStopFailedAt", { workspace: elsewhere }) : t("panelStopFailedElsewhere"));
+  failed.setAttribute("role", "alert");
+  return failed;
+}
+
+/** The card's buttons and its Stop failure, for a new card. */
+function liveFooter(input: BannerInput, actions: BannerActions, slug: string): HTMLElement[] {
+  const acts = el("div", "acts");
+  paintButtons(acts, input, actions, slug);
+  const failed = stopFailure(input);
+  return failed ? [acts, failed] : [acts];
 }
 
 /** The Working card shell: the title row with the agent, then a body of `children`. */
@@ -225,10 +238,11 @@ export function renderBanner(host: HTMLElement, input: BannerInput, actions: Ban
       tiles(kept.querySelector<HTMLElement>(".tiles"), first, started);
       bar(kept.querySelector<HTMLElement>(".bar"), drawing.artboards, barLabel);
       checklist(kept.querySelector<HTMLElement>(".tl"), status.ws, drawing.slug, updatedAt, drawing.artboards);
-      // The buttons and the Stop message change on their own (pending, failed), so they are made again; they hold no frame.
-      kept.querySelector(".acts")!.remove();
+      // The buttons change on their own (pending, failed): they are updated in place, so a focused button keeps its focus, and only the Stop failure is made again.
+      paintButtons(kept.querySelector<HTMLElement>(".acts")!, input, actions, drawing.slug);
       kept.querySelector(".stopfail")?.remove();
-      kept.querySelector(".wk")!.append(...liveFooter(input, actions, drawing.slug));
+      const failed = stopFailure(input);
+      if (failed) kept.querySelector(".wk")!.append(failed);
       const callout = answer ? answerCallout(keptAnswer, answer.text, answer) : null;
       if (callout !== keptAnswer) keptAnswer?.remove();
       if (callout && callout !== keptAnswer) host.append(callout);

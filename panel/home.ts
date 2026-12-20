@@ -416,8 +416,9 @@ function render(): void {
   const who = settings.defaultAgent === "ask" ? t("panelYourAgent") : agentLabel(settings.defaultAgent);
   helloBody.textContent = t("panelHelloBody", { agent: who });
   stepTwo.textContent = t("panelStep2Title", { agent: who });
-  // One composer card, in whichever screen shows it.
-  (composing ? composeScreen : firstRun).append(composerCard);
+  // One composer card, in whichever screen shows it. It moves only when its screen changes: appending it again on every paint takes it out of the page, and a focused brief box loses focus.
+  const composerScreen = composing ? composeScreen : firstRun;
+  if (composerCard.parentElement !== composerScreen) composerScreen.append(composerCard);
   cancel.hidden = !composing;
   firstRun.hidden = composing || !empty;
   composeScreen.hidden = !composing;
