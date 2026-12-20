@@ -95,6 +95,14 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
   const exports = new Transfers<{ fileName: string }>({ ttlMs: CACHE_TTL_MS, maxSize: EXPORT_TRANSFER_CHARS, now: deps.now }, { fileName: "" });
   const uploads = new UploadBuffer();
   const unwatch = new Map<string, () => void>();
+  // A removed workspace's panel watch is stopped and forgotten, so no watcher is kept for a workspace that is gone.
+  const removed = orca.events.on("workspace.removed", (event) => {
+    for (const id of [event.workspaceListId, event.workspaceId]) {
+      if (!id) continue;
+      unwatch.get(id)?.();
+      unwatch.delete(id);
+    }
+  });
   const inbox = createInbox(orca, host, deps);
 
   function handle<S extends z.ZodType, R>(name: string, schema: S, fn: (input: z.infer<S>, root: string, signal?: AbortSignal) => Promise<R>): void {
@@ -352,6 +360,7 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
   registerHome(orca, handle as never, inbox, deps.cli);
 
   return () => {
+    removed.dispose();
     inbox.stop();
     for (const stop of unwatch.values()) stop();
     unwatch.clear();

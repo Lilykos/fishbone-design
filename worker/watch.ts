@@ -1,9 +1,13 @@
 // Watches a workspace's design/ folder and reports changed paths in debounced bursts. Editors
 // write through temporary dotfiles and fs.watch reports one save more than once, so dot segments
 // are ignored and a burst becomes one call.
-import { existsSync, watch, type FSWatcher } from "node:fs";
+import { statSync, watch, type FSWatcher } from "node:fs";
 import path from "node:path";
+import { DESIGN_DIR, LEGACY_DESIGN_DIRS } from "../shared/design";
 import { designRoot } from "./paths";
+
+/** The names the canvas folder has had: a rename to or from one of them moves the watch. */
+const CANVAS_NAMES: ReadonlySet<string> = new Set([DESIGN_DIR, ...LEGACY_DESIGN_DIRS]);
 
 export const DEBOUNCE_MS = 150;
 /**
@@ -26,11 +30,21 @@ function hidden(rel: string): boolean {
   return rel.split(/[\\/]/).some((segment) => segment.startsWith("."));
 }
 
+/** The folder's path and identity, so a folder made again under the same name is noticed; "" when there is none. */
+function identityOf(folder: string): string {
+  try {
+    return `${folder}\0${statSync(folder).ino}`;
+  } catch {
+    return "";
+  }
+}
+
 function open(root: string, emit: (paths: string[]) => void): () => void {
-  let design = designRoot(root);
   let pending = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let designWatcher: FSWatcher | null = null;
+  /** The folder designWatcher is on (its identity), so a rename or a new folder under the name moves the watch. */
+  let watched = "";
   let rootWatcher: FSWatcher | null = null;
 
   const flush = () => {
@@ -58,31 +72,42 @@ function open(root: string, emit: (paths: string[]) => void): () => void {
   // Every fs.watch call and error is contained: a workspace folder can disappear (a deleted
   // worktree), and an exception thrown from a watcher callback would take the whole worker down.
   let closed = false;
-  const watchDesign = () => {
+  /**
+   * Watches the canvas folder designRoot names now, if there is one. Open canvas renames an older design/ or
+   * orcanvas/ to fishbone-design/, and a watch left on the old path goes silent without an error, so this is
+   * run whenever the workspace root shows a canvas name changing.
+   */
+  const follow = () => {
+    if (closed) return;
+    const folder = designRoot(root);
+    const identity = identityOf(folder);
+    if (designWatcher && identity === watched) return;
+    designWatcher?.close();
+    designWatcher = null;
+    watched = identity;
+    if (!identity) return;
+    let current: FSWatcher;
     try {
-      designWatcher = watch(design, { recursive: true }, (_event, name) => note(String(name ?? "")));
+      current = watch(folder, { recursive: true }, (_event, name) => note(String(name ?? "")));
     } catch {
-      designWatcher = null;
-      watchRoot();
+      watched = "";
       return;
     }
-    catchUp();
-    designWatcher.on("error", () => {
-      designWatcher?.close();
-      designWatcher = null;
-      if (!closed) watchRoot();
+    designWatcher = current;
+    current.on("error", () => {
+      current.close();
+      if (designWatcher === current) {
+        designWatcher = null;
+        watched = "";
+      }
     });
+    catchUp();
   };
-  // Until design/ exists, watch the workspace root for it to appear.
-  const watchRoot = () => {
-    if (closed) return;
+  // The workspace root is watched for the canvas folder's names, so a rename, or a folder made or removed, moves the watch.
+  const watchRootFolder = () => {
     try {
       rootWatcher = watch(root, (_event, name) => {
-        design = designRoot(root);
-        if (String(name) !== path.basename(design) || !existsSync(design)) return;
-        rootWatcher?.close();
-        rootWatcher = null;
-        watchDesign();
+        if (!name || CANVAS_NAMES.has(String(name))) follow();
       });
     } catch {
       // The workspace folder is gone: nothing left to watch.
@@ -94,8 +119,8 @@ function open(root: string, emit: (paths: string[]) => void): () => void {
       rootWatcher = null;
     });
   };
-  if (existsSync(design)) watchDesign();
-  else watchRoot();
+  follow();
+  watchRootFolder();
   return () => {
     closed = true;
     if (timer) clearTimeout(timer);
