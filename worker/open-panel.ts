@@ -8,10 +8,15 @@ export type Run = (command: string, args: string[]) => Promise<string>;
 /** Windows' orca is a .cmd file, which Node starts only through a shell (it refuses to start one directly). */
 export const needsShell = (command: string): boolean => /\.(cmd|bat)$/i.test(command);
 
+/** What cmd.exe would read as more than a plain word inside quotes: a quote, %variable%, ^, !, line ends and the joining characters. */
+export const unsafeInShell = (word: string): boolean => /["%^!&|<>\r\n\0]/.test(word);
+
 const runProgram: Run = (command, args) =>
   new Promise((resolve, reject) => {
     const shell = needsShell(command);
-    // Through a shell the words are joined with spaces, so each one is quoted. They are plain words here: a plugin key and options.
+    // Through a shell the words are joined with spaces, so each one is quoted, and one that quoting cannot make safe (a folder
+    // name with a % or a quote in it) is refused rather than run. The caller then tries the next place.
+    if (shell && [command, ...args].some(unsafeInShell)) return reject(new Error("Not safe to pass through a shell."));
     const words = shell ? [`"${command}"`, ...args.map((arg) => `"${arg}"`)] : null;
     const file = words ? words[0]! : command;
     execFile(file, words ? words.slice(1) : args, { timeout: 10_000, shell }, (error, stdout) => (error ? reject(error) : resolve(stdout)));

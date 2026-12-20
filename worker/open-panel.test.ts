@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { needsShell, openPanel, pluginKey } from './open-panel.ts'
+import { needsShell, openPanel, pluginKey, unsafeInShell } from './open-panel.ts'
 
 test("the plugin key comes from Orca's install folder, else it's a development folder", () => {
   assert.equal(pluginKey(`/Users/j/Library/Application Support/orca/plugins/lilykos.fishbone-design/${'a'.repeat(64)}`), 'lilykos.fishbone-design')
@@ -38,4 +38,9 @@ test("Orca's Windows command is a .cmd file, so it alone is started through a sh
   assert.equal(needsShell('C:\\tools\\orca.BAT'), true)
   assert.equal(needsShell('orca'), false)
   assert.equal(needsShell('/Applications/Orca.app/Contents/Resources/bin/orca'), false)
+})
+
+test("a word cmd.exe would act on is never put on a shell line", () => {
+  for (const word of ['a"b', '%PATH%', 'a&calc', 'a^b', 'a|b', 'a>b', 'a\nb', 'a!b']) assert.equal(unsafeInShell(word), true, word)
+  for (const word of ['local.fishbone-design', 'C:/Users/me/App Data/Local/Programs/Orca/resources/bin/orca.cmd', '--json']) assert.equal(unsafeInShell(word), false, word)
 })
