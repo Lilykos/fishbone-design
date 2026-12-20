@@ -120,7 +120,8 @@ test('N4: in Chrome, an artboard reports the height of its page, not the frame i
     const short = buildSrcdoc('<body style="margin:0"><div style="height:700px"></div></body>')
     const tall = buildSrcdoc('<body style="margin:0"><div style="height:1300px"></div></body>')
     const file = join(dir, 'heights.html')
-    writeFileSync(file, `<!doctype html><html><body><script>addEventListener('message',function(e){var f=[].find.call(document.querySelectorAll('iframe'),function(x){return x.contentWindow===e.source});if(f&&e.data&&(e.data.type==='ready'||e.data.type==='size'))document.body.append(' '+f.dataset.name+':'+e.data.height)})</script>${outer('short', short)}${outer('tall', tall)}</body></html>`)
+    // Each frame is resized once after it has laid out: the runtime measures again on the window's resize, as it does when the canvas resizes a frame.
+    writeFileSync(file, `<!doctype html><html><body><script>addEventListener('message',function(e){var f=[].find.call(document.querySelectorAll('iframe'),function(x){return x.contentWindow===e.source});if(f&&e.data&&(e.data.type==='ready'||e.data.type==='size'))document.body.append(' '+f.dataset.name+':'+e.data.height)});setTimeout(function(){document.querySelectorAll('iframe').forEach(function(f){f.style.height='901px'})},300)</script>${outer('short', short)}${outer('tall', tall)}</body></html>`)
     const out = await new Promise<string>((resolve, reject) =>
       execFile(CHROME!, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${join(dir, 'profile')}`, '--virtual-time-budget=8000', '--dump-dom', `file://${file}`], { timeout: 60_000 }, (error, stdout) =>
         error ? reject(error) : resolve(stdout)),

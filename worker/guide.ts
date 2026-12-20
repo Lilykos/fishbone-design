@@ -68,6 +68,7 @@ drop the prefix and use \`node .canvas/dc.mjs\` instead. Each prints JSON and ex
 - \`id\` uses lowercase letters, digits and dashes; \`file\` is an .html file in the same folder.
 - \`width\` is the artboard width in CSS pixels. Presets: ${sizes}.
 - \`height\` fixes a screen height; leave it out to show the whole page.
+- An artboard without a \`height\` takes the page's own height, so do not size the page with \`vh\` (\`min-height: 100vh\`) there: a page that fills the screen it is drawn in grows with the artboard. Use a \`height\` on the artboard, or a fixed px height on the page.
 - Artboards with the same \`group\` are variants of one screen and sit side by side.
 
 ## Writing pages
