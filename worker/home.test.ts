@@ -116,6 +116,24 @@ test('#88: a burst of file changes in a watched workspace refreshes its status a
   await worker.deactivate()
 })
 
+test('#88: the last change of a burst is still looked at after the throttle wait, so the panel ends on the final state', async () => {
+  const a = makeRoot(['minimal'])
+  await initCanvas(a)
+  const { host, worker } = await boot({ wa: a }, null)
+  await worker.request('dc.watch', { ws: 'wa' })
+  await new Promise((resolve) => setTimeout(resolve, 900))
+  const lists = () => host.calls.filter((c) => c.method === 'agents.list').length
+  const before = lists()
+  const style = path.join(a, 'fishbone-design/minimal/style.css')
+  writeFileSync(style, '/* first */')
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  // The second change falls inside the wait that follows the first refresh: it must be held, not dropped.
+  writeFileSync(style, '/* last */')
+  await new Promise((resolve) => setTimeout(resolve, 1500))
+  assert.equal(lists() - before, 2, 'one refresh for the first change and one, after the wait, for the last')
+  await worker.deactivate()
+})
+
 test('the worker says it is ready when it starts, and names its run in dc.home and dc.ping, so an open panel can tell it restarted', async () => {
   const a = makeRoot(['minimal'])
   await initCanvas(a)
