@@ -1,5 +1,6 @@
 // A browser render of the real panel (panel/home.ts) over a fake `orca`, for looking at it at a width, theme and state
 // (scripts/render-panel.mjs bundles this and screenshots it in headless Chrome). Not shipped.
+import { desktop, mobile, pricing, tablet } from "./quiet-leaf-pages";
 import type { DesignState, HomeDesign, WorkspaceStatus } from "../shared/protocol";
 
 // Orca 1.4.287's default light theme, and the owner's coloured dark theme (see panel/contrast.test.ts).
@@ -21,16 +22,8 @@ for (const [name, value] of Object.entries({
 if (theme === "dark" || theme === "glass") document.documentElement.classList.add("dark");
 document.documentElement.style.background = p.bg;
 
-// The Quiet Leaf pages: flat shapes in the mockups' colours, drawn as the artboards' own pages (the panel's thumbnails and
-// the drawing checklist draw them as they are, without their scripts).
-const box = (l: number, tp: number, w: number, h: number, c: string, r = 0) => `<i style="position:absolute;left:${l}%;top:${tp}%;width:${w}%;height:${h}%;background:${c};border-radius:${r}px"></i>`;
-const page = (body: string, bg = "#f3ede1") => `<!doctype html><html><head></head><body style="margin:0;background:${bg};height:100vh;position:relative;overflow:hidden">${body}</body></html>`;
-const GREEN = "#2f4a37", INK = "#2b2b26";
-const desktop = page(box(5, 5, 12, 3, GREEN, 1) + box(76, 4, 18, 5, GREEN, 3) + box(6, 16, 42, 6, INK, 1) + box(6, 24, 34, 6, INK, 1) + box(6, 33, 38, 2, "#8a857a", 1) + box(6, 40, 14, 5, GREEN, 3) + box(60, 12, 30, 30, "#9fbf9a", 999) + box(0, 52, 100, 26, GREEN) + box(8, 60, 26, 3, "#f3ede1", 1) + box(10, 84, 80, 8, "#fbf8f1", 3));
-const pricing = page(box(30, 6, 40, 6, INK, 1) + box(36, 15, 28, 2, "#8a857a", 1) + box(8, 26, 26, 54, "#fbf8f1", 3) + box(37, 22, 26, 62, GREEN, 3) + box(66, 26, 26, 54, "#fbf8f1", 3));
-const tablet = page(box(6, 2, 20, 2, GREEN, 1) + box(8, 8, 60, 3, INK, 1) + box(8, 13, 48, 3, INK, 1) + box(8, 40, 84, 7, "#fbf8f1", 3) + box(0, 63, 100, 14, GREEN) + box(8, 82, 84, 6, GREEN, 3));
-const mobile = page(box(8, 4, 60, 4, INK, 1) + box(8, 14, 84, 14, "#9fbf9a", 6) + box(8, 40, 84, 9, "#fbf8f1", 3) + box(0, 70, 100, 18, GREEN));
-
+// The Quiet Leaf pages, drawn as the artboards' own pages (the panel's thumbnails and the drawing checklist draw them as they are,
+// without their scripts).
 // Each design's first artboard, as the panel's thumbnail draws it, and every artboard of the drawing design by id.
 const covers: Record<string, { html: string; width: number }> = {
   "quiet-leaf": { html: desktop, width: 1280 },
