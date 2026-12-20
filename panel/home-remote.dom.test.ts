@@ -33,4 +33,12 @@ test('a workspace on another host is listed as remote, and choosing it says desi
   assert.equal(home.$('.remotenote')!.hidden, true)
   assert.equal(home.$('.new')!.hidden, false)
   assert.equal(shown().length, 1, 'the local designs come back')
+  // A zip dropped on the panel while the remote workspace is chosen is not sent to the worker: the panel says why.
+  picker.value = 'r1'
+  fire(home, picker, 'change')
+  const drop = new home.dom.win.Event('drop', { bubbles: true }) as any
+  drop.dataTransfer = { files: [{ name: 'design.zip' }], types: ['Files'] }
+  home.dom.document.body.dispatchEvent(drop)
+  assert.equal(home.$('.error')!.textContent, "Designs on remote workspaces aren't supported yet.")
+  assert.equal(home.requests.filter((r) => r.name.startsWith('dc.import')).length, 0, 'nothing is sent to the worker')
 })

@@ -421,6 +421,7 @@ function render(): void {
   remoteNote.hidden = !remote;
   newButton.hidden = remote;
   if (remote) {
+    newButton.setAttribute("aria-pressed", "false");
     for (const node of [bannerHost, list.node, firstRun, composeScreen]) node.hidden = true;
     paintHeadline(headline, null);
     return;
@@ -640,6 +641,11 @@ document.body.addEventListener("drop", (event) => {
   document.body.classList.remove("drop");
   const dropped = Array.from(event.dataTransfer?.files ?? []);
   if (dropped.length === 0) return;
+  // The worker refuses an import into a workspace on another host; say so here, where the composer that would show it is hidden.
+  if (remoteChosen()) {
+    notice.textContent = t("panelRemoteUnsupported");
+    return;
+  }
   const file = dropped.find((f) => /\.zip$/i.test(f.name)) ?? null;
   if (file) void composer.importZip(file);
   else composer.fail(t("dropZipOnly"));
