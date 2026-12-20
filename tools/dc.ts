@@ -51,6 +51,12 @@ function findRoot(from: string): string {
   }
 }
 
+/** Windows PowerShell 5.1 writes files and pipes with a byte-order mark, or as UTF-16; neither is valid JSON as it stands. */
+function decode(bytes: Buffer): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return bytes.subarray(2).toString("utf16le");
+  return bytes.toString("utf8").replace(/^\uFEFF/, "");
+}
+
 /** Read on stdin at most once a command: a second `-` would read nothing. */
 let stdinRead = false;
 
@@ -58,7 +64,7 @@ let stdinRead = false;
  * An argument's text: the argument itself, the contents of `@file`, or stdin for `-`. Quoting JSON on the command
  * line loses its inner quotes in cmd.exe and PowerShell 5.1, so a file or a pipe is the way round that.
  */
-async function textArg(arg: string | undefined, what: string): Promise<string> {
+async function textArg(arg: string | undefined, what: string, literalIfMissing = false): Promise<string> {
   if (!arg) throw usage(`Missing ${what}. Pass it as text, as @file, or pipe it to - .`);
   if (arg === "-") {
     if (stdinRead) throw usage(`${what}: - reads stdin, which a command reads once`);
@@ -66,12 +72,14 @@ async function textArg(arg: string | undefined, what: string): Promise<string> {
     if (process.stdin.isTTY) throw usage(`${what}: nothing is piped to -. Pipe it in, or pass @file instead.`);
     const chunks: Buffer[] = [];
     for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
-    return Buffer.concat(chunks).toString("utf8");
+    return decode(Buffer.concat(chunks));
   }
   if (arg.startsWith("@")) {
     try {
-      return await readFile(arg.slice(1), "utf8");
+      return decode(await readFile(arg.slice(1)));
     } catch (error) {
+      // A note may begin with an @ that is no file ("@media rules fixed"); only a missing file reads as text.
+      if (literalIfMissing && (error as NodeJS.ErrnoException).code === "ENOENT") return arg;
       throw usage(`${what}: can't read ${arg.slice(1)} (${(error as NodeJS.ErrnoException).code ?? (error as Error).message})`);
     }
   }
@@ -241,7 +249,7 @@ async function resolve(root: string, args: string[]) {
   for (let i = 0; i < pairs.length; i += 2) {
     const ref = pairs[i]!;
     // A note may come from @file or stdin (-), trimmed of the line break a file or pipe ends with.
-    const note = (await textArg(pairs[i + 1], `the note for ${ref}`)).trim();
+    const note = (await textArg(pairs[i + 1], `the note for ${ref}`, true)).trim();
     resolutions.push({ comment: /^\d+$/.test(ref) ? Number(ref) : ref, note });
   }
   const result = await store.resolveComments(root, slug, resolutions, Date.now());

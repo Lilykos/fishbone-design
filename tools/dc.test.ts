@@ -336,3 +336,20 @@ test('T17: a file that cannot be read is a usage error that names it', () => {
   assert.equal(r.code, 1, JSON.stringify(r.out))
   assert.match(r.out.error, /nope\.json/)
 })
+
+test('T17: a JSON file with a byte-order mark, as Windows PowerShell writes it, is read', () => {
+  const root = makeRoot([])
+  writeFileSync(path.join(root, 'brief.json'), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(SPEC_T17))]))
+  assert.equal(dc(root, ['create', 'demo', '@brief.json']).code, 0)
+  writeFileSync(path.join(root, 'utf16.json'), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(JSON.stringify({ ...SPEC_T17, title: 'Two' }), 'utf16le')]))
+  assert.equal(dc(root, ['create', 'two', '@utf16.json']).code, 0)
+})
+
+test('T17: a note that starts with @ but names no file is the note itself', () => {
+  const root = makeRoot(['minimal'])
+  commentFixture(root)
+  const r = dc(root, ['resolve', 'minimal', '1', '@media rules fixed'])
+  assert.equal(r.code, 0, JSON.stringify(r.out))
+  const c = JSON.parse(readFileSync(path.join(root, 'fishbone-design/minimal/comments.json'), 'utf8')).comments[0]
+  assert.equal(c.resolution, '@media rules fixed')
+})

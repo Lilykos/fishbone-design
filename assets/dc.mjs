@@ -9849,8 +9849,12 @@ function findRoot(from) {
     if (path4.dirname(dir) === dir) return path4.resolve(from);
   }
 }
+function decode(bytes) {
+  if (bytes[0] === 255 && bytes[1] === 254) return bytes.subarray(2).toString("utf16le");
+  return bytes.toString("utf8").replace(/^\uFEFF/, "");
+}
 var stdinRead = false;
-async function textArg(arg, what) {
+async function textArg(arg, what, literalIfMissing = false) {
   if (!arg) throw usage(`Missing ${what}. Pass it as text, as @file, or pipe it to - .`);
   if (arg === "-") {
     if (stdinRead) throw usage(`${what}: - reads stdin, which a command reads once`);
@@ -9858,12 +9862,13 @@ async function textArg(arg, what) {
     if (process.stdin.isTTY) throw usage(`${what}: nothing is piped to -. Pipe it in, or pass @file instead.`);
     const chunks = [];
     for await (const chunk of process.stdin) chunks.push(chunk);
-    return Buffer.concat(chunks).toString("utf8");
+    return decode(Buffer.concat(chunks));
   }
   if (arg.startsWith("@")) {
     try {
-      return await readFile4(arg.slice(1), "utf8");
+      return decode(await readFile4(arg.slice(1)));
     } catch (error) {
+      if (literalIfMissing && error.code === "ENOENT") return arg;
       throw usage(`${what}: can't read ${arg.slice(1)} (${error.code ?? error.message})`);
     }
   }
@@ -10002,7 +10007,7 @@ async function resolve(root, args) {
   const resolutions = [];
   for (let i = 0; i < pairs.length; i += 2) {
     const ref = pairs[i];
-    const note = (await textArg(pairs[i + 1], `the note for ${ref}`)).trim();
+    const note = (await textArg(pairs[i + 1], `the note for ${ref}`, true)).trim();
     resolutions.push({ comment: /^\d+$/.test(ref) ? Number(ref) : ref, note });
   }
   const result = await resolveComments(root, slug, resolutions, Date.now());
