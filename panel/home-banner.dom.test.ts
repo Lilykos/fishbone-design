@@ -19,6 +19,8 @@ const banner = (home: Home) => home.$('.bannerhost .card')
 const kind = (node: Element) => [...node.classList].filter((name) => name !== 'enter').join(' ')
 const review: Banner = { kind: 'review', tone: 'needs', text: 'Claude revised Pricing page and resolved 2 of your comments.', short: '1 to review', slug: 'pricing', round: 2 }
 const agent = (state: 'working' | 'done', since: number) => ({ state, agent: 'claude', name: 'Claude', terminalId: 'term-1', since })
+// Elements are compared with === and a plain message: assert.equal on two happy-dom elements walks their whole window to print a failure, and the test file never finishes.
+const same = (actual: unknown, expected: unknown, message: string) => assert.ok(actual === expected, message)
 const button = (home: Home, text: string) => home.$$('.bannerhost button, .callout button').find((b) => b.textContent!.trim() === text) as HTMLButtonElement | undefined
 const headline = (home: Home) => [home.$('.headline .hl-pill')!.textContent, home.$('.headline .hl-rest')?.textContent ?? '']
 const needsRows = (home: Home) => home.$$('section[aria-label="Needs you"] .design')
@@ -357,7 +359,7 @@ test('a status update does not take the composer card out and put it back, so th
   await home.changed()
   observer.disconnect()
   assert.equal(removed.includes(card as never), false, 'the composer card is not removed by a redraw')
-  assert.equal(home.$('.composercard'), card)
+  same(home.$('.composercard'), card, 'and it is the same card')
 })
 
 test('a status update keeps the Watch and Stop buttons as the same elements, so a focused Stop keeps focus', async () => {
@@ -368,11 +370,11 @@ test('a status update keeps the Watch and Stop buttons as the same elements, so 
   const stop = button(home, 'Stop')!
   const watch = button(home, 'Watch on canvas')!
   await home.pushStatus(drawingStatus(home, true))
-  assert.equal(button(home, 'Stop'), stop, 'the same Stop button, not a new one')
-  assert.equal(button(home, 'Watch on canvas'), watch, 'the same Watch button')
+  same(button(home, 'Stop'), stop, 'the same Stop button, not a new one')
+  same(button(home, 'Watch on canvas'), watch, 'the same Watch button')
   stop.click()
-  assert.equal(button(home, 'Stopping…'), stop, 'pressing Stop changes the same button in place')
+  same(button(home, 'Stopping…'), stop, 'pressing Stop changes the same button in place')
   assert.equal(stop.getAttribute('aria-disabled'), 'true')
   await home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('done', Date.now()), banner: review }))
-  assert.equal(button(home, 'Stopping…'), undefined)
+  same(button(home, 'Stopping…'), undefined, 'a finished run has no Stopping button left')
 })
