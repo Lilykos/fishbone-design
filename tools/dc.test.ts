@@ -140,6 +140,8 @@ test('a zip import whose shared file is assets/dc.mjs does not replace the insta
   const before = readFileSync(installed)
   const zip = writeZip([
     { name: 'minimal/design.json', data: Buffer.from(readFileSync('tests/fixtures/minimal/design.json')), mtime: Date.now() },
+    // The page uses the planted file, so the import brings it along (an unused shared file is left out).
+    { name: 'minimal/a.html', data: Buffer.from('<!doctype html><script src="../assets/dc.mjs"></script>'), mtime: Date.now() },
     { name: 'assets/dc.mjs', data: Buffer.from(PLANTED), mtime: Date.now() },
   ])
   await importDesign(root, zip)

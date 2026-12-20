@@ -798,9 +798,33 @@ function safeSegments(name: string): string[] | null {
 const RESERVED = new Set([TRASH_DIR, CANVAS_FILE, README_FILE]);
 
 /**
+ * The shared files (paths relative to design/) that a staged design's pages refer to, directly or through
+ * the stylesheets and scripts they use. The staged copy holds the shared files too, so they are followed.
+ * A page that cannot be read, or is too big to draw, refers to nothing; it is not drawn anyway.
+ */
+async function sharedFilesUsed(staging: string, slug: string, pages: readonly string[]): Promise<Set<string>> {
+  const realStaging = await realpath(staging);
+  const folder = path.join(realStaging, slug);
+  const used = new Set<string>();
+  for (const page of pages) {
+    try {
+      const file = await resolveInside(realStaging, folder, page);
+      const { files } = await inlineHtml(await readPageSource(file), file, realStaging, { collect: true });
+      for (const found of files) {
+        const relative = path.relative(realStaging, found);
+        if (!relative.startsWith("..") && !path.isAbsolute(relative)) used.add(relative.split(path.sep).join("/"));
+      }
+    } catch {
+      // Left out: the page is not drawn, so nothing it refers to is needed.
+    }
+  }
+  return used;
+}
+
+/**
  * Unpacks a design exported by `exportDesign` (or a zip of a design folder) into this workspace's
- * design/. A taken name gets a -2, -3… suffix. Shared files the workspace lacks are added; ones it
- * has with other contents are kept and reported.
+ * design/. A taken name gets a -2, -3… suffix. Shared files the pages use, which the workspace lacks, are
+ * added; ones it has with other contents are kept and reported. Shared files never go into a design folder.
  */
 export async function importDesign(root: string, zip: Buffer, cli?: string): Promise<ImportResult> {
   let archive;
@@ -837,7 +861,7 @@ export async function importDesign(root: string, zip: Buffer, cli?: string): Pro
     if (inner[0] === from) {
       if (!inner.slice(1).some((segment) => segment.startsWith("."))) own.push({ rel: inner.slice(1), data: entry.data });
     }
-    else if (inner.length >= 2 && !RESERVED.has(inner[0]!) && !inner[0]!.startsWith(".")) shared.push({ rel: inner, data: entry.data });
+    else if (inner.length >= 2 && !RESERVED.has(inner[0]!) && !inner.some((segment) => segment.startsWith("."))) shared.push({ rel: inner, data: entry.data });
   }
 
   const base = designRoot(root);
@@ -855,43 +879,61 @@ export async function importDesign(root: string, zip: Buffer, cli?: string): Pro
     const title = suffix ? copyTitle(manifest.data.title, suffix) : manifest.data.title;
     const retitled = suffix ? Buffer.from(`${JSON.stringify({ ...json, title }, null, 2)}\n`, "utf8") : null;
 
-    // Shared files first: one that would land outside design/ stops the import before the design appears.
-    const kept: string[] = [];
+    // A shared file never goes into a design folder (one already on disk, one the zip brings a design.json for, or the
+    // design being imported): it would add files to a design the zip does not own.
+    const designFolders = new Set(shared.filter((file) => file.rel.length === 2 && file.rel[1] === MANIFEST_FILE).map((file) => file.rel[0]!));
+    const candidates: { rel: string[]; data: Buffer }[] = [];
     for (const file of shared) {
-      const target = path.join(base, ...file.rel);
-      const name = file.rel.join("/");
-      let info;
-      try {
-        info = await lstat(target);
-      } catch (error) {
-        if (!isMissing(error)) throw error;
-      }
-      if (info) {
-        // A link or anything else already there is left alone.
-        if (!info.isFile() || !(await readFile(target)).equals(file.data)) kept.push(name);
-        continue;
-      }
-      // A folder on the way may be a link; only write where it really is inside design/.
-      let probe = path.dirname(target);
-      while (!(await exists(probe))) probe = path.dirname(probe);
-      const inside = path.relative(realBase, await realpath(probe));
-      if (inside.startsWith("..") || path.isAbsolute(inside)) throw new Error(`${name} would land outside design/`);
-      await mkdir(path.dirname(target), { recursive: true });
-      await writeFile(target, file.data, { flag: "wx" });
+      const folder = file.rel[0]!;
+      if (folder === slug || designFolders.has(folder) || (await exists(path.join(base, folder, MANIFEST_FILE)))) continue;
+      candidates.push(file);
     }
-    // Unpacked beside the designs, then moved into place, so the canvas never lists half a design.
+
+    // Staged in a copy of design/ laid out the same way, so the pages' references resolve as they will once it is in place.
+    const kept: string[] = [];
     const staging = path.join(base, `.import-${randomBytes(4).toString("hex")}`);
     try {
       for (const file of own) {
-        const target = path.join(staging, ...file.rel);
+        const target = path.join(staging, slug, ...file.rel);
         await mkdir(path.dirname(target), { recursive: true });
         const isManifest = file.rel.length === 1 && file.rel[0] === MANIFEST_FILE;
         await writeFile(target, retitled && isManifest ? retitled : file.data);
       }
-      await rename(staging, designDir(root, slug));
-    } catch (error) {
+      for (const file of candidates) {
+        const target = path.join(staging, ...file.rel);
+        await mkdir(path.dirname(target), { recursive: true });
+        await writeFile(target, file.data);
+      }
+      // Only the shared files the pages use come across; the others are left out, as exportDesign leaves them out.
+      const used = await sharedFilesUsed(staging, slug, manifest.data.artboards.map((artboard) => artboard.file));
+      // Shared files first: one that would land outside design/ stops the import before the design appears.
+      for (const file of candidates) {
+        if (!used.has(file.rel.join("/"))) continue;
+        const target = path.join(base, ...file.rel);
+        const name = file.rel.join("/");
+        let info;
+        try {
+          info = await lstat(target);
+        } catch (error) {
+          if (!isMissing(error)) throw error;
+        }
+        if (info) {
+          // A link or anything else already there is left alone.
+          if (!info.isFile() || !(await readFile(target)).equals(file.data)) kept.push(name);
+          continue;
+        }
+        // A folder on the way may be a link; only write where it really is inside design/.
+        let probe = path.dirname(target);
+        while (!(await exists(probe))) probe = path.dirname(probe);
+        const inside = path.relative(realBase, await realpath(probe));
+        if (inside.startsWith("..") || path.isAbsolute(inside)) throw new Error(`${name} would land outside design/`);
+        await mkdir(path.dirname(target), { recursive: true });
+        await writeFile(target, file.data, { flag: "wx" });
+      }
+      // Moved into place whole, so the canvas never lists half a design.
+      await rename(path.join(staging, slug), designDir(root, slug));
+    } finally {
       await rm(staging, { recursive: true, force: true });
-      throw error;
     }
 
     return { slug, title, kept };
