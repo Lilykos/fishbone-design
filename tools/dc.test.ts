@@ -239,3 +239,100 @@ test('T16: validate flags a tweaks.json that cannot be read, and names the file'
   assert.equal(r.code, 2, JSON.stringify(r.out))
   assert.ok(problemsOf(r).some((problem) => /^minimal\/tweaks\.json is not valid JSON/.test(problem)), JSON.stringify(r.out))
 })
+
+// ---- JSON and notes from a file or stdin, and create's tweaks and unknown keys (T17) ------------
+
+/** Runs the CLI with `input` on its stdin, as a pipe does. */
+function dcIn(root: string, args: string[], input: string): { code: number; out: any } {
+  try {
+    const text = execFileSync(process.execPath, [CLI, ...args], { cwd: root, encoding: 'utf8', input })
+    return { code: 0, out: JSON.parse(text) }
+  } catch (error: any) {
+    return { code: error.status, out: error.stdout ? JSON.parse(error.stdout) : null }
+  }
+}
+
+const SPEC_T17 = { title: 'Demo', kind: 'wireframe', artboards: [{ id: 'home', title: 'Home', width: 390, height: 844 }] }
+const ACCENT = { id: 'accent', label: 'Accent', type: 'color', var: '--accent', default: '#d97757' }
+
+function commentFixture(root: string): void {
+  writeFileSync(path.join(root, 'fishbone-design/minimal/comments.json'), JSON.stringify({
+    version: 1, nextNumber: 2,
+    comments: [{ id: 'c-abcd', number: 1, body: 'Bigger', status: 'sent', createdAt: 1,
+      anchor: { artboardId: 'a', dcId: 'title', path: 'h1', tag: 'h1', text: 'T', html: '<h1>', rect: { x: 0, y: 0, width: 1, height: 1 } } }]
+  }))
+}
+
+test('T17: create takes its JSON from a file, @file.json', () => {
+  const root = makeRoot([])
+  writeFileSync(path.join(root, 'brief.json'), JSON.stringify(SPEC_T17))
+  assert.equal(dc(root, ['create', 'demo', '@brief.json']).code, 0)
+  assert.equal(existsSync(path.join(root, 'fishbone-design/demo/design.json')), true)
+})
+
+test('T17: create takes its JSON on stdin, -', () => {
+  const root = makeRoot([])
+  const r = dcIn(root, ['create', 'demo', '-'], JSON.stringify(SPEC_T17))
+  assert.equal(r.code, 0, JSON.stringify(r.out))
+  assert.equal(existsSync(path.join(root, 'fishbone-design/demo/design.json')), true)
+})
+
+test('T17: create accepts tweaks and keeps them in design.json', () => {
+  const root = makeRoot([])
+  const r = dc(root, ['create', 'demo', JSON.stringify({ ...SPEC_T17, tweaks: [ACCENT] })])
+  assert.equal(r.code, 0, JSON.stringify(r.out))
+  const manifest = JSON.parse(readFileSync(path.join(root, 'fishbone-design/demo/design.json'), 'utf8'))
+  assert.deepEqual(manifest.tweaks, [ACCENT])
+})
+
+test('T17: create refuses a key it does not know, at the top or in an artboard, and writes nothing', () => {
+  const root = makeRoot([])
+  const top = dc(root, ['create', 'demo', JSON.stringify({ ...SPEC_T17, tweakz: [ACCENT] })])
+  assert.equal(top.code, 2, JSON.stringify(top.out))
+  assert.match(top.out.error, /Unrecognized key/)
+  const board = dc(root, ['create', 'demo', JSON.stringify({ ...SPEC_T17, artboards: [{ ...SPEC_T17.artboards[0], colour: 'red' }] })])
+  assert.equal(board.code, 2, JSON.stringify(board.out))
+  assert.match(board.out.error, /Unrecognized key/)
+  assert.equal(existsSync(path.join(root, 'fishbone-design/demo')), false)
+})
+
+test('T17: a JSON error says how to pass the JSON without quoting it', () => {
+  const root = makeRoot([])
+  const r = dc(root, ['create', 'demo', '{"title":'])
+  assert.equal(r.code, 2, JSON.stringify(r.out))
+  assert.match(r.out.error, /@file\.json/)
+  assert.match(r.out.error, /pipe it to -/)
+})
+
+test('T17: tweaks takes its list on stdin, -', () => {
+  const root = makeRoot(['minimal'])
+  const r = dcIn(root, ['tweaks', 'minimal', '-'], JSON.stringify([ACCENT]))
+  assert.equal(r.code, 0, JSON.stringify(r.out))
+  assert.deepEqual(JSON.parse(readFileSync(path.join(root, 'fishbone-design/minimal/design.json'), 'utf8')).tweaks, [ACCENT])
+})
+
+test('T17: resolve takes a note from a file, @file', () => {
+  const root = makeRoot(['minimal'])
+  commentFixture(root)
+  writeFileSync(path.join(root, 'note.txt'), 'Made the title 40px\n')
+  const r = dc(root, ['resolve', 'minimal', '1', '@note.txt'])
+  assert.equal(r.code, 0, JSON.stringify(r.out))
+  const c = JSON.parse(readFileSync(path.join(root, 'fishbone-design/minimal/comments.json'), 'utf8')).comments[0]
+  assert.equal(c.resolution, 'Made the title 40px')
+})
+
+test('T17: resolve takes a note on stdin, -', () => {
+  const root = makeRoot(['minimal'])
+  commentFixture(root)
+  const r = dcIn(root, ['resolve', 'minimal', 'c-abcd', '-'], 'Made the title 40px\n')
+  assert.equal(r.code, 0, JSON.stringify(r.out))
+  const c = JSON.parse(readFileSync(path.join(root, 'fishbone-design/minimal/comments.json'), 'utf8')).comments[0]
+  assert.equal(c.resolution, 'Made the title 40px')
+})
+
+test('T17: a file that cannot be read is a usage error that names it', () => {
+  const root = makeRoot([])
+  const r = dc(root, ['create', 'demo', '@nope.json'])
+  assert.equal(r.code, 1, JSON.stringify(r.out))
+  assert.match(r.out.error, /nope\.json/)
+})

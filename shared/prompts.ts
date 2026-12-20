@@ -43,6 +43,8 @@ export function commentsPrompt(slug: string, manifest: Manifest | null, comments
     `Keep existing data-dc-id attributes. When done, mark each comment you handled resolved, with one line on what you changed for it. The command names each comment by its id, so it resolves exactly the comments listed here:`,
     "",
     `${CLI} resolve ${slug} ${comments.map((comment) => `${comment.id} "<what you changed for #${comment.number}>"`).join(" ")}`,
+    "",
+    `A note with quotes in it: write it to a file and pass @file in its place, or pipe it to - (quoting breaks on Windows).`,
   ].join("\n");
 }
 
@@ -84,7 +86,7 @@ export function newDesignPrompt(brief: string, kind?: DesignKind): string {
     brief.trim(),
     ...(kind ? ["", `Make it a ${KIND_NAMES[kind]} (kind "${kind}").`] : []),
     "",
-    `Read ${GUIDE_PATH} for the conventions, set the design up with \`${CREATE_COMMAND}\` (the guide shows the JSON), then write each artboard as a complete, self-contained HTML page with local CSS and assets only. Give the elements I might comment on a data-dc-id. When the request leaves room for interpretation, show 2 or 3 variants as artboards in one group. Finish with \`${CLI} validate\`.`,
+    `Read ${GUIDE_PATH} for the conventions, set the design up with \`${CREATE_COMMAND}\` (the guide shows the JSON; put it in a file and pass @file.json, or pipe it to -, rather than quoting it), then write each artboard as a complete, self-contained HTML page with local CSS and assets only. Give the elements I might comment on a data-dc-id. When the request leaves room for interpretation, show 2 or 3 variants as artboards in one group. Finish with \`${CLI} validate\`.`,
   ].join("\n");
 }
 
@@ -113,7 +115,7 @@ export function applyTweaksPrompt(slug: string, manifest: Manifest, values: Twea
     "",
     lines.join("\n"),
     "",
-    `Set each variable to its new value in the pages' CSS and make it that tweak's default with \`${CLI} tweaks ${slug} '<json list>'\` (or in design.json), so the design looks the same without ${TWEAKS_CSS}. Change nothing else.`,
+    `Set each variable to its new value in the pages' CSS and make it that tweak's default with \`${CLI} tweaks ${slug} <json list>\` (or in design.json), so the design looks the same without ${TWEAKS_CSS}. Change nothing else.`,
   ].join("\n");
 }
 
@@ -124,7 +126,7 @@ export function tweaksPrompt(slug: string, manifest: Manifest | null): string {
   return [
     `Please add tweaks to the design ${title}in ${DESIGN_DIR}/${slug}/: the 3 to 6 values most worth tuning by hand, such as the accent color, spacing, corner radius, type scale or a layout switch.${existing}`,
     "",
-    `Make the pages read each one from a CSS custom property on :root, declare them with \`${CLI} tweaks ${slug} '<json list>'\` (as ${GUIDE_PATH} describes), keep each default equal to the value in the CSS, and link ${TWEAKS_CSS} last in each page's <head>. Don't change how the design looks at the defaults.`,
+    `Make the pages read each one from a CSS custom property on :root, declare them with \`${CLI} tweaks ${slug} <json list>\` (as ${GUIDE_PATH} describes; the list can come from @file.json or stdin with -), keep each default equal to the value in the CSS, and link ${TWEAKS_CSS} last in each page's <head>. Don't change how the design looks at the defaults.`,
   ].join("\n");
 }
 

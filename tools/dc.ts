@@ -3,7 +3,7 @@
 // shell. Orca plugins cannot add agent tools yet. Bundled to assets/dc.mjs and copied to
 // design/.canvas/dc.mjs by the canvas. Prints JSON; exits 0 ok, 1 usage, 2 invalid.
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "../vendor/zod.js";
@@ -16,12 +16,14 @@ import { designDir, designRoot, PathError, resolveInside } from "../worker/paths
 import * as store from "../worker/store";
 
 const USAGE = `node ${DESIGN_DIR}/${CLI_FILE} <command>
-  create <slug> '<json>' [--request <id>]
-                                    {"title","kind","description"?,"artboards":[{"id","title","width","height"?,"group"?,"file"?}]}
+  A JSON or note argument is the text itself, @file (read that file) or - (read stdin). Put JSON in a file or pipe
+  it, rather than quoting it: quotes inside single quotes are lost in cmd.exe and PowerShell 5.1.
+  create <slug> <json> [--request <id>]
+                                    {"title","kind","description"?,"artboards":[{"id","title","width","height"?,"group"?,"file"?}],"tweaks"?}
   list                              designs with artboard and open-comment counts
   read <slug> [--all]               manifest, open comments (--all: resolved too) and tweak values
   resolve <slug> <id|n> <note> ...  mark comments resolved, one note each (by the ids your request names)
-  tweaks <slug> '<json>'            replace the design's tweaks (a JSON list, or @file.json)
+  tweaks <slug> <json>              replace the design's tweaks (a JSON list)
   validate [slug]                   check manifests, comments, tweak values and pages, and that the canvas can show them`;
 
 class Exit extends Error {
@@ -49,13 +51,39 @@ function findRoot(from: string): string {
   }
 }
 
-function parseJson(arg: string | undefined, what: string): unknown {
-  if (!arg) throw usage(`Missing ${what}`);
-  const text = arg.startsWith("@") ? readFileSync(arg.slice(1), "utf8") : arg;
+/** Read on stdin at most once a command: a second `-` would read nothing. */
+let stdinRead = false;
+
+/**
+ * An argument's text: the argument itself, the contents of `@file`, or stdin for `-`. Quoting JSON on the command
+ * line loses its inner quotes in cmd.exe and PowerShell 5.1, so a file or a pipe is the way round that.
+ */
+async function textArg(arg: string | undefined, what: string): Promise<string> {
+  if (!arg) throw usage(`Missing ${what}. Pass it as text, as @file, or pipe it to - .`);
+  if (arg === "-") {
+    if (stdinRead) throw usage(`${what}: - reads stdin, which a command reads once`);
+    stdinRead = true;
+    if (process.stdin.isTTY) throw usage(`${what}: nothing is piped to -. Pipe it in, or pass @file instead.`);
+    const chunks: Buffer[] = [];
+    for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+    return Buffer.concat(chunks).toString("utf8");
+  }
+  if (arg.startsWith("@")) {
+    try {
+      return await readFile(arg.slice(1), "utf8");
+    } catch (error) {
+      throw usage(`${what}: can't read ${arg.slice(1)} (${(error as NodeJS.ErrnoException).code ?? (error as Error).message})`);
+    }
+  }
+  return arg;
+}
+
+async function jsonArg(arg: string | undefined, what: string): Promise<unknown> {
+  const text = await textArg(arg, what);
   try {
     return JSON.parse(text);
   } catch (error) {
-    throw invalid(`${what} is not valid JSON: ${(error as Error).message}`);
+    throw invalid(`${what} is not valid JSON: ${(error as Error).message}. Pass it as @file.json, or pipe it to - , so it needs no quoting on the command line.`);
   }
 }
 
@@ -119,18 +147,25 @@ function placeholderPage(title: string, artboardTitle: string): string {
 /** A title the agent gives on the command line: one line, so no design text can start a paragraph of a request (T04). */
 const lineText = (max: number) => z.string().min(1).max(max).refine(isOneLine, "Use one line, without control characters or line breaks");
 
-const createInput = z.object({
-  title: lineText(200),
-  kind: designKindSchema,
-  description: z.string().max(4000).optional(),
-  artboards: z.array(artboardSchema.extend({ title: lineText(120), file: artboardSchema.shape.file.optional() })).min(1).max(48),
-});
-
 /** Tweak labels are shown to the agent in its requests, so they are one line too (T04). */
 const lineTweaks = tweaksListSchema.refine(
   (tweaks) => tweaks.every((tweak) => isOneLine(tweak.label)),
   "Use one line for each tweak label, without control characters or line breaks",
 );
+
+// Strict: a key this list does not name is refused, not dropped, so a design never lacks something the agent wrote (T17).
+const createInput = z
+  .object({
+    title: lineText(200),
+    kind: designKindSchema,
+    description: z.string().max(4000).optional(),
+    artboards: z
+      .array(artboardSchema.extend({ title: lineText(120), file: artboardSchema.shape.file.optional() }).strict())
+      .min(1)
+      .max(48),
+    tweaks: lineTweaks.optional(),
+  })
+  .strict();
 
 async function create(root: string, args: string[]) {
   const slug = slugArg(args[0]);
@@ -138,7 +173,7 @@ async function create(root: string, args: string[]) {
   const flag = args.indexOf("--request");
   const requestId = flag >= 2 ? args[flag + 1] : undefined;
   if (flag >= 0 && (flag < 2 || !requestId || !store.REQUEST_ID.test(requestId))) throw usage("--request takes the id your request gives, after the slug and the JSON");
-  const input = createInput.safeParse(parseJson(args[1], "the design JSON"));
+  const input = createInput.safeParse(await jsonArg(args[1], "the design JSON"));
   if (!input.success) throw invalid(`Invalid design: ${issues(input.error)}`);
   const dir = designDir(root, slug);
   const folder = path.basename(designRoot(root));
@@ -149,6 +184,7 @@ async function create(root: string, args: string[]) {
     kind: input.data.kind,
     ...(input.data.description ? { description: input.data.description } : {}),
     artboards: input.data.artboards.map((artboard) => ({ ...artboard, file: artboard.file ?? `${artboard.id}.html` })),
+    ...(input.data.tweaks?.length ? { tweaks: input.data.tweaks } : {}),
   };
   const checked = manifestSchema.safeParse(manifest);
   if (!checked.success) throw invalid(`Invalid design: ${issues(checked.error)}`);
@@ -204,7 +240,9 @@ async function resolve(root: string, args: string[]) {
   const resolutions = [];
   for (let i = 0; i < pairs.length; i += 2) {
     const ref = pairs[i]!;
-    resolutions.push({ comment: /^\d+$/.test(ref) ? Number(ref) : ref, note: pairs[i + 1]! });
+    // A note may come from @file or stdin (-), trimmed of the line break a file or pipe ends with.
+    const note = (await textArg(pairs[i + 1], `the note for ${ref}`)).trim();
+    resolutions.push({ comment: /^\d+$/.test(ref) ? Number(ref) : ref, note });
   }
   const result = await store.resolveComments(root, slug, resolutions, Date.now());
   const problems: string[] = [];
@@ -220,7 +258,7 @@ async function resolve(root: string, args: string[]) {
 
 async function tweaks(root: string, args: string[]) {
   const slug = slugArg(args[0]);
-  const parsed = lineTweaks.safeParse(parseJson(args[1], "the tweaks JSON"));
+  const parsed = lineTweaks.safeParse(await jsonArg(args[1], "the tweaks JSON"));
   if (!parsed.success) throw invalid(`Invalid tweaks: ${issues(parsed.error)}`);
   const manifest = await store.readManifest(root, slug);
   if (!manifest.manifest) throw invalid(manifest.error);

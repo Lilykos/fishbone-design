@@ -2,8 +2,8 @@
 // fishbone Design agent CLI (generated from tools/dc.ts).
 
 // tools/dc.ts
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { writeFile as writeFile2 } from "node:fs/promises";
+import { existsSync, statSync } from "node:fs";
+import { readFile as readFile4, writeFile as writeFile2 } from "node:fs/promises";
 import path4 from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -9002,18 +9002,21 @@ points at elements and writes comments, and asks you to revise.
 Run these from the folder that contains \`${folder}/\`. When your workspace is the \`${folder}/\` folder itself,
 drop the prefix and use \`node .canvas/dc.mjs\` instead. Each prints JSON and exits 0 (ok), 1 (usage) or 2 (invalid).
 
-- \`${CLI2} create <slug> '<json>'\`: makes \`${folder}/<slug>/\` with design.json and a placeholder page per
+- \`${CLI2} create <slug> <json>\`: makes \`${folder}/<slug>/\` with design.json and a placeholder page per
   artboard, which you then overwrite. The JSON is \`{"title", "kind", "description"?, "artboards": [{"id",
-  "title", "width", "height"?, "group"?, "file"?}]}\`; \`file\` defaults to \`<id>.html\`. Titles and labels are one
-  line, with no line breaks. When your request's create command ends in \`--request <id>\`, keep it: it records
-  that you made the design.
+  "title", "width", "height"?, "group"?, "file"?}], "tweaks"?}\`; \`file\` defaults to \`<id>.html\`. Any other key is
+  refused. Titles and labels are one line, with no line breaks. The JSON is the text itself, \`@file.json\` (a file), or
+  \`-\` (stdin): write it to a file or pipe it, rather than quoting it, since quotes are lost on Windows. When your
+  request's create command ends in \`--request <id>\`, keep it: it records that you made the design.
 - \`${CLI2} list\`: the designs, with artboard and open-comment counts.
 - \`${CLI2} read <slug> [--all]\`: the manifest, open comments (each with the element it points at) and
   the tweak values the user set.
 - \`${CLI2} resolve <slug> <id> "<what you changed>" [<id> "<what you changed>" ...]\`: marks
-  comments resolved, one line each. The canvas shows each note on its comment. Use the comment ids
+  comments resolved, one line each. A note can be \`@file.txt\` (its text) or \`-\` (stdin, once per command) in
+  place of the quoted text. The canvas shows each note on its comment. Use the comment ids
   your request's resolve command names (\`read\` lists them too), so you resolve exactly those.
-- \`${CLI2} tweaks <slug> '<json list>'\`: replaces the design's tweaks (below); \`@file.json\` reads a file.
+- \`${CLI2} tweaks <slug> <json list>\`: replaces the design's tweaks (below). The list is the JSON itself,
+  \`@file.json\`, or \`-\` (stdin).
 - \`${CLI2} validate [slug]\`: checks manifests, comments, tweak values and pages, including that the canvas can show each page (no placeholder left, no scripts or fonts from the web, local files present and within the size limits). Run it when you finish.
 
 ## Layout
@@ -9818,12 +9821,14 @@ async function exists(file) {
 
 // tools/dc.ts
 var USAGE = `node ${DESIGN_DIR}/${CLI_FILE} <command>
-  create <slug> '<json>' [--request <id>]
-                                    {"title","kind","description"?,"artboards":[{"id","title","width","height"?,"group"?,"file"?}]}
+  A JSON or note argument is the text itself, @file (read that file) or - (read stdin). Put JSON in a file or pipe
+  it, rather than quoting it: quotes inside single quotes are lost in cmd.exe and PowerShell 5.1.
+  create <slug> <json> [--request <id>]
+                                    {"title","kind","description"?,"artboards":[{"id","title","width","height"?,"group"?,"file"?}],"tweaks"?}
   list                              designs with artboard and open-comment counts
   read <slug> [--all]               manifest, open comments (--all: resolved too) and tweak values
   resolve <slug> <id|n> <note> ...  mark comments resolved, one note each (by the ids your request names)
-  tweaks <slug> '<json>'            replace the design's tweaks (a JSON list, or @file.json)
+  tweaks <slug> <json>              replace the design's tweaks (a JSON list)
   validate [slug]                   check manifests, comments, tweak values and pages, and that the canvas can show them`;
 var Exit = class extends Error {
   constructor(code, payload) {
@@ -9844,13 +9849,32 @@ function findRoot(from) {
     if (path4.dirname(dir) === dir) return path4.resolve(from);
   }
 }
-function parseJson2(arg, what) {
-  if (!arg) throw usage(`Missing ${what}`);
-  const text = arg.startsWith("@") ? readFileSync(arg.slice(1), "utf8") : arg;
+var stdinRead = false;
+async function textArg(arg, what) {
+  if (!arg) throw usage(`Missing ${what}. Pass it as text, as @file, or pipe it to - .`);
+  if (arg === "-") {
+    if (stdinRead) throw usage(`${what}: - reads stdin, which a command reads once`);
+    stdinRead = true;
+    if (process.stdin.isTTY) throw usage(`${what}: nothing is piped to -. Pipe it in, or pass @file instead.`);
+    const chunks = [];
+    for await (const chunk of process.stdin) chunks.push(chunk);
+    return Buffer.concat(chunks).toString("utf8");
+  }
+  if (arg.startsWith("@")) {
+    try {
+      return await readFile4(arg.slice(1), "utf8");
+    } catch (error) {
+      throw usage(`${what}: can't read ${arg.slice(1)} (${error.code ?? error.message})`);
+    }
+  }
+  return arg;
+}
+async function jsonArg(arg, what) {
+  const text = await textArg(arg, what);
   try {
     return JSON.parse(text);
   } catch (error) {
-    throw invalid(`${what} is not valid JSON: ${error.message}`);
+    throw invalid(`${what} is not valid JSON: ${error.message}. Pass it as @file.json, or pipe it to - , so it needs no quoting on the command line.`);
   }
 }
 function issues(error) {
@@ -9900,22 +9924,23 @@ function placeholderPage(title, artboardTitle) {
 `;
 }
 var lineText = (max) => kp.string().min(1).max(max).refine(isOneLine, "Use one line, without control characters or line breaks");
-var createInput = kp.object({
-  title: lineText(200),
-  kind: designKindSchema,
-  description: kp.string().max(4e3).optional(),
-  artboards: kp.array(artboardSchema.extend({ title: lineText(120), file: artboardSchema.shape.file.optional() })).min(1).max(48)
-});
 var lineTweaks = tweaksListSchema.refine(
   (tweaks2) => tweaks2.every((tweak) => isOneLine(tweak.label)),
   "Use one line for each tweak label, without control characters or line breaks"
 );
+var createInput = kp.object({
+  title: lineText(200),
+  kind: designKindSchema,
+  description: kp.string().max(4e3).optional(),
+  artboards: kp.array(artboardSchema.extend({ title: lineText(120), file: artboardSchema.shape.file.optional() }).strict()).min(1).max(48),
+  tweaks: lineTweaks.optional()
+}).strict();
 async function create(root, args) {
   const slug = slugArg(args[0]);
   const flag = args.indexOf("--request");
   const requestId = flag >= 2 ? args[flag + 1] : void 0;
   if (flag >= 0 && (flag < 2 || !requestId || !REQUEST_ID.test(requestId))) throw usage("--request takes the id your request gives, after the slug and the JSON");
-  const input = createInput.safeParse(parseJson2(args[1], "the design JSON"));
+  const input = createInput.safeParse(await jsonArg(args[1], "the design JSON"));
   if (!input.success) throw invalid(`Invalid design: ${issues(input.error)}`);
   const dir = designDir(root, slug);
   const folder = path4.basename(designRoot(root));
@@ -9925,7 +9950,8 @@ async function create(root, args) {
     title: input.data.title,
     kind: input.data.kind,
     ...input.data.description ? { description: input.data.description } : {},
-    artboards: input.data.artboards.map((artboard) => ({ ...artboard, file: artboard.file ?? `${artboard.id}.html` }))
+    artboards: input.data.artboards.map((artboard) => ({ ...artboard, file: artboard.file ?? `${artboard.id}.html` })),
+    ...input.data.tweaks?.length ? { tweaks: input.data.tweaks } : {}
   };
   const checked = manifestSchema.safeParse(manifest);
   if (!checked.success) throw invalid(`Invalid design: ${issues(checked.error)}`);
@@ -9976,7 +10002,8 @@ async function resolve(root, args) {
   const resolutions = [];
   for (let i = 0; i < pairs.length; i += 2) {
     const ref = pairs[i];
-    resolutions.push({ comment: /^\d+$/.test(ref) ? Number(ref) : ref, note: pairs[i + 1] });
+    const note = (await textArg(pairs[i + 1], `the note for ${ref}`)).trim();
+    resolutions.push({ comment: /^\d+$/.test(ref) ? Number(ref) : ref, note });
   }
   const result = await resolveComments(root, slug, resolutions, Date.now());
   const problems = [];
@@ -9991,7 +10018,7 @@ async function resolve(root, args) {
 }
 async function tweaks(root, args) {
   const slug = slugArg(args[0]);
-  const parsed = lineTweaks.safeParse(parseJson2(args[1], "the tweaks JSON"));
+  const parsed = lineTweaks.safeParse(await jsonArg(args[1], "the tweaks JSON"));
   if (!parsed.success) throw invalid(`Invalid tweaks: ${issues(parsed.error)}`);
   const manifest = await readManifest(root, slug);
   if (!manifest.manifest) throw invalid(manifest.error);
