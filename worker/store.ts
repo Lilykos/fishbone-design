@@ -374,10 +374,12 @@ export async function writeManifest(root: string, slug: string, manifest: Manife
 
 /** The design folders: every direct child of design/ that has a design.json. */
 export async function listSlugs(root: string): Promise<string[]> {
+  // The canvas folder is looked up once: a lookup reads the folder, and one per design made a listing quadratic (#88).
+  const folder = designRoot(root);
   let entries;
   try {
-    await assertInsideDesign(root, designRoot(root));
-    entries = await readdir(designRoot(root), { withFileTypes: true });
+    await assertInsideDesign(root, folder);
+    entries = await readdir(folder, { withFileTypes: true });
   } catch (error) {
     if (isMissing(error)) return [];
     throw error;
@@ -386,7 +388,7 @@ export async function listSlugs(root: string): Promise<string[]> {
   for (const entry of entries) {
     if (!entry.isDirectory() || !slugSchema.safeParse(entry.name).success) continue;
     try {
-      await stat(path.join(designRoot(root), entry.name, MANIFEST_FILE));
+      await stat(path.join(folder, entry.name, MANIFEST_FILE));
       slugs.push(entry.name);
     } catch {
       // A folder without design.json is not a design, e.g. systems/.
@@ -960,7 +962,8 @@ export async function coverView(root: string, slug: string): Promise<ArtboardVie
 
 export async function listVersion(root: string): Promise<string> {
   const slugs = await listSlugs(root);
-  const keys = await Promise.all(slugs.map((slug) => statKey(path.join(designDir(root, slug), MANIFEST_FILE))));
+  const folder = designRoot(root);
+  const keys = await Promise.all(slugs.map((slug) => statKey(path.join(folder, slug, MANIFEST_FILE))));
   keys.push(await statKey(path.join(designRoot(root), CANVAS_ENTRY)));
   keys.push(await statKey(path.join(designRoot(root), CANVAS_FILE)));
   return hash(keys);

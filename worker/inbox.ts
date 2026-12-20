@@ -132,6 +132,11 @@ export interface Inbox {
   stopTarget(ws: string, root: string): Promise<AgentRow | null>;
   /** Recomputes a workspace's status and pushes it when it changed. Files changing while the agent works call it too. */
   refresh(ws: string, cause?: "event", touched?: ReadonlySet<string>): Promise<void>;
+  /**
+   * Files of the workspace changed (`touched`: its designs, or null for all): the status is refreshed, but no more often than
+   * MIN_REFRESH_MS, so a burst of writes costs a few snapshots rather than one each (#88).
+   */
+  filesChanged(ws: string, touched: ReadonlySet<string> | null): void;
   stop(): void;
 }
 
@@ -617,6 +622,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
       }),
     rounds: (root, slug) => rounds(root, slug),
     refresh,
+    filesChanged,
     stop() {
       stopped = true;
       for (const subscription of subscriptions) subscription.dispose();

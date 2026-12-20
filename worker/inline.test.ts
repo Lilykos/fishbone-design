@@ -99,3 +99,40 @@ test('S4 (c): an export with a page too big to list its files refuses and names 
   truncateSync(path.join(workspace, 'fishbone-design/minimal/a.html'), MAX_PAGE_SOURCE + 1)
   await assert.rejects(exportDesign(workspace, 'minimal'), (error: unknown) => error instanceof Error && /^\[page_source_too_big\] a\.html/.test(error.message))
 })
+
+// #88: a page of tags left unclosed, or of CSS left open, is read in linear time. Each shape here took seconds or minutes per
+// 100 KB before the scans were bounded; the bound is generous, so only that quadratic cost fails it.
+for (const [shape, unit] of [
+  ['unclosed <img> tags', '<img alt="x" '],
+  ['unclosed <link> tags', '<link rel="stylesheet" href="x.css" '],
+  ['unclosed <script> tags', '<script src="x.js" '],
+  ['unclosed <script> elements', '<script>'],
+  ['unclosed <style> tags', '<style media="x" '],
+  ['url( with no closing bracket', '<style>url(a '],
+  ['@import with no semicolon', '<style>@import x '],
+] as const) {
+  test(`#88: a page of ${shape} is read in linear time`, async () => {
+    const { root, page } = folder()
+    const html = unit.repeat(Math.ceil((109 * 1024) / unit.length)) + (unit.startsWith('<style>') ? '</style>' : '')
+    const started = performance.now()
+    await inlineHtml(html, page, root)
+    const elapsed = performance.now() - started
+    assert.ok(elapsed < 400, `read in ${elapsed.toFixed(0)} ms, which is quadratic`)
+  })
+}
+
+test('#88: a file whose name has a bare % (100%.png) is inlined, not a failure of the whole page', async () => {
+  const { root, dir, page } = folder()
+  writeFileSync(path.join(dir, '100%.png'), Buffer.from([1, 2, 3]))
+  const { html } = await inlineHtml('<img src="100%.png"><img src="100%25.png">', page, root)
+  // 100%25.png is the same file, escaped: both load.
+  assert.equal(html.split('data:image/png;base64,AQID').length - 1, 2)
+  assert.match(html, /<img src="data:image\/png;base64,AQID"><img src="data:image\/png;base64,AQID">/)
+})
+
+test('#88: a quoted url() may hold a bracket, as before the bounded scan', async () => {
+  const { root, dir, page } = folder()
+  writeFileSync(path.join(dir, 'img(1.png'), Buffer.from([1, 2, 3]))
+  const { html } = await inlineHtml('<style>.a{background:url("img(1.png")}</style>', page, root)
+  assert.match(html, /url\("data:image\/png;base64,AQID"\)/)
+})

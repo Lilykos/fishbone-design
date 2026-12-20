@@ -284,7 +284,8 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
         watchRoot(root, (paths) => {
           const { slugs, list } = summarizePaths(paths);
           orca.panels.post("dc.changed", { ws: workspaceId, slugs, list });
-          void inbox.refresh(workspaceId);
+          // A change to the list of designs, or to nothing in particular, looks at them all; the status is refreshed no more often than the inbox allows.
+          inbox.filesChanged(workspaceId, list || slugs.length === 0 ? null : new Set(slugs));
         }),
       );
     }

@@ -1,5 +1,6 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { cpSync, existsSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import fs, { chmodSync, cpSync, existsSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import path from 'node:path'
 import { makeRoot, workspaces } from '../tests/helpers.ts'
 import * as main from './index.ts'
@@ -41,6 +42,25 @@ test('dc.home says why a design cannot be read', async () => {
   await worker.deactivate()
 })
 
+test('one workspace whose folder cannot be read shows its own error, and the other workspaces still list (#88)', async () => {
+  const a = makeRoot(['minimal'])
+  await initCanvas(a)
+  const broken = makeRoot(['minimal'])
+  await initCanvas(broken)
+  chmodSync(path.join(broken, 'fishbone-design'), 0o000)
+  try {
+    const { worker } = await boot({ wa: a, wb: broken })
+    const home = await worker.request('dc.home', {})
+    assert.deepEqual(home.designs.map((d) => `${d.ws}/${d.slug}`), ['wa/minimal'])
+    const status = home.workspaces.find((w) => w.ws === 'wb')!.status
+    assert.match(status.banner.text, /can't be read/)
+    assert.equal(status.counts.designs, 0)
+    await worker.deactivate()
+  } finally {
+    chmodSync(path.join(broken, 'fishbone-design'), 0o755)
+  }
+})
+
 test('dc.cover streams the first artboard in chunks', async () => {
   const a = makeRoot(['minimal'])
   await initCanvas(a)
@@ -73,6 +93,55 @@ test('dc.focused answers the focused workspace by id, and null when the focus ma
   const unknown = await boot({ wa: a, wb: b }, { workspaceId: 'repo::/elsewhere', branch: 'main', displayName: 'nowhere', terminals: [] })
   assert.deepEqual(await unknown.worker.request('dc.focused', {}), { ws: null })
   await unknown.worker.deactivate()
+})
+
+test('#88: a burst of file changes in a watched workspace refreshes its status a few times, not once per change', async () => {
+  const a = makeRoot(['minimal'])
+  await initCanvas(a)
+  const { host, worker } = await boot({ wa: a }, null)
+  await worker.request('dc.watch', { ws: 'wa' })
+  // The watch arms (and looks once) a moment after it starts: let that look pass before the changes.
+  await new Promise((resolve) => setTimeout(resolve, 900))
+  const lists = () => host.calls.filter((c) => c.method === 'agents.list').length
+  const before = lists()
+  const style = path.join(a, 'fishbone-design/minimal/style.css')
+  for (let i = 0; i < 8; i++) {
+    writeFileSync(style, `/* ${i} */`)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+  }
+  await new Promise((resolve) => setTimeout(resolve, 1000))
+  const refreshes = lists() - before
+  assert.ok(refreshes >= 1, 'the changes refreshed the status')
+  assert.ok(refreshes <= 4, `${refreshes} status refreshes for 8 changes`)
+  await worker.deactivate()
+})
+
+test('#88: the last change of a burst is still looked at after the throttle wait, so the panel ends on the final state', async () => {
+  const a = makeRoot(['minimal'])
+  await initCanvas(a)
+  const { host, worker } = await boot({ wa: a }, null)
+  await worker.request('dc.watch', { ws: 'wa' })
+  await new Promise((resolve) => setTimeout(resolve, 900))
+  const lists = () => host.calls.filter((c) => c.method === 'agents.list').length
+  const before = lists()
+  const style = path.join(a, 'fishbone-design/minimal/style.css')
+  let lastSeenAt = 0
+  let seen = before
+  const poll = setInterval(() => {
+    if (lists() > seen) {
+      seen = lists()
+      lastSeenAt = Date.now()
+    }
+  }, 20)
+  writeFileSync(style, '/* first */')
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  // The second change falls inside the wait that follows the first refresh: it must be held, not dropped.
+  writeFileSync(style, '/* last */')
+  const wroteLastAt = Date.now()
+  await new Promise((resolve) => setTimeout(resolve, 1800))
+  clearInterval(poll)
+  assert.ok(lastSeenAt >= wroteLastAt, 'the status was looked at again after the last change')
+  await worker.deactivate()
 })
 
 test('the worker says it is ready when it starts, and names its run in dc.home and dc.ping, so an open panel can tell it restarted', async () => {
@@ -157,4 +226,45 @@ test('dc.list and dc.init on a workspace on another host are refused, and nothin
   assert.equal(existsSync(path.join(a, 'fishbone-design')), true)
   assert.equal(existsSync(path.join(a, 'fishbone-design', 'canvas.json')), false, 'no canvas entry was written')
   await worker.deactivate()
+})
+
+/**
+ * Counts the synchronous file-system calls a request makes (lstat, stat, readdir). The worker imports them by name, so the
+ * module's exports are re-synced after each is replaced. Work is counted, not timed, so the test does not depend on the machine.
+ */
+async function countSyncCalls<T>(run: () => Promise<T>): Promise<{ result: T; calls: number }> {
+  const names = ['lstatSync', 'statSync', 'readdirSync'] as const
+  const originals = Object.fromEntries(names.map((name) => [name, fs[name]]))
+  let calls = 0
+  for (const name of names) {
+    const original = originals[name] as (...args: unknown[]) => unknown
+    ;(fs as Record<string, unknown>)[name] = (...args: unknown[]) => {
+      calls++
+      return original(...args)
+    }
+  }
+  syncBuiltinESMExports()
+  try {
+    return { result: await run(), calls }
+  } finally {
+    for (const name of names) (fs as Record<string, unknown>)[name] = originals[name]
+    syncBuiltinESMExports()
+  }
+}
+
+test('#88: listing designs makes file-system calls in proportion to the designs, not to their square', async () => {
+  const callsFor = async (count: number) => {
+    const a = makeRoot([])
+    for (let i = 0; i < count; i++) cpSync('tests/fixtures/minimal', path.join(a, `fishbone-design/d-${i}`), { recursive: true })
+    await initCanvas(a)
+    const { worker } = await boot({ wa: a })
+    const { result, calls } = await countSyncCalls(() => worker.request('dc.home', {}))
+    assert.equal(result.designs.length, count)
+    await worker.deactivate()
+    return calls
+  }
+  const small = await callsFor(40)
+  const large = await callsFor(120)
+  // Linear work triples from 40 designs to 120; the old per-design lookup of the whole canvas folder grew nine-fold.
+  assert.ok(large < 5 * small, `${large} calls for 120 designs against ${small} for 40`)
 })

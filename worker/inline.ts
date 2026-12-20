@@ -69,6 +69,18 @@ function stripQuery(reference: string): string {
   return reference.trim().replace(/[?#].*$/, "");
 }
 
+/**
+ * A reference's file name as the disk has it. Percent-escapes are decoded; a bare `%` that is not an escape (`100%.png`)
+ * is kept as written, so such a file loads instead of failing the whole page (#88).
+ */
+function fileNameOf(reference: string): string {
+  try {
+    return decodeURI(reference);
+  } catch {
+    return reference;
+  }
+}
+
 function unquote(value: string): string {
   const first = value[0];
   if ((first === '"' || first === "'") && value.endsWith(first)) return value.slice(1, -1);
@@ -91,6 +103,42 @@ async function replaceAsync(
     parts.push(text.slice(last, match.index));
     parts.push(await replacer(match as RegExpExecArray));
     last = match.index + match[0].length;
+  }
+  parts.push(text.slice(last));
+  return parts.join("");
+}
+
+/**
+ * The inside of a start tag as the tag patterns below read it. Quoted values may hold `<` or `>`; anything else stops at the next
+ * `<` or `>`. So a tag left unclosed (`<img src="a.png"` with no `>`) ends at the next tag, and a page of them is read in linear
+ * time: `[^>]*` ran to the end of the page from each one, which is quadratic (#88).
+ */
+const TAG_INSIDE = `(?:"[^"]*"|'[^']*'|[^"'<>])`;
+
+/**
+ * Replaces each `<name …>body</name>` element with what `replace` returns for it. The closing tag is searched for from each start
+ * tag, not matched by a lazy regex: that scans to the end of the page from every unclosed start tag, which is quadratic. An element
+ * with no closing tag ends the scan, as no start after it can have one either (#88).
+ */
+async function replaceElements(
+  text: string,
+  name: string,
+  replace: (element: { whole: string; attrs: string; body: string }) => Promise<string>,
+): Promise<string> {
+  const starts = new RegExp(`<${name}\\b(${TAG_INSIDE}*)>`, "gi");
+  const closing = new RegExp(`</${name}>`, "gi");
+  const parts: string[] = [];
+  let last = 0;
+  for (const start of text.matchAll(starts)) {
+    const at = start.index;
+    if (at < last) continue;
+    const bodyStart = at + start[0].length;
+    closing.lastIndex = bodyStart;
+    const close = closing.exec(text);
+    if (!close) break;
+    parts.push(text.slice(last, at));
+    parts.push(await replace({ whole: text.slice(at, close.index + close[0].length), attrs: start[1] ?? "", body: text.slice(bodyStart, close.index) }));
+    last = close.index + close[0].length;
   }
   parts.push(text.slice(last));
   return parts.join("");
@@ -135,7 +183,7 @@ export async function inlineHtml(html: string, htmlFile: string, allowedRoot: st
   async function load(fromDir: string, reference: string, needBytes = true): Promise<{ file: string; bytes: Buffer } | null> {
     if (!isLocalReference(reference)) return null;
     if (!collect && ++references > MAX_INLINED_FILES) throw new PageBudgetError("page_too_many_files", `${name} refers to files more than ${MAX_INLINED_FILES} times`);
-    const relative = decodeURI(stripQuery(reference));
+    const relative = fileNameOf(stripQuery(reference));
     let file: string;
     try {
       file = await resolveInside(allowedRoot, fromDir, relative);
@@ -185,7 +233,7 @@ export async function inlineHtml(html: string, htmlFile: string, allowedRoot: st
     if (depth < MAX_IMPORT_DEPTH) {
       out = await replaceAsync(
         out,
-        /@import\s+(?:url\(\s*)?(["']?)([^"')\s;]+)\1\s*\)?\s*([^;]*);/gi,
+        /@import\s+(?:url\(\s*)?(["']?)([^"')\s;]+)\1\s*\)?\s*([^;@{}]*);/gi,
         async (match) => {
           const reference = match[2] ?? "";
           const loaded = await load(fromDir, reference);
@@ -196,8 +244,10 @@ export async function inlineHtml(html: string, htmlFile: string, allowedRoot: st
         },
       );
     }
-    return replaceAsync(out, /url\(\s*(["']?)([^"')]+)\1\s*\)/gi, async (match) => {
-      const url = await dataUrl(fromDir, match[2] ?? "");
+    // A quoted url() holds anything but its quote. An unquoted one stops at a bracket, quote or space, so a `url(` with no `)`
+    // after it ends at the next `(` and each scan stays short (#88).
+    return replaceAsync(out, /url\(\s*(?:"([^"]*)"|'([^']*)'|([^"')(\s]+))\s*\)/gi, async (match) => {
+      const url = await dataUrl(fromDir, match[1] ?? match[2] ?? match[3] ?? "");
       return url ? `url("${url}")` : match[0];
     });
   }
@@ -205,7 +255,7 @@ export async function inlineHtml(html: string, htmlFile: string, allowedRoot: st
   const pageDir = path.dirname(htmlFile);
   let out = html;
 
-  out = await replaceAsync(out, /<link\b[^>]*>/gi, async (match) => {
+  out = await replaceAsync(out, new RegExp(`<link\\b${TAG_INSIDE}*>`, "gi"), async (match) => {
     const tag = match[0];
     const rel = (attribute(tag, "rel") ?? "").toLowerCase().split(/\s+/);
     const href = attribute(tag, "href");
@@ -225,12 +275,11 @@ export async function inlineHtml(html: string, htmlFile: string, allowedRoot: st
     return `<style data-dc-href="${escapeAttribute(href)}"${mediaAttr}>\n${css}\n</style>`;
   });
 
-  out = await replaceAsync(out, /<script\b([^>]*)>([\s\S]*?)<\/script>/gi, async (match) => {
-    const attrs = match[1] ?? "";
+  out = await replaceElements(out, "script", async ({ whole, attrs }) => {
     const src = attribute(` ${attrs}`, "src");
-    if (!src) return match[0];
+    if (!src) return whole;
     const loaded = await load(pageDir, src, !collect);
-    if (!loaded) return match[0];
+    if (!loaded) return whole;
     const rest = attrs.replace(/\ssrc\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/i, "");
     const code = loaded.bytes.toString("utf8").replace(/<\/script/gi, "<\\/script");
     return `<script${rest} data-dc-src="${escapeAttribute(src)}">\n${code}\n</script>`;
@@ -238,16 +287,16 @@ export async function inlineHtml(html: string, htmlFile: string, allowedRoot: st
 
   out = await replaceAsync(
     out,
-    /(<(?:img|source|video|audio|track|input|image|use)\b[^>]*?\s)(src|poster|href|xlink:href)\s*=\s*("[^"]*"|'[^']*')/gi,
+    new RegExp(`(<(?:img|source|video|audio|track|input|image|use)\\b${TAG_INSIDE}*?\\s)(src|poster|href|xlink:href)\\s*=\\s*("[^"]*"|'[^']*')`, "gi"),
     async (match) => {
       const url = await dataUrl(pageDir, unquote(match[3] ?? ""));
       return url ? `${match[1]}${match[2]}="${escapeAttribute(url)}"` : match[0];
     },
   );
 
-  out = await replaceAsync(out, /<style\b([^>]*)>([\s\S]*?)<\/style>/gi, async (match) => {
-    if (/data-dc-href/.test(match[1] ?? "")) return match[0];
-    return `<style${match[1] ?? ""}>${await inlineCss(match[2] ?? "", pageDir, 0)}</style>`;
+  out = await replaceElements(out, "style", async ({ whole, attrs, body }) => {
+    if (/data-dc-href/.test(attrs)) return whole;
+    return `<style${attrs}>${await inlineCss(body, pageDir, 0)}</style>`;
   });
 
   out = await replaceAsync(out, /\sstyle\s*=\s*("[^"]*"|'[^']*')/gi, async (match) => {

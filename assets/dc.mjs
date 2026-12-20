@@ -8979,7 +8979,7 @@ import { readFile as readFile2, stat } from "node:fs/promises";
 import path2 from "node:path";
 
 // worker/paths.ts
-import { lstatSync, readdirSync } from "node:fs";
+import { lstatSync, opendirSync, readdirSync } from "node:fs";
 import { readdir, readFile, realpath, rename } from "node:fs/promises";
 import path from "node:path";
 
@@ -9106,14 +9106,23 @@ function isCanvasFolder(folder) {
     (marker) => lstatSync(path.join(folder, marker), { throwIfNoEntry: false })?.isFile()
   );
 }
-function countDesigns(folder) {
-  let entries;
+function isDesignFolder(folder, entry) {
+  return entry.isDirectory() && lstatSync(path.join(folder, entry.name, MANIFEST_FILE), { throwIfNoEntry: false })?.isFile() === true;
+}
+function hasDesign(folder) {
+  let dir;
   try {
-    entries = readdirSync(folder, { withFileTypes: true });
+    dir = opendirSync(folder);
   } catch {
-    return 0;
+    return false;
   }
-  return entries.filter((entry) => entry.isDirectory() && lstatSync(path.join(folder, entry.name, MANIFEST_FILE), { throwIfNoEntry: false })?.isFile()).length;
+  try {
+    let entry = dir.readSync();
+    while (entry && !isDesignFolder(folder, entry)) entry = dir.readSync();
+    return entry !== null;
+  } finally {
+    dir.closeSync();
+  }
 }
 function legacyCanvases(workspaceRoot) {
   return LEGACY_DESIGN_DIRS.map((name) => path.join(workspaceRoot, name)).filter(
@@ -9122,12 +9131,11 @@ function legacyCanvases(workspaceRoot) {
 }
 function designRoot(workspaceRoot) {
   const current = path.join(workspaceRoot, DESIGN_DIR);
-  const legacy = legacyCanvases(workspaceRoot);
   if (isCanvasFolder(current)) {
-    if (countDesigns(current) > 0) return current;
-    return legacy.find((folder) => countDesigns(folder) > 0) ?? current;
+    if (hasDesign(current)) return current;
+    return legacyCanvases(workspaceRoot).find((folder) => hasDesign(folder)) ?? current;
   }
-  return legacy[0] ?? current;
+  return legacyCanvases(workspaceRoot)[0] ?? current;
 }
 function designDir(workspaceRoot, slug) {
   return path.join(designRoot(workspaceRoot), slug);
@@ -9212,6 +9220,13 @@ function isLocalReference(reference) {
 function stripQuery(reference) {
   return reference.trim().replace(/[?#].*$/, "");
 }
+function fileNameOf(reference) {
+  try {
+    return decodeURI(reference);
+  } catch {
+    return reference;
+  }
+}
 function unquote(value) {
   const first = value[0];
   if ((first === '"' || first === "'") && value.endsWith(first)) return value.slice(1, -1);
@@ -9228,6 +9243,26 @@ async function replaceAsync(text, pattern, replacer) {
     parts.push(text.slice(last, match.index));
     parts.push(await replacer(match));
     last = match.index + match[0].length;
+  }
+  parts.push(text.slice(last));
+  return parts.join("");
+}
+var TAG_INSIDE = `(?:"[^"]*"|'[^']*'|[^"'<>])`;
+async function replaceElements(text, name, replace) {
+  const starts = new RegExp(`<${name}\\b(${TAG_INSIDE}*)>`, "gi");
+  const closing = new RegExp(`</${name}>`, "gi");
+  const parts = [];
+  let last = 0;
+  for (const start of text.matchAll(starts)) {
+    const at2 = start.index;
+    if (at2 < last) continue;
+    const bodyStart = at2 + start[0].length;
+    closing.lastIndex = bodyStart;
+    const close = closing.exec(text);
+    if (!close) break;
+    parts.push(text.slice(last, at2));
+    parts.push(await replace({ whole: text.slice(at2, close.index + close[0].length), attrs: start[1] ?? "", body: text.slice(bodyStart, close.index) }));
+    last = close.index + close[0].length;
   }
   parts.push(text.slice(last));
   return parts.join("");
@@ -9255,7 +9290,7 @@ async function inlineHtml(html, htmlFile, allowedRoot, options = {}) {
   async function load(fromDir, reference, needBytes = true) {
     if (!isLocalReference(reference)) return null;
     if (!collect && ++references > MAX_INLINED_FILES) throw new PageBudgetError("page_too_many_files", `${name} refers to files more than ${MAX_INLINED_FILES} times`);
-    const relative = decodeURI(stripQuery(reference));
+    const relative = fileNameOf(stripQuery(reference));
     let file;
     try {
       file = await resolveInside(allowedRoot, fromDir, relative);
@@ -9302,7 +9337,7 @@ async function inlineHtml(html, htmlFile, allowedRoot, options = {}) {
     if (depth < MAX_IMPORT_DEPTH) {
       out2 = await replaceAsync(
         out2,
-        /@import\s+(?:url\(\s*)?(["']?)([^"')\s;]+)\1\s*\)?\s*([^;]*);/gi,
+        /@import\s+(?:url\(\s*)?(["']?)([^"')\s;]+)\1\s*\)?\s*([^;@{}]*);/gi,
         async (match) => {
           const reference = match[2] ?? "";
           const loaded = await load(fromDir, reference);
@@ -9315,14 +9350,14 @@ ${inner}
         }
       );
     }
-    return replaceAsync(out2, /url\(\s*(["']?)([^"')]+)\1\s*\)/gi, async (match) => {
-      const url = await dataUrl(fromDir, match[2] ?? "");
+    return replaceAsync(out2, /url\(\s*(?:"([^"]*)"|'([^']*)'|([^"')(\s]+))\s*\)/gi, async (match) => {
+      const url = await dataUrl(fromDir, match[1] ?? match[2] ?? match[3] ?? "");
       return url ? `url("${url}")` : match[0];
     });
   }
   const pageDir = path2.dirname(htmlFile);
   let out = html;
-  out = await replaceAsync(out, /<link\b[^>]*>/gi, async (match) => {
+  out = await replaceAsync(out, new RegExp(`<link\\b${TAG_INSIDE}*>`, "gi"), async (match) => {
     const tag = match[0];
     const rel = (attribute(tag, "rel") ?? "").toLowerCase().split(/\s+/);
     const href = attribute(tag, "href");
@@ -9342,12 +9377,11 @@ ${inner}
 ${css}
 </style>`;
   });
-  out = await replaceAsync(out, /<script\b([^>]*)>([\s\S]*?)<\/script>/gi, async (match) => {
-    const attrs = match[1] ?? "";
+  out = await replaceElements(out, "script", async ({ whole, attrs }) => {
     const src = attribute(` ${attrs}`, "src");
-    if (!src) return match[0];
+    if (!src) return whole;
     const loaded = await load(pageDir, src, !collect);
-    if (!loaded) return match[0];
+    if (!loaded) return whole;
     const rest = attrs.replace(/\ssrc\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/i, "");
     const code = loaded.bytes.toString("utf8").replace(/<\/script/gi, "<\\/script");
     return `<script${rest} data-dc-src="${escapeAttribute(src)}">
@@ -9356,15 +9390,15 @@ ${code}
   });
   out = await replaceAsync(
     out,
-    /(<(?:img|source|video|audio|track|input|image|use)\b[^>]*?\s)(src|poster|href|xlink:href)\s*=\s*("[^"]*"|'[^']*')/gi,
+    new RegExp(`(<(?:img|source|video|audio|track|input|image|use)\\b${TAG_INSIDE}*?\\s)(src|poster|href|xlink:href)\\s*=\\s*("[^"]*"|'[^']*')`, "gi"),
     async (match) => {
       const url = await dataUrl(pageDir, unquote(match[3] ?? ""));
       return url ? `${match[1]}${match[2]}="${escapeAttribute(url)}"` : match[0];
     }
   );
-  out = await replaceAsync(out, /<style\b([^>]*)>([\s\S]*?)<\/style>/gi, async (match) => {
-    if (/data-dc-href/.test(match[1] ?? "")) return match[0];
-    return `<style${match[1] ?? ""}>${await inlineCss(match[2] ?? "", pageDir, 0)}</style>`;
+  out = await replaceElements(out, "style", async ({ whole, attrs, body }) => {
+    if (/data-dc-href/.test(attrs)) return whole;
+    return `<style${attrs}>${await inlineCss(body, pageDir, 0)}</style>`;
   });
   out = await replaceAsync(out, /\sstyle\s*=\s*("[^"]*"|'[^']*')/gi, async (match) => {
     const quoted = match[1] ?? '""';
@@ -9608,10 +9642,11 @@ async function writeManifest(root, slug, manifest) {
 `);
 }
 async function listSlugs(root) {
+  const folder = designRoot(root);
   let entries;
   try {
-    await assertInsideDesign(root, designRoot(root));
-    entries = await readdir2(designRoot(root), { withFileTypes: true });
+    await assertInsideDesign(root, folder);
+    entries = await readdir2(folder, { withFileTypes: true });
   } catch (error) {
     if (isMissing(error)) return [];
     throw error;
@@ -9620,7 +9655,7 @@ async function listSlugs(root) {
   for (const entry of entries) {
     if (!entry.isDirectory() || !slugSchema.safeParse(entry.name).success) continue;
     try {
-      await stat2(path3.join(designRoot(root), entry.name, MANIFEST_FILE));
+      await stat2(path3.join(folder, entry.name, MANIFEST_FILE));
       slugs.push(entry.name);
     } catch {
     }
