@@ -232,6 +232,8 @@ interface Board {
   grownBy: number;
   /** The page's height answered a growth with the same growth again (it sizes itself with vh): the board stops following it. */
   followStopped: boolean;
+  /** When that growth was applied. */
+  grownAt: number;
   /** What this load's page signs its messages with (see buildSrcdoc): a page that took the frame over does not have it. */
   token: string;
   /** How many times the frame has finished loading since the canvas set its page. */
@@ -1298,6 +1300,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** A page that leaves again this soon after the design was loaded again for leaving is left as it is (a page that refreshes itself does this every time). */
   const LEAVE_AGAIN_MS = 10_000;
+  /** A page that sizes itself by its frame answers a resize within this long; a growth by the same amount later is new content. */
+  const LOOP_MS = 2000;
   /** The page's "loaded" message follows its frame's load; this long is allowed for it to arrive. */
   const LOADED_AFTER_LOAD_MS = 1000;
 
@@ -1557,6 +1561,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       stallTimer: null,
       grownBy: 0,
       followStopped: false,
+      grownAt: 0,
       token: "",
       loads: 0,
       pageLoaded: false,
@@ -4675,12 +4680,15 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const next = Math.min(MAX_PAGE_HEIGHT, Math.max(120, Math.ceil(height)));
     if (Math.abs(next - board.height) < 1) return;
     // A page that sizes itself with vh grows by every resize it is given: the same growth answering our resize means the loop has started.
+    // The page answers within moments; a repeat of the same growth long after is the page's content changing, which is followed.
     const grew = next - board.height;
-    if (board.grownBy > 0 && grew === board.grownBy) {
+    const now = Date.now();
+    if (board.grownBy > 0 && grew === board.grownBy && now - board.grownAt < LOOP_MS) {
       board.followStopped = true;
       return;
     }
     board.grownBy = grew > 0 ? grew : 0;
+    board.grownAt = now;
     board.height = next;
     queueLayout();
   }

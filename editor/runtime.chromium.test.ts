@@ -185,3 +185,51 @@ test('N4: in Chrome, a meta refresh in an artboard goes nowhere; a page that nav
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   }
 })
+
+test('N5: in Chrome, a page shorter than its frame reports its own height, and a page that fills the frame reports more than it', async () => {
+  if (!CHROME) {
+    console.log('skipped: no Chrome to load the documents in (set CHROME_PATH)')
+    return
+  }
+  const { server, seen, port } = await recordingServer()
+  const dir = mkdtempSync(join(tmpdir(), 'dc-n5-'))
+  try {
+    const token = 'tok456'
+    const pages = [
+      // 40 + 600 + 24 of body padding is 664, and the last paragraph's own margin is inside the 600.
+      buildSrcdoc(`<body style="margin:0;padding:40px 0 24px"><div style="height:600px">content</div></body>`, token),
+      // A body that is as tall as its frame, with a footer under it: the page is taller than the frame.
+      buildSrcdoc(`<body style="margin:0"><div style="min-height:100vh">screen</div><footer style="height:100px">footer</footer></body>`, token),
+      // The ordinary page with default margins.
+      buildSrcdoc(`<body><h1>Title</h1><p>Text</p></body>`, token),
+    ]
+    const outer = `<!doctype html><html><body><script>
+      var docs = ${JSON.stringify(pages).replace(/</g, '\\u003c')}, token = ${JSON.stringify(token)}, frames = [], heights = [];
+      addEventListener('message', function (e) {
+        var i = frames.findIndex(function (f) { return f.contentWindow === e.source });
+        if (i >= 0 && e.data && e.data.token === token && (e.data.type === 'ready' || e.data.type === 'size')) heights[i] = e.data.height;
+      });
+      docs.forEach(function (doc) {
+        var f = document.createElement('iframe');
+        f.setAttribute('sandbox', 'allow-scripts');
+        f.style.cssText = 'width:600px;height:900px;border:0';
+        f.srcdoc = doc;
+        frames.push(f);
+        document.body.append(f);
+      });
+      setTimeout(function () { fetch(${JSON.stringify(`http://127.0.0.1:${port}/result?`)} + encodeURIComponent(JSON.stringify(heights)), { mode: 'no-cors' }) }, 1500);
+    </script></body></html>`
+    const file = join(dir, 'heights.html')
+    writeFileSync(file, outer)
+    await runInChrome(file, join(dir, 'profile'), () => seen.some((path) => path.startsWith('/result?')))
+    const hit = seen.find((path) => path.startsWith('/result?'))
+    assert.ok(hit, `the page reported: ${JSON.stringify(seen)}`)
+    const heights = JSON.parse(decodeURIComponent(hit.slice('/result?'.length))) as number[]
+    assert.equal(heights[0], 664, 'a page in a taller frame is as tall as its content and its body padding, not as the frame (900)')
+    assert.ok(heights[1]! > 900, `a page that fills the frame and has a footer is taller than the frame: ${heights[1]}`)
+    assert.ok(heights[2]! < 200, `a short page with the default margins is far shorter than the frame: ${heights[2]}`)
+  } finally {
+    server.close()
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  }
+})

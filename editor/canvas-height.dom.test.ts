@@ -33,3 +33,15 @@ test('T10: an artboard follows its page when the page reports a new height, and 
   await c.settle(400)
   assert.equal(frameHeight(c), '900px', 'nor the ones after it')
 })
+
+test('T10: the same growth again a good while later is new content, and is followed', async () => {
+  const c = (m = await mountFake(Window, { artboards: followingArtboard as never }))
+  await c.settle(400)
+  fromPage(c, 'home', { type: 'ready', height: 700 })
+  fromPage(c, 'home', { type: 'size', height: 900 })
+  await c.settle(2300)
+  // A second section opens, as tall as the first: nothing the canvas did made the page grow.
+  fromPage(c, 'home', { type: 'size', height: 1100 })
+  await c.settle(400)
+  assert.equal(frameHeight(c), '1100px')
+})

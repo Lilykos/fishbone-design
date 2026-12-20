@@ -79,14 +79,19 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     var full = Math.max(d ? d.scrollHeight : 0, b ? b.scrollHeight : 0, d ? d.offsetHeight : 0);
     // The root is never shorter than the frame it is shown in, so a page that fits would report the frame's height.
     // When the page fits, its own height is the bottom of what it draws.
-    if (full > window.innerHeight || !b) return full;
+    if (!window.innerHeight || full > window.innerHeight || !b) return full;
+    // Space the body keeps below its last element is part of the page too.
     var bottom = 0;
     var all = b.getElementsByTagName("*");
     for (var i = 0; i < all.length; i++) {
       var r = all[i].getBoundingClientRect();
       if (r.bottom > bottom) bottom = r.bottom;
     }
-    return Math.ceil(bottom + window.scrollY);
+    var style = window.getComputedStyle(b);
+    bottom += (parseFloat(style.paddingBottom) || 0) + (parseFloat(style.marginBottom) || 0) + window.scrollY;
+    // A root that is shorter than the frame is as tall as its content (and its margins): that is the page's height too.
+    var root = d && d.offsetHeight < window.innerHeight ? d.offsetHeight : 0;
+    return Math.ceil(Math.max(bottom, root));
   }
 
   function reportSize() {
