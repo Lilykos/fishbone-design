@@ -1,6 +1,6 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
 import { z } from "../vendor/zod.js";
-import { commentStatusSchema, editTextSchema, moveStyleSchema, rectSchema, type TextTarget, textTargetSchema } from "./design";
+import { commentStatusSchema, editTextSchema, isOneLine, moveStyleSchema, rectSchema, type TextTarget, textTargetSchema } from "./design";
 
 /** Every message carries this marker, so the canvas ignores whatever else a design posts. */
 export const PROTOCOL_MARK = "design-canvas/1";
@@ -9,13 +9,19 @@ export const PROTOCOL_MARK = "design-canvas/1";
 export const canvasModeSchema = z.enum(["move", "hand", "comment", "preview"]);
 export type CanvasMode = z.infer<typeof canvasModeSchema>;
 
-/** What the runtime reports about a picked element; the canvas adds the artboard id. */
+/** A picked string that goes into an agent's request, so it is one line (T04). */
+const pickedLine = (max: number) => z.string().max(max).refine(isOneLine, "One line, without control characters");
+
+/**
+ * What the runtime reports about a picked element; the canvas adds the artboard id. The html keeps its
+ * line breaks (outerHTML has them) and is not written into a request, so only other control characters are refused.
+ */
 export const pickedSchema = z.object({
-  dcId: z.string().max(120).optional(),
-  path: z.string().max(2000),
-  tag: z.string().max(40),
-  text: z.string().max(200),
-  html: z.string().max(1200),
+  dcId: pickedLine(120).optional(),
+  path: pickedLine(2000),
+  tag: pickedLine(40),
+  text: pickedLine(200),
+  html: z.string().max(1200).refine((html) => !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/.test(html), "No control characters other than line breaks and tabs"),
   /** In page coordinates. */
   rect: rectSchema,
 });

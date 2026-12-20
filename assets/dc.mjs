@@ -8824,6 +8824,10 @@ var SIZE_PRESETS = {
   mobile: { width: 390, height: 844 }
 };
 var SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
+var CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
+function isOneLine(text) {
+  return !CONTROL_CHARS.test(text);
+}
 var slugSchema = kp.string().regex(SLUG, "Use lowercase letters, digits and dashes, starting with a letter or digit (at most 63)");
 var designKindSchema = kp.enum(["prototype", "wireframe", "one-pager", "slides", "other"]);
 var artboardSchema = kp.object({
@@ -8933,17 +8937,17 @@ var CLI_FILE = ".canvas/dc.mjs";
 var CLI = `node ${DESIGN_DIR}/${CLI_FILE}`;
 var GUIDE_PATH = `${DESIGN_DIR}/.canvas/GUIDE.md`;
 function oneLine(text, max) {
-  const flat = text.replace(/\s+/g, " ").trim();
+  const flat = text.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}\u2026` : flat;
 }
 function formatComment(comment, manifest) {
   const { anchor } = comment;
   const artboard = manifest?.artboards.find((candidate) => candidate.id === anchor.artboardId);
-  const where = artboard ? `${artboard.title} (${artboard.file})` : anchor.artboardId;
-  const element = anchor.dcId ? `[data-dc-id="${anchor.dcId}"]` : anchor.path;
+  const where = artboard ? `${oneLine(artboard.title, 120)} (${oneLine(artboard.file, 200)})` : oneLine(anchor.artboardId, 63);
+  const element = anchor.dcId ? `[data-dc-id="${oneLine(anchor.dcId, 120)}"]` : oneLine(anchor.path, 2e3);
   const lines = [
     `#${comment.number} on ${where}`,
-    `  Element: <${anchor.tag}> ${element}`
+    `  Element: <${oneLine(anchor.tag, 40)}> ${element}`
   ];
   if (anchor.text) lines.push(`  Text: "${oneLine(anchor.text, 120)}"`);
   lines.push(`  Comment: ${comment.body.replace(/\n/g, "\n    ")}`);
@@ -8957,7 +8961,7 @@ function formatTweaks(manifest, values) {
   return tweaks2.map((tweak) => {
     const value = effectiveValue(tweak, values);
     const changed = tweak.id in values ? ` (default ${cssValue(tweak, tweak.default)})` : "";
-    return `- ${tweak.id} "${tweak.label}": ${tweak.var} = ${cssValue(tweak, value)}${changed}`;
+    return `- ${tweak.id} "${oneLine(tweak.label, 60)}": ${tweak.var} = ${cssValue(tweak, value)}${changed}`;
   }).join("\n");
 }
 
@@ -8991,8 +8995,9 @@ drop the prefix and use \`node .canvas/dc.mjs\` instead. Each prints JSON and ex
 
 - \`${CLI2} create <slug> '<json>'\`: makes \`${folder}/<slug>/\` with design.json and a placeholder page per
   artboard, which you then overwrite. The JSON is \`{"title", "kind", "description"?, "artboards": [{"id",
-  "title", "width", "height"?, "group"?, "file"?}]}\`; \`file\` defaults to \`<id>.html\`. When your request's
-  create command ends in \`--request <id>\`, keep it: it records that you made the design.
+  "title", "width", "height"?, "group"?, "file"?}]}\`; \`file\` defaults to \`<id>.html\`. Titles and labels are one
+  line, with no line breaks. When your request's create command ends in \`--request <id>\`, keep it: it records
+  that you made the design.
 - \`${CLI2} list\`: the designs, with artboard and open-comment counts.
 - \`${CLI2} read <slug> [--all]\`: the manifest, open comments (each with the element it points at) and
   the tweak values the user set.
@@ -9878,12 +9883,17 @@ function placeholderPage(title, artboardTitle) {
 </html>
 `;
 }
+var lineText = (max) => kp.string().min(1).max(max).refine(isOneLine, "Use one line, without control characters or line breaks");
 var createInput = kp.object({
-  title: kp.string().min(1).max(200),
+  title: lineText(200),
   kind: designKindSchema,
   description: kp.string().max(4e3).optional(),
-  artboards: kp.array(artboardSchema.extend({ file: artboardSchema.shape.file.optional() })).min(1).max(48)
+  artboards: kp.array(artboardSchema.extend({ title: lineText(120), file: artboardSchema.shape.file.optional() })).min(1).max(48)
 });
+var lineTweaks = tweaksListSchema.refine(
+  (tweaks2) => tweaks2.every((tweak) => isOneLine(tweak.label)),
+  "Use one line for each tweak label, without control characters or line breaks"
+);
 async function create(root, args) {
   const slug = slugArg(args[0]);
   const flag = args.indexOf("--request");
@@ -9965,7 +9975,7 @@ async function resolve(root, args) {
 }
 async function tweaks(root, args) {
   const slug = slugArg(args[0]);
-  const parsed = tweaksListSchema.safeParse(parseJson2(args[1], "the tweaks JSON"));
+  const parsed = lineTweaks.safeParse(parseJson2(args[1], "the tweaks JSON"));
   if (!parsed.success) throw invalid(`Invalid tweaks: ${issues(parsed.error)}`);
   const manifest = await readManifest(root, slug);
   if (!manifest.manifest) throw invalid(manifest.error);

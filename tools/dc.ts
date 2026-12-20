@@ -7,7 +7,7 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "../vendor/zod.js";
-import { artboardSchema, CLI_FILE, designKindSchema, DESIGN_DIR, isOpen, LEGACY_DESIGN_DIRS, MANIFEST_FILE, type Manifest, manifestSchema, slugSchema } from "../shared/design";
+import { artboardSchema, CLI_FILE, designKindSchema, DESIGN_DIR, isOneLine, isOpen, LEGACY_DESIGN_DIRS, MANIFEST_FILE, type Manifest, manifestSchema, slugSchema } from "../shared/design";
 import { formatComment, formatTweaks } from "../shared/prompts";
 import { tweaksListSchema } from "../shared/tweaks";
 import { PageBudgetError, readPageSource } from "../worker/inline";
@@ -91,12 +91,21 @@ function placeholderPage(title: string, artboardTitle: string): string {
 `;
 }
 
+/** A title the agent gives on the command line: one line, so no design text can start a paragraph of a request (T04). */
+const lineText = (max: number) => z.string().min(1).max(max).refine(isOneLine, "Use one line, without control characters or line breaks");
+
 const createInput = z.object({
-  title: z.string().min(1).max(200),
+  title: lineText(200),
   kind: designKindSchema,
   description: z.string().max(4000).optional(),
-  artboards: z.array(artboardSchema.extend({ file: artboardSchema.shape.file.optional() })).min(1).max(48),
+  artboards: z.array(artboardSchema.extend({ title: lineText(120), file: artboardSchema.shape.file.optional() })).min(1).max(48),
 });
+
+/** Tweak labels are shown to the agent in its requests, so they are one line too (T04). */
+const lineTweaks = tweaksListSchema.refine(
+  (tweaks) => tweaks.every((tweak) => isOneLine(tweak.label)),
+  "Use one line for each tweak label, without control characters or line breaks",
+);
 
 async function create(root: string, args: string[]) {
   const slug = slugArg(args[0]);
@@ -186,7 +195,7 @@ async function resolve(root: string, args: string[]) {
 
 async function tweaks(root: string, args: string[]) {
   const slug = slugArg(args[0]);
-  const parsed = tweaksListSchema.safeParse(parseJson(args[1], "the tweaks JSON"));
+  const parsed = lineTweaks.safeParse(parseJson(args[1], "the tweaks JSON"));
   if (!parsed.success) throw invalid(`Invalid tweaks: ${issues(parsed.error)}`);
   const manifest = await store.readManifest(root, slug);
   if (!manifest.manifest) throw invalid(manifest.error);

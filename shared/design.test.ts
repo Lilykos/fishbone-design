@@ -19,3 +19,8 @@ test('names the Orca-specific files', () => {
   assert.equal(REQUESTS_DIR, '.requests')
   assert.equal(CLI_FILE, '.canvas/dc.mjs')
 })
+
+test('a design.json whose title has a newline still opens (T04: the read schema is not tightened)', () => {
+  assert.equal(manifestSchema.safeParse({ version: 1, title: 'Two\nlines', kind: 'other', artboards: [board('a')] }).success, true)
+  assert.equal(manifestSchema.safeParse({ version: 1, title: 'Two\nlines', kind: 'other', artboards: [{ ...board('a'), title: 'A\nB' }] }).success, true)
+})

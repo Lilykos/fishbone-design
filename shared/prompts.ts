@@ -10,8 +10,9 @@ import { cssValue, effectiveValue, prune, TWEAKS_CSS, type TweakValues } from ".
 /** The agent label that gives an agent the design tools even before its workspace uses the canvas. */
 export const ENABLED_LABEL = "design-canvas/enabled";
 
+/** Text on one line, at most `max` characters: a design's own text must not start a paragraph of the request (T04). */
 function oneLine(text: string, max: number): string {
-  const flat = text.replace(/\s+/g, " ").trim();
+  const flat = text.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
@@ -19,11 +20,11 @@ function oneLine(text: string, max: number): string {
 export function formatComment(comment: Comment, manifest: Manifest | null): string {
   const { anchor } = comment;
   const artboard = manifest?.artboards.find((candidate) => candidate.id === anchor.artboardId);
-  const where = artboard ? `${artboard.title} (${artboard.file})` : anchor.artboardId;
-  const element = anchor.dcId ? `[data-dc-id="${anchor.dcId}"]` : anchor.path;
+  const where = artboard ? `${oneLine(artboard.title, 120)} (${oneLine(artboard.file, 200)})` : oneLine(anchor.artboardId, 63);
+  const element = anchor.dcId ? `[data-dc-id="${oneLine(anchor.dcId, 120)}"]` : oneLine(anchor.path, 2000);
   const lines = [
     `#${comment.number} on ${where}`,
-    `  Element: <${anchor.tag}> ${element}`,
+    `  Element: <${oneLine(anchor.tag, 40)}> ${element}`,
   ];
   if (anchor.text) lines.push(`  Text: "${oneLine(anchor.text, 120)}"`);
   lines.push(`  Comment: ${comment.body.replace(/\n/g, "\n    ")}`);
@@ -33,7 +34,7 @@ export function formatComment(comment: Comment, manifest: Manifest | null): stri
 
 /** The message the canvas sends when the user hands over a batch of comments. */
 export function commentsPrompt(slug: string, manifest: Manifest | null, comments: readonly Comment[]): string {
-  const title = manifest ? `"${manifest.title}" ` : "";
+  const title = manifest ? `"${oneLine(manifest.title, 200)}" ` : "";
   return [
     `Please revise the design ${title}in ${DESIGN_DIR}/${slug}/ for ${comments.length === 1 ? "this comment" : `these ${comments.length} comments`} from fishbone Design:`,
     "",
@@ -95,7 +96,7 @@ export function formatTweaks(manifest: Manifest, values: TweakValues): string {
     .map((tweak) => {
       const value = effectiveValue(tweak, values);
       const changed = tweak.id in values ? ` (default ${cssValue(tweak, tweak.default)})` : "";
-      return `- ${tweak.id} "${tweak.label}": ${tweak.var} = ${cssValue(tweak, value)}${changed}`;
+      return `- ${tweak.id} "${oneLine(tweak.label, 60)}": ${tweak.var} = ${cssValue(tweak, value)}${changed}`;
     })
     .join("\n");
 }
@@ -106,9 +107,9 @@ export function applyTweaksPrompt(slug: string, manifest: Manifest, values: Twea
   const changed = prune(tweaks, values);
   const lines = tweaks
     .filter((tweak) => tweak.id in changed)
-    .map((tweak) => `- ${tweak.id} "${tweak.label}": ${tweak.var} = ${cssValue(tweak, changed[tweak.id]!)} (now ${cssValue(tweak, tweak.default)})`);
+    .map((tweak) => `- ${tweak.id} "${oneLine(tweak.label, 60)}": ${tweak.var} = ${cssValue(tweak, changed[tweak.id]!)} (now ${cssValue(tweak, tweak.default)})`);
   return [
-    `Please make these tweak values from fishbone Design part of the design "${manifest.title}" in ${DESIGN_DIR}/${slug}/:`,
+    `Please make these tweak values from fishbone Design part of the design "${oneLine(manifest.title, 200)}" in ${DESIGN_DIR}/${slug}/:`,
     "",
     lines.join("\n"),
     "",
@@ -118,7 +119,7 @@ export function applyTweaksPrompt(slug: string, manifest: Manifest, values: Twea
 
 /** Asks the agent to pick what is worth tuning in a design and expose it as tweaks. */
 export function tweaksPrompt(slug: string, manifest: Manifest | null): string {
-  const title = manifest ? `"${manifest.title}" ` : "";
+  const title = manifest ? `"${oneLine(manifest.title, 200)}" ` : "";
   const existing = manifest?.tweaks?.length ? ` It already has ${manifest.tweaks.map((tweak) => tweak.id).join(", ")}; keep those and add what is missing.` : "";
   return [
     `Please add tweaks to the design ${title}in ${DESIGN_DIR}/${slug}/: the 3 to 6 values most worth tuning by hand, such as the accent color, spacing, corner radius, type scale or a layout switch.${existing}`,
@@ -130,7 +131,7 @@ export function tweaksPrompt(slug: string, manifest: Manifest | null): string {
 /** Asks the agent to repair a design.json the canvas can't read; `reason` is the plain-words cause. */
 export function fixDesignPrompt(slug: string, reason: string): string {
   return [
-    `The design in ${DESIGN_DIR}/${slug}/ can't be opened on fishbone Design: ${reason}`,
+    `The design in ${DESIGN_DIR}/${slug}/ can't be opened on fishbone Design: ${oneLine(reason, 500)}`,
     "",
     `Please fix ${DESIGN_DIR}/${slug}/design.json so it is valid again. Keep the design's content and its artboards as they are and change only what is needed. Read ${GUIDE_PATH} for the format, and finish with \`${CLI} validate\`.`,
   ].join("\n");
