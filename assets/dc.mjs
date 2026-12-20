@@ -8866,6 +8866,16 @@ var manifestSchema = kp.object({
     files.add(artboard.file);
   });
 });
+function caseClash(files) {
+  const seen = /* @__PURE__ */ new Map();
+  for (const file of files) {
+    const key = file.toLowerCase();
+    const other = seen.get(key);
+    if (other !== void 0 && other !== file) return [other, file];
+    seen.set(key, file);
+  }
+  return null;
+}
 var rectSchema = kp.object({
   x: kp.number(),
   y: kp.number(),
@@ -10002,6 +10012,8 @@ async function create(root, args) {
   };
   const checked = manifestSchema.safeParse(manifest);
   if (!checked.success) throw invalid(`Invalid design: ${issues(checked.error)}`);
+  const clash = caseClash(checked.data.artboards.map((artboard) => artboard.file));
+  if (clash) throw invalid(`${clash[0]} and ${clash[1]} are one file on macOS and Windows. Give the artboards file names that differ in more than case.`);
   await initCanvas(root);
   await mkdirInside(root, dir);
   if (requestId) await markCreated(root, slug, requestId);
@@ -10081,6 +10093,8 @@ async function validate(root, args) {
       problems.push(manifest.error);
       continue;
     }
+    const clash = caseClash(manifest.manifest.artboards.map((artboard) => artboard.file));
+    if (clash) problems.push(`${slug}: ${clash[0]} and ${clash[1]} are one file on macOS and Windows; rename one of them`);
     try {
       await readComments(root, slug);
     } catch (error) {

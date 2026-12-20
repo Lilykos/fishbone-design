@@ -7,7 +7,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "../vendor/zod.js";
-import { artboardSchema, CLI_FILE, designKindSchema, DESIGN_DIR, isOneLine, isOpen, LEGACY_DESIGN_DIRS, MANIFEST_FILE, type Manifest, manifestSchema, slugSchema } from "../shared/design";
+import { artboardSchema, caseClash, CLI_FILE, designKindSchema, DESIGN_DIR, isOneLine, isOpen, LEGACY_DESIGN_DIRS, MANIFEST_FILE, type Manifest, manifestSchema, slugSchema } from "../shared/design";
 import { formatComment, formatTweaks } from "../shared/prompts";
 import { megabytes } from "../shared/page-budget";
 import { TWEAKS_CSS, tweaksListSchema } from "../shared/tweaks";
@@ -203,6 +203,8 @@ async function create(root: string, args: string[]) {
   };
   const checked = manifestSchema.safeParse(manifest);
   if (!checked.success) throw invalid(`Invalid design: ${issues(checked.error)}`);
+  const clash = caseClash(checked.data.artboards.map((artboard) => artboard.file));
+  if (clash) throw invalid(`${clash[0]} and ${clash[1]} are one file on macOS and Windows. Give the artboards file names that differ in more than case.`);
   await store.initCanvas(root);
   await store.mkdirInside(root, dir);
   // Before design.json, so the design never shows without it.
@@ -290,6 +292,8 @@ async function validate(root: string, args: string[]) {
       problems.push(manifest.error);
       continue;
     }
+    const clash = caseClash(manifest.manifest.artboards.map((artboard) => artboard.file));
+    if (clash) problems.push(`${slug}: ${clash[0]} and ${clash[1]} are one file on macOS and Windows; rename one of them`);
     try {
       await store.readComments(root, slug);
     } catch (error) {
