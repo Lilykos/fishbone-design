@@ -86,6 +86,8 @@ export function paintHeadline(host: HTMLElement, headline: Headline | null): voi
   host.hidden = headline === null;
   if (!headline) {
     host.replaceChildren();
+    // The key stands for what is drawn; once nothing is drawn, the next headline must draw again.
+    delete host.dataset.key;
     return;
   }
   const key = `${headline.pill}|${headline.rest}|${headline.warn ? 1 : 0}`;
