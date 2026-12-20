@@ -166,3 +166,76 @@ test('a zip import whose shared file is assets/dc.mjs does not replace the insta
   assert.equal(runInstalled(root, ['create', 'demo', SPEC]), 0)
   assert.ok(readFileSync(installed).equals(before), 'the installed CLI changed')
 })
+
+// ---- validate says what the canvas cannot show (T16) ------------------------------------------
+
+const PAGE = (head: string, body = '') => `<!doctype html><html><head>${head}</head><body><main data-dc-id="m">${body}</main></body></html>`
+
+function writePage(root: string, slug: string, file: string, html: string): void {
+  writeFileSync(path.join(root, 'fishbone-design', slug, file), html)
+}
+
+const problemsOf = (r: { out: any }): string[] => r.out?.problems ?? []
+
+test('T16: validate passes a page whose local image exists and whose website link is only a link', () => {
+  const root = makeRoot(['minimal'])
+  mkdirSync(path.join(root, 'fishbone-design/minimal/img'), { recursive: true })
+  writeFileSync(path.join(root, 'fishbone-design/minimal/img/ok.png'), 'png')
+  writePage(root, 'minimal', 'a.html', PAGE('<link rel="canonical" href="https://example.com/">', '<img src="img/ok.png"><a href="https://example.com">site</a>'))
+  const r = dc(root, ['validate', 'minimal'])
+  assert.equal(r.code, 0, JSON.stringify(r.out))
+})
+
+test('T16: validate flags a page still holding the placeholder from create, and names the file', () => {
+  const root = makeRoot([])
+  const spec = { title: 'Fresh', kind: 'wireframe', artboards: [{ id: 'home', title: 'Home', width: 390, height: 844 }] }
+  assert.equal(dc(root, ['create', 'fresh', JSON.stringify(spec)]).code, 0)
+  const r = dc(root, ['validate', 'fresh'])
+  assert.equal(r.code, 2, JSON.stringify(r.out))
+  assert.ok(problemsOf(r).some((problem) => /^fresh\/home\.html is still the placeholder/.test(problem)), JSON.stringify(r.out))
+})
+
+test('T16: validate flags a page that loads a script or a font from the web, and names the file', () => {
+  const root = makeRoot(['minimal'])
+  writePage(root, 'minimal', 'a.html', PAGE('<script src="https://cdn.example.com/lib.js"></script><style>@font-face { src: url(https://fonts.example.com/x.woff2); }</style>'))
+  const r = dc(root, ['validate', 'minimal'])
+  assert.equal(r.code, 2, JSON.stringify(r.out))
+  assert.ok(problemsOf(r).some((problem) => /^minimal\/a\.html loads https:\/\/cdn\.example\.com\/lib\.js from the web/.test(problem)), JSON.stringify(r.out))
+  assert.ok(problemsOf(r).some((problem) => /^minimal\/a\.html loads https:\/\/fonts\.example\.com\/x\.woff2 from the web/.test(problem)), JSON.stringify(r.out))
+})
+
+test('T16: validate flags a local file the page refers to that is missing, and names it', () => {
+  const root = makeRoot(['minimal'])
+  writePage(root, 'minimal', 'a.html', PAGE('', '<img src="img/hero.png">'))
+  const r = dc(root, ['validate', 'minimal'])
+  assert.equal(r.code, 2, JSON.stringify(r.out))
+  assert.ok(problemsOf(r).some((problem) => /^minimal\/a\.html refers to img\/hero\.png, which is missing/.test(problem)), JSON.stringify(r.out))
+})
+
+test('T16: validate flags a local file over the 8 MB asset limit, and names it', () => {
+  const root = makeRoot(['minimal'])
+  mkdirSync(path.join(root, 'fishbone-design/minimal/img'), { recursive: true })
+  writeFileSync(path.join(root, 'fishbone-design/minimal/img/big.png'), Buffer.alloc(8 * 1024 * 1024 + 1))
+  writePage(root, 'minimal', 'a.html', PAGE('', '<img src="img/big.png">'))
+  const r = dc(root, ['validate', 'minimal'])
+  assert.equal(r.code, 2, JSON.stringify(r.out))
+  assert.ok(problemsOf(r).some((problem) => /^minimal\/a\.html refers to img\/big\.png, which is over 8 MB/.test(problem)), JSON.stringify(r.out))
+})
+
+test('T16: validate flags a page that refers to local files more than 2000 times, and names it', () => {
+  const root = makeRoot(['minimal'])
+  mkdirSync(path.join(root, 'fishbone-design/minimal/img'), { recursive: true })
+  writeFileSync(path.join(root, 'fishbone-design/minimal/img/ok.png'), 'png')
+  writePage(root, 'minimal', 'a.html', PAGE('', '<img src="img/ok.png">'.repeat(2001)))
+  const r = dc(root, ['validate', 'minimal'])
+  assert.equal(r.code, 2, JSON.stringify(r.out))
+  assert.ok(problemsOf(r).some((problem) => /^minimal\/a\.html refers to files more than 2000 times/.test(problem)), JSON.stringify(r.out))
+})
+
+test('T16: validate flags a tweaks.json that cannot be read, and names the file', () => {
+  const root = makeRoot(['minimal'])
+  writeFileSync(path.join(root, 'fishbone-design/minimal/tweaks.json'), '{"version":1,"values":{"accent":')
+  const r = dc(root, ['validate', 'minimal'])
+  assert.equal(r.code, 2, JSON.stringify(r.out))
+  assert.ok(problemsOf(r).some((problem) => /^minimal\/tweaks\.json is not valid JSON/.test(problem)), JSON.stringify(r.out))
+})

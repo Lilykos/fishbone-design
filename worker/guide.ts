@@ -39,7 +39,7 @@ drop the prefix and use \`node .canvas/dc.mjs\` instead. Each prints JSON and ex
   comments resolved, one line each. The canvas shows each note on its comment. Use the comment ids
   your request's resolve command names (\`read\` lists them too), so you resolve exactly those.
 - \`${CLI} tweaks <slug> '<json list>'\`: replaces the design's tweaks (below); \`@file.json\` reads a file.
-- \`${CLI} validate [slug]\`: checks manifests, comments and pages. Run it when you finish.
+- \`${CLI} validate [slug]\`: checks manifests, comments, tweak values and pages, including that the canvas can show each page (no placeholder left, no scripts or fonts from the web, local files present and within the size limits). Run it when you finish.
 
 ## Layout
 

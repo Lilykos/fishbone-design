@@ -2,7 +2,7 @@
 // fishbone Design agent CLI (generated from tools/dc.ts).
 
 // tools/dc.ts
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { writeFile as writeFile2 } from "node:fs/promises";
 import path4 from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8965,6 +8965,15 @@ function formatTweaks(manifest, values) {
   }).join("\n");
 }
 
+// shared/page-budget.ts
+var MAX_PAGE_SOURCE = 8 * 1024 * 1024;
+var MAX_INLINED_BYTES = 24 * 1024 * 1024;
+var MAX_INLINED_FILES = 2e3;
+var MAX_PAGE_CHARS = MAX_PAGE_SOURCE + Math.ceil(MAX_INLINED_BYTES / 3) * 4 + MAX_INLINED_FILES * 256;
+function megabytes(bytes) {
+  return `${Math.round(bytes / (1024 * 1024))} MB`;
+}
+
 // worker/inline.ts
 import { readFile as readFile2, stat } from "node:fs/promises";
 import path2 from "node:path";
@@ -9005,7 +9014,7 @@ drop the prefix and use \`node .canvas/dc.mjs\` instead. Each prints JSON and ex
   comments resolved, one line each. The canvas shows each note on its comment. Use the comment ids
   your request's resolve command names (\`read\` lists them too), so you resolve exactly those.
 - \`${CLI2} tweaks <slug> '<json list>'\`: replaces the design's tweaks (below); \`@file.json\` reads a file.
-- \`${CLI2} validate [slug]\`: checks manifests, comments and pages. Run it when you finish.
+- \`${CLI2} validate [slug]\`: checks manifests, comments, tweak values and pages, including that the canvas can show each page (no placeholder left, no scripts or fonts from the web, local files present and within the size limits). Run it when you finish.
 
 ## Layout
 
@@ -9159,15 +9168,6 @@ async function assertInsideDesign(workspaceRoot, target) {
     }
     if (at2 === base2) return;
   }
-}
-
-// shared/page-budget.ts
-var MAX_PAGE_SOURCE = 8 * 1024 * 1024;
-var MAX_INLINED_BYTES = 24 * 1024 * 1024;
-var MAX_INLINED_FILES = 2e3;
-var MAX_PAGE_CHARS = MAX_PAGE_SOURCE + Math.ceil(MAX_INLINED_BYTES / 3) * 4 + MAX_INLINED_FILES * 256;
-function megabytes(bytes) {
-  return `${Math.round(bytes / (1024 * 1024))} MB`;
 }
 
 // worker/inline.ts
@@ -9824,7 +9824,7 @@ var USAGE = `node ${DESIGN_DIR}/${CLI_FILE} <command>
   read <slug> [--all]               manifest, open comments (--all: resolved too) and tweak values
   resolve <slug> <id|n> <note> ...  mark comments resolved, one note each (by the ids your request names)
   tweaks <slug> '<json>'            replace the design's tweaks (a JSON list, or @file.json)
-  validate [slug]                   check manifests, comments and pages`;
+  validate [slug]                   check manifests, comments, tweak values and pages, and that the canvas can show them`;
 var Exit = class extends Error {
   constructor(code, payload) {
     super("exit");
@@ -9860,6 +9860,22 @@ function slugArg(value) {
   const parsed = slugSchema.safeParse(value);
   if (!parsed.success) throw usage(`Give a design slug (lowercase letters, digits, dashes): ${value ?? "(none)"}`);
   return parsed.data;
+}
+var PLACEHOLDER_MARK = 'data-dc-id="placeholder"';
+function webLoads(html) {
+  const found = [];
+  for (const tag of html.matchAll(/<(script|link|img|source|video|audio|track|iframe|embed|image|use|input)\b[^>]*>/gi)) {
+    const text = tag[0];
+    if (/^<link\b/i.test(text) && !/\brel\s*=\s*["']?[^"'>]*\b(?:stylesheet|icon|preload|prefetch|modulepreload)\b/i.test(text)) continue;
+    for (const attr of text.matchAll(/\s(?:src|poster|href|xlink:href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
+      const value = (attr[1] ?? attr[2] ?? attr[3] ?? "").trim();
+      if (/^(?:https?:)?\/\//i.test(value)) found.push(value);
+    }
+  }
+  for (const css of html.matchAll(/@import\s+["']?\s*((?:https?:)?\/\/[^"'\s)]*)|(?<![\w$.-])url\(\s*["']?\s*((?:https?:)?\/\/[^"'\s)]*)/g)) {
+    found.push((css[1] ?? css[2] ?? "").trim());
+  }
+  return [...new Set(found)];
 }
 function placeholderPage(title, artboardTitle) {
   return `<!doctype html>
@@ -9996,17 +10012,43 @@ async function validate(root, args) {
     } catch (error) {
       problems.push(`${slug}/comments.json: ${error.message}`);
     }
+    try {
+      await readTweakValues(root, slug);
+    } catch (error) {
+      problems.push(error.message);
+    }
+    const dir = designDir(root, slug);
     for (const artboard of manifest.manifest.artboards) {
+      const name = `${slug}/${artboard.file}`;
+      let file;
       let html;
       try {
-        html = await readPageSource(await resolveInside(designDir(root, slug), designDir(root, slug), artboard.file));
+        file = await resolveInside(dir, dir, artboard.file);
+        html = await readPageSource(file);
       } catch (error) {
-        if (error instanceof PathError) problems.push(`${slug}/${artboard.file}: ${error.message}`);
+        if (error instanceof PathError) problems.push(`${name}: ${error.message}`);
         else if (error instanceof PageBudgetError) problems.push(`${slug}/${error.message.replace(/^\[\w+\] /, "")}, so the canvas can't show it. Make the page smaller or split it into more artboards.`);
-        else problems.push(`${slug}/${artboard.file} is missing (artboard ${artboard.id})`);
+        else problems.push(`${name} is missing (artboard ${artboard.id})`);
         continue;
       }
-      if (!/data-dc-id\s*=/.test(html)) problems.push(`${slug}/${artboard.file} has no data-dc-id, so comments can only point at positions`);
+      if (!/data-dc-id\s*=/.test(html)) problems.push(`${name} has no data-dc-id, so comments can only point at positions`);
+      if (html.includes(PLACEHOLDER_MARK)) problems.push(`${name} is still the placeholder from create, so the canvas shows it as not drawn yet. Write the artboard's page there.`);
+      for (const url of webLoads(html)) problems.push(`${name} loads ${url} from the web, which the canvas blocks. Use a local copy in the design folder, or drop it.`);
+      let inlined;
+      try {
+        inlined = await inlineHtml(html, file, designRoot(root));
+      } catch (error) {
+        if (error instanceof PageBudgetError) {
+          problems.push(`${slug}/${error.message.replace(/^\[\w+\] /, "")}, so the canvas can't show it. Make the page smaller or split it into more artboards.`);
+          continue;
+        }
+        throw error;
+      }
+      for (const used of inlined.files) {
+        const reference = path4.relative(dir, used);
+        if (!existsSync(used)) problems.push(`${name} refers to ${reference}, which is missing`);
+        else if (statSync(used).size > MAX_ASSET_BYTES) problems.push(`${name} refers to ${reference}, which is over ${megabytes(MAX_ASSET_BYTES)}, so the canvas can't show it`);
+      }
     }
   }
   if (!existsSync(designRoot(root))) problems.push(`No ${DESIGN_DIR}/ folder here`);
