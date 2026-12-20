@@ -8979,7 +8979,7 @@ import { readFile as readFile2, stat } from "node:fs/promises";
 import path2 from "node:path";
 
 // worker/paths.ts
-import { lstatSync, readdirSync } from "node:fs";
+import { lstatSync, opendirSync, readdirSync } from "node:fs";
 import { readdir, readFile, realpath, rename } from "node:fs/promises";
 import path from "node:path";
 
@@ -9106,14 +9106,23 @@ function isCanvasFolder(folder) {
     (marker) => lstatSync(path.join(folder, marker), { throwIfNoEntry: false })?.isFile()
   );
 }
-function countDesigns(folder) {
-  let entries;
+function isDesignFolder(folder, entry) {
+  return entry.isDirectory() && lstatSync(path.join(folder, entry.name, MANIFEST_FILE), { throwIfNoEntry: false })?.isFile() === true;
+}
+function hasDesign(folder) {
+  let dir;
   try {
-    entries = readdirSync(folder, { withFileTypes: true });
+    dir = opendirSync(folder);
   } catch {
-    return 0;
+    return false;
   }
-  return entries.filter((entry) => entry.isDirectory() && lstatSync(path.join(folder, entry.name, MANIFEST_FILE), { throwIfNoEntry: false })?.isFile()).length;
+  try {
+    let entry = dir.readSync();
+    while (entry && !isDesignFolder(folder, entry)) entry = dir.readSync();
+    return entry !== null;
+  } finally {
+    dir.closeSync();
+  }
 }
 function legacyCanvases(workspaceRoot) {
   return LEGACY_DESIGN_DIRS.map((name) => path.join(workspaceRoot, name)).filter(
@@ -9122,12 +9131,11 @@ function legacyCanvases(workspaceRoot) {
 }
 function designRoot(workspaceRoot) {
   const current = path.join(workspaceRoot, DESIGN_DIR);
-  const legacy = legacyCanvases(workspaceRoot);
   if (isCanvasFolder(current)) {
-    if (countDesigns(current) > 0) return current;
-    return legacy.find((folder) => countDesigns(folder) > 0) ?? current;
+    if (hasDesign(current)) return current;
+    return legacyCanvases(workspaceRoot).find((folder) => hasDesign(folder)) ?? current;
   }
-  return legacy[0] ?? current;
+  return legacyCanvases(workspaceRoot)[0] ?? current;
 }
 function designDir(workspaceRoot, slug) {
   return path.join(designRoot(workspaceRoot), slug);
@@ -9634,10 +9642,11 @@ async function writeManifest(root, slug, manifest) {
 `);
 }
 async function listSlugs(root) {
+  const folder = designRoot(root);
   let entries;
   try {
-    await assertInsideDesign(root, designRoot(root));
-    entries = await readdir2(designRoot(root), { withFileTypes: true });
+    await assertInsideDesign(root, folder);
+    entries = await readdir2(folder, { withFileTypes: true });
   } catch (error) {
     if (isMissing(error)) return [];
     throw error;
@@ -9646,7 +9655,7 @@ async function listSlugs(root) {
   for (const entry of entries) {
     if (!entry.isDirectory() || !slugSchema.safeParse(entry.name).success) continue;
     try {
-      await stat2(path3.join(designRoot(root), entry.name, MANIFEST_FILE));
+      await stat2(path3.join(folder, entry.name, MANIFEST_FILE));
       slugs.push(entry.name);
     } catch {
     }

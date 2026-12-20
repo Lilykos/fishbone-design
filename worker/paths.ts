@@ -1,5 +1,5 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
-import { lstatSync, readdirSync } from "node:fs";
+import { lstatSync, opendirSync, readdirSync, type Dir } from "node:fs";
 import { readdir, readFile, realpath, rename } from "node:fs/promises";
 import path from "node:path";
 import { CANVAS_ENTRY, CANVAS_FILE, DESIGN_DIR, LEGACY_DESIGN_DIRS, MANIFEST_FILE, README_FILE, REQUESTS_DIR, TRASH_DIR } from "../shared/design";
@@ -14,6 +14,11 @@ export function isCanvasFolder(folder: string): boolean {
   );
 }
 
+/** Whether a child folder of the canvas folder holds a design.json, which makes it a design folder. */
+function isDesignFolder(folder: string, entry: { name: string; isDirectory(): boolean }): boolean {
+  return entry.isDirectory() && lstatSync(path.join(folder, entry.name, MANIFEST_FILE), { throwIfNoEntry: false })?.isFile() === true;
+}
+
 /** How many design folders (a child folder with a design.json) a canvas folder holds. */
 function countDesigns(folder: string): number {
   let entries;
@@ -22,7 +27,28 @@ function countDesigns(folder: string): number {
   } catch {
     return 0;
   }
-  return entries.filter((entry) => entry.isDirectory() && lstatSync(path.join(folder, entry.name, MANIFEST_FILE), { throwIfNoEntry: false })?.isFile()).length;
+  return entries.filter((entry) => isDesignFolder(folder, entry)).length;
+}
+
+/**
+ * Whether a canvas folder holds any design folder. It stops at the first one: designRoot asks this on every lookup, and counting
+ * all of a 300-design canvas on each of them made a listing quadratic (#88).
+ */
+function hasDesign(folder: string): boolean {
+  let dir: Dir;
+  try {
+    dir = opendirSync(folder);
+  } catch {
+    return false;
+  }
+  try {
+    // Entries are read one at a time, so the folder is not read whole when its first entries are designs.
+    let entry = dir.readSync();
+    while (entry && !isDesignFolder(folder, entry)) entry = dir.readSync();
+    return entry !== null;
+  } finally {
+    dir.closeSync();
+  }
 }
 
 /** The workspace's canvases still under an older name (orcanvas/, design/), newest name first. */
@@ -40,12 +66,11 @@ function legacyCanvases(workspaceRoot: string): string[] {
  */
 export function designRoot(workspaceRoot: string): string {
   const current = path.join(workspaceRoot, DESIGN_DIR);
-  const legacy = legacyCanvases(workspaceRoot);
   if (isCanvasFolder(current)) {
-    if (countDesigns(current) > 0) return current;
-    return legacy.find((folder) => countDesigns(folder) > 0) ?? current;
+    if (hasDesign(current)) return current;
+    return legacyCanvases(workspaceRoot).find((folder) => hasDesign(folder)) ?? current;
   }
-  return legacy[0] ?? current;
+  return legacyCanvases(workspaceRoot)[0] ?? current;
 }
 
 /**
