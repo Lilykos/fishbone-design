@@ -117,13 +117,24 @@ export function findByDcId(html: string, dcId: string): StartTag[] {
   return scanStartTags(html).filter((tag) => tag.attributes.some((attr) => attr.name === "data-dc-id" && attr.value === dcId));
 }
 
-/** Splits `a: b; c: url(x;y)` into declarations, keeping semicolons inside parentheses and quotes. */
+/** A character reference such as `&quot;` or `&#39;`. Its `;` ends the reference, not a declaration. */
+const CHARACTER_REFERENCE = /^&#?[A-Za-z0-9]+;/;
+
+/** Splits `a: b; c: url(x;y)` into declarations, keeping semicolons inside parentheses, quotes and character references. */
 export function splitDeclarations(style: string): string[] {
   const parts: string[] = [];
   let depth = 0;
   let quote = "";
   let current = "";
-  for (const char of style) {
+  for (let i = 0; i < style.length; i++) {
+    const char = style[i]!;
+    // The attribute's text is as written, so a reference is copied through whole, its `;` included.
+    const reference = char === "&" ? CHARACTER_REFERENCE.exec(style.slice(i))?.[0] : undefined;
+    if (reference) {
+      current += reference;
+      i += reference.length - 1;
+      continue;
+    }
     if (quote) {
       if (char === quote) quote = "";
     } else if (char === '"' || char === "'") quote = char;
