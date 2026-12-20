@@ -212,12 +212,16 @@ test('N5: in Chrome, a page shorter than its frame reports its own height, and a
       docs.forEach(function (doc) {
         var f = document.createElement('iframe');
         f.setAttribute('sandbox', 'allow-scripts');
-        f.style.cssText = 'width:600px;height:900px;border:0';
+        // On top of one another, so that every frame is in view: a frame out of view is not laid out, and reports nothing.
+        f.style.cssText = 'position:absolute;left:0;top:0;width:600px;height:900px;border:0';
         f.srcdoc = doc;
         frames.push(f);
         document.body.append(f);
       });
-      setTimeout(function () { fetch(${JSON.stringify(`http://127.0.0.1:${port}/result?`)} + encodeURIComponent(JSON.stringify(heights)), { mode: 'no-cors' }) }, 1500);
+      // A page reports its height once it has been laid out, which a slow run does later: report when all three have, or at the end.
+      function report() { fetch(${JSON.stringify(`http://127.0.0.1:${port}/result?`)} + encodeURIComponent(JSON.stringify(heights)), { mode: 'no-cors' }) }
+      var poll = setInterval(function () { if (heights.length === 3 && heights.every(function (h) { return h > 100 })) { clearInterval(poll); setTimeout(report, 300) } }, 100);
+      setTimeout(report, 12000);
     </script></body></html>`
     const file = join(dir, 'heights.html')
     writeFileSync(file, outer)

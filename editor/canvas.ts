@@ -2605,6 +2605,29 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     );
   }
 
+  /**
+   * A new version waited while text was typed in this page. The typed text is written first, and the page then loads from
+   * what the file holds, so it shows the new version and the typing; loading the version that came would drop the typing
+   * from the screen while the file keeps it.
+   */
+  async function reloadAfterTyping(board: Board): Promise<void> {
+    const frame = board.frame;
+    const wrote = board.selfVersion;
+    await board.writing;
+    if (board.frame !== frame || !board.frame) return;
+    // Typing began again while the write was going: it waits for that typing too.
+    if (board.editing) {
+      board.reloadWaiting = true;
+      return;
+    }
+    if (board.selfVersion === wrote) {
+      loadFrame(board);
+      return;
+    }
+    board.selfVersion = null;
+    await loadDesign();
+  }
+
   /** Writes one text node's text, which the page shows already. */
   function writeText(board: Board, owner: string, target: TextTarget, from: string, to: string): Promise<boolean> {
     return writePage(
@@ -4635,7 +4658,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         // The typing is over: a new version that came meanwhile loads now.
         if (!message.on && board.reloadWaiting) {
           board.reloadWaiting = false;
-          loadFrame(board);
+          void reloadAfterTyping(board);
         }
         queueMounts();
         break;

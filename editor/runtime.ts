@@ -386,8 +386,9 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     if (done.span.parentNode) done.span.parentNode.replaceChild(node, done.span);
     var selection = window.getSelection();
     if (selection) selection.removeAllRanges();
-    post({ type: "editing", on: false });
+    // The text first: the canvas starts writing it before it hears the typing is over, so it can wait for the write.
     if (commit && text !== done.before) post({ type: "text-edited", target: done.target, before: done.before, after: text });
+    post({ type: "editing", on: false });
     schedule();
   }
 
