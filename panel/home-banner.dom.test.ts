@@ -19,6 +19,8 @@ const banner = (home: Home) => home.$('.bannerhost .card')
 const kind = (node: Element) => [...node.classList].filter((name) => name !== 'enter').join(' ')
 const review: Banner = { kind: 'review', tone: 'needs', text: 'Claude revised Pricing page and resolved 2 of your comments.', short: '1 to review', slug: 'pricing', round: 2 }
 const agent = (state: 'working' | 'done', since: number) => ({ state, agent: 'claude', name: 'Claude', terminalId: 'term-1', since })
+// Elements are compared with === and a plain message: assert.equal on two happy-dom elements walks their whole window to print a failure, and the test file never finishes.
+const same = (actual: unknown, expected: unknown, message: string) => assert.ok(actual === expected, message)
 const button = (home: Home, text: string) => home.$$('.bannerhost button, .callout button').find((b) => b.textContent!.trim() === text) as HTMLButtonElement | undefined
 const headline = (home: Home) => [home.$('.headline .hl-pill')!.textContent, home.$('.headline .hl-rest')?.textContent ?? '']
 const needsRows = (home: Home) => home.$$('section[aria-label="Needs you"] .design')
@@ -339,4 +341,40 @@ test('Claude drawing while an unrelated Codex waits: the Working card names Clau
   button(home, 'Stop')!.click()
   await home.dom.settle()
   assert.deepEqual(home.requests.filter((r) => r.name === 'dc.stop').at(-1), { name: 'dc.stop', input: { ws: 'w1' } })
+})
+
+// ---- Focus survives a status update (#79): the buttons are updated in place, and the composer card is not moved (checked in Chrome too) ----
+
+test('a status update does not take the composer card out and put it back, so the brief keeps focus', async () => {
+  const home = await panel()
+  const card = home.$('.composercard')!
+  const brief = home.$('.composercard textarea')!
+  const removed: Node[] = []
+  const observer = new home.dom.win.MutationObserver((records) => {
+    for (const record of records) removed.push(...(record.removedNodes as unknown as Node[]))
+  })
+  observer.observe(home.dom.document.body as never, { childList: true, subtree: true })
+  await home.pushStatus(drawingStatus(home, true))
+  await home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('done', Date.now()), banner: review }))
+  await home.changed()
+  observer.disconnect()
+  assert.equal(removed.includes(card as never), false, 'the composer card is not removed by a redraw')
+  same(home.$('.composercard'), card, 'and it is the same card')
+})
+
+test('a status update keeps the Watch and Stop buttons as the same elements, so a focused Stop keeps focus', async () => {
+  const home = await panel()
+  // The Stop before this one may still be pending: the agent stopping clears it.
+  await home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('done', Date.now()), banner: review }))
+  await home.pushStatus(drawingStatus(home, true))
+  const stop = button(home, 'Stop')!
+  const watch = button(home, 'Watch on canvas')!
+  await home.pushStatus(drawingStatus(home, true))
+  same(button(home, 'Stop'), stop, 'the same Stop button, not a new one')
+  same(button(home, 'Watch on canvas'), watch, 'the same Watch button')
+  stop.click()
+  same(button(home, 'Stopping…'), stop, 'pressing Stop changes the same button in place')
+  assert.equal(stop.getAttribute('aria-disabled'), 'true')
+  await home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('done', Date.now()), banner: review }))
+  same(button(home, 'Stopping…'), undefined, 'a finished run has no Stopping button left')
 })

@@ -25,7 +25,7 @@ import { assertInsideDesign, designDir, PathError } from "./paths";
 import { migrateOnOpen } from "./migrate";
 import * as store from "./store";
 import { summarizePaths, watchRoot } from "./watch";
-import { designHome, HostCodeError, listWorkspaceRows, resolveRoot, resolveWorkspace, workspaceDisplayName, type HostCaller } from "./workspace";
+import { designHome, HostCodeError, isLocalRow, listWorkspaceRows, resolveRoot, resolveWorkspace, workspaceDisplayName, type HostCaller } from "./workspace";
 
 const ws = z.object({ ws: z.string().min(1).max(500) });
 const design = ws.extend({ slug: slugSchema });
@@ -130,7 +130,7 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
       } catch {
         // Not JSON: match by text.
       }
-      const rows = await listWorkspaceRows(host, true);
+      const rows = (await listWorkspaceRows(host, true)).filter(isLocalRow);
       const matches: string[] = [];
       await Promise.all(
         rows.map(async (row) => {

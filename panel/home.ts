@@ -215,7 +215,10 @@ firstRun.append(hello);
 const composeScreen = el("div", "composescreen");
 
 // The first run comes before the list, so with no design here its explanation and composer lead and the other workspaces sit under them.
-document.body.append(top, menu.node, loadNote, bannerHost, notice, firstRun, list.node, updated, composeScreen);
+// A workspace on another host has no designs this machine can read or change: this line says so in place of them (#72).
+const remoteNote = el("p", "remotenote", t("panelRemoteUnsupported"));
+remoteNote.hidden = true;
+document.body.append(top, menu.node, loadNote, bannerHost, notice, firstRun, list.node, updated, composeScreen, remoteNote);
 
 // ---- Rendering ----
 const statusOf = (): WorkspaceStatus | null => (chosenWs ? statuses.get(chosenWs) ?? null : null);
@@ -355,9 +358,12 @@ async function openFromBanner(slug: string): Promise<void> {
 
 // The worker watches design/ for the workspaces the panel shows, so a design an agent draws appears while the canvas is closed.
 const watching = new Set<string>();
+/** Whether the chosen workspace is on another host: its folder here is not read, watched or written. */
+const remoteChosen = (): boolean => workspaces.some((row) => row.ws === chosenWs && row.remote === true);
+
 function watchChosen(): void {
   const ws = chosenWs;
-  if (!ws || watching.has(ws)) return;
+  if (!ws || watching.has(ws) || remoteChosen()) return;
   watching.add(ws);
   void request("dc.watch", { ws }).catch(() => watching.delete(ws));
 }
@@ -371,7 +377,8 @@ function paintHeader(): void {
     // The part that tells two workspaces apart goes first when the label is long.
     const both = ws.project && ws.project !== ws.name ? [ws.project, ws.name] : [ws.name];
     const label = both.join(" · ");
-    wsSelect.append(new Option(label.length > 40 ? [...both].reverse().join(" · ") : label, ws.ws));
+    const shown = label.length > 40 ? [...both].reverse().join(" · ") : label;
+    wsSelect.append(new Option(ws.remote ? t("panelRemoteOption", { name: shown }) : shown, ws.ws));
   }
   wsSelect.selectedIndex = 0;
   if (chosenWs && workspaces.some((ws) => ws.ws === chosenWs)) wsSelect.value = chosenWs;
@@ -409,6 +416,16 @@ function render(): void {
     paintHeadline(headline, null);
     return;
   }
+  // On another host there is nothing here to list, start or watch: the note says so, and New design is not offered.
+  const remote = remoteChosen();
+  remoteNote.hidden = !remote;
+  newButton.hidden = remote;
+  if (remote) {
+    newButton.setAttribute("aria-pressed", "false");
+    for (const node of [bannerHost, list.node, firstRun, composeScreen]) node.hidden = true;
+    paintHeadline(headline, null);
+    return;
+  }
   watchChosen();
   const view = listView();
   const empty = list.isEmpty(view);
@@ -416,8 +433,9 @@ function render(): void {
   const who = settings.defaultAgent === "ask" ? t("panelYourAgent") : agentLabel(settings.defaultAgent);
   helloBody.textContent = t("panelHelloBody", { agent: who });
   stepTwo.textContent = t("panelStep2Title", { agent: who });
-  // One composer card, in whichever screen shows it.
-  (composing ? composeScreen : firstRun).append(composerCard);
+  // One composer card, in whichever screen shows it. It moves only when its screen changes: appending it again on every paint takes it out of the page, and a focused brief box loses focus.
+  const composerScreen = composing ? composeScreen : firstRun;
+  if (composerCard.parentElement !== composerScreen) composerScreen.append(composerCard);
   cancel.hidden = !composing;
   firstRun.hidden = composing || !empty;
   composeScreen.hidden = !composing;
@@ -623,6 +641,11 @@ document.body.addEventListener("drop", (event) => {
   document.body.classList.remove("drop");
   const dropped = Array.from(event.dataTransfer?.files ?? []);
   if (dropped.length === 0) return;
+  // The worker refuses an import into a workspace on another host; say so here, where the composer that would show it is hidden.
+  if (remoteChosen()) {
+    notice.textContent = t("panelRemoteUnsupported");
+    return;
+  }
   const file = dropped.find((f) => /\.zip$/i.test(f.name)) ?? null;
   if (file) void composer.importZip(file);
   else composer.fail(t("dropZipOnly"));

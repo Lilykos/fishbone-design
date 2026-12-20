@@ -1,5 +1,5 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { cpSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { makeRoot, workspaces } from '../tests/helpers.ts'
 import * as main from './index.ts'
@@ -114,5 +114,47 @@ test('U1: dc.home lists every design, so an older workspace and search are not c
   const home = await worker.request('dc.home', {})
   assert.equal(home.designs.length, 26)
   assert.deepEqual(home.designs.filter((d) => d.ws === 'wb').map((d) => d.slug), ['minimal'])
+  await worker.deactivate()
+})
+
+// A workspace on another host has a path that may also be a folder on this machine: it is listed as remote, and nothing is read from or written to that path (#72).
+async function bootWithRemote(local: string, remote: string) {
+  resetWorkspaceCache()
+  const host = mockHost({
+    results: {
+      'workspace.list': {
+        workspaces: [
+          { id: 'wr', kind: 'worktree', name: 'remote', project: 'shop', projectId: 'p1', path: remote, branch: 'main', hostId: 'ssh:devbox' },
+          { id: 'wl', kind: 'folder', name: 'local', project: null, projectId: null, path: local, branch: null, hostId: null },
+        ],
+        truncated: false,
+      },
+      'workspace.readContext': null,
+      'workspace.open': { opened: true },
+      'editor.open': { opened: true },
+      'statusBar.update': {},
+    },
+  })
+  return mountWorker(main, { host })
+}
+
+test('dc.home lists a workspace on another host as remote, with no designs read from its folder here (#72)', async () => {
+  const a = makeRoot(['minimal'])
+  await initCanvas(a)
+  const worker = await bootWithRemote(makeRoot([]), a)
+  const home = await worker.request('dc.home', {})
+  assert.deepEqual(home.designs, [], 'the design in the folder on this machine is not listed')
+  assert.equal(home.workspaces.find((w: any) => w.ws === 'wr')!.remote, true)
+  assert.notEqual(home.workspaces.find((w: any) => w.ws === 'wl')!.remote, true)
+  await worker.deactivate()
+})
+
+test('dc.list and dc.init on a workspace on another host are refused, and nothing is created in its folder (#72)', async () => {
+  const a = makeRoot([])
+  const worker = await bootWithRemote(makeRoot([]), a)
+  await assert.rejects(worker.request('dc.list', { ws: 'wr' }), (e: any) => e.code === 'unsupported' && /remote workspaces aren't supported yet/.test(e.message))
+  await assert.rejects(worker.request('dc.init', { ws: 'wr' }), (e: any) => e.code === 'unsupported')
+  assert.equal(existsSync(path.join(a, 'fishbone-design')), true)
+  assert.equal(existsSync(path.join(a, 'fishbone-design', 'canvas.json')), false, 'no canvas entry was written')
   await worker.deactivate()
 })

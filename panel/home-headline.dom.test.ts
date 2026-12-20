@@ -88,3 +88,20 @@ test('the pill is the accent and never breaks in two: it truncates and the facts
   assert.equal(pill.title, '1 design waiting for your review', 'the whole sentence is in the tooltip when it is cut')
   assert.equal(home.$('.headline')!.getAttribute('aria-live'), 'polite')
 })
+
+test('a workspace with no designs hides the headline, and the same headline paints again when it comes back', () => {
+  const dom = installDom(Window, { width: 400, height: 400 })
+  const host = dom.document.createElement('div') as unknown as HTMLElement
+  host.className = 'headline'
+  dom.document.body.append(host as never)
+  const same = { pill: '3 designs', rest: 'Claude idle' }
+  paintHeadline(host, same)
+  assert.equal(host.hidden, false)
+  paintHeadline(host, null)
+  assert.equal(host.hidden, true)
+  assert.equal(host.textContent, '', 'hidden, its children are gone')
+  paintHeadline(host, same)
+  assert.equal(host.hidden, false, 'the headline is shown again')
+  assert.equal(host.querySelector('.hl-pill')!.textContent, '3 designs', 'and its pill is there, not an empty line')
+  assert.equal(host.querySelector('.hl-rest')!.textContent, 'Claude idle')
+})

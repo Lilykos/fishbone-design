@@ -19,3 +19,9 @@ test('the workspace display name matches the panel: project · name, or the name
   assert.equal(workspaceDisplayName({ name: 'design', project: null }), 'design')
   assert.equal(workspaceDisplayName(undefined), null)
 })
+
+test('a workspace on another host is refused, never read as a folder on this machine (#72)', async () => {
+  resetWorkspaceCache()
+  const remote = { workspaces: [{ id: 'r1', kind: 'worktree', name: 'remote', project: 'p', projectId: 'p1', path: '/tmp/ws1', branch: 'main', hostId: 'ssh:devbox' }], truncated: false }
+  await assert.rejects(resolveRoot(fake({ 'workspace.list': remote }), 'r1'), (e: any) => e.code === 'unsupported' && /Designs on remote workspaces aren't supported yet/.test(e.message))
+})

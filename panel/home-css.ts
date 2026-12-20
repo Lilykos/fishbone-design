@@ -225,6 +225,8 @@ html.dark .bar i:not(.done):not(.work) { background: color-mix(in srgb, var(--fb
 @keyframes enter { from { opacity: 0; transform: translateY(12px); filter: blur(4px); } }
 
 /* First run: no card, just what this does and three steps; the composer card follows. */
+.remotenote { margin: 12px 12px 0; font-size: 12px; line-height: 18px; color: var(--fb-fg-muted); }
+.remotenote[hidden] { display: none; }
 .hello { display: flex; flex-direction: column; gap: 8px; margin: 12px 12px 0; padding: 8px 0 0; }
 .hello .hi { display: flex; align-items: center; gap: 8px; color: var(--fb-fg-muted); }
 .hello h2 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; color: var(--fb-fg); }
