@@ -44,7 +44,7 @@ import { sentComments } from "../shared/prompts";
 import { fileURLToPath } from "node:url";
 import { findByDcId, replaceText, setInlineStyle } from "./html-patch";
 import { inlineHtml, PageBudgetError, readPageSource } from "./inline";
-import { assertInsideDesign, designDir, designRoot, resolveInside } from "./paths";
+import { assertInsideDesign, designDir, designRoot, PathError, resolveInside } from "./paths";
 import { readZip, writeZip, type ZipEntry } from "./zip";
 
 /** A design folder holds a few dozen files; this bounds a runaway one. */
@@ -101,6 +101,12 @@ async function inCanvas(root: string, name: string): Promise<string> {
   return target;
 }
 
+/** The workspace root must be a folder before the canvas folder is made in it (#71). A link to a folder is fine. */
+async function assertWorkspaceFolder(root: string): Promise<void> {
+  const info = await stat(root).catch(() => null);
+  if (!info?.isDirectory()) throw new PathError(`${root} is not a folder`);
+}
+
 /**
  * Makes `dir` and any missing folder above it, but only inside the canvas folder: each folder is checked
  * before anything is made in it, so nothing is ever created through a link that leads out (review N5).
@@ -113,7 +119,9 @@ export async function mkdirInside(root: string, dir: string): Promise<void> {
     if (path.dirname(at) === at) break;
   }
   for (const folder of missing) {
-    await assertInsideDesign(root, path.dirname(folder));
+    // The canvas folder itself sits in the workspace root, which is outside it, so there only the root has to be a folder.
+    if (path.dirname(folder) === path.resolve(root)) await assertWorkspaceFolder(root);
+    else await assertInsideDesign(root, path.dirname(folder));
     await mkdir(folder).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "EEXIST") throw error;
     });

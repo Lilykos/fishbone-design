@@ -2,7 +2,7 @@ import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { randomBytes } from 'node:crypto'
 import { existsSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { makeRoot, workspaces } from '../tests/helpers.ts'
+import { makeBareRoot, makeRoot, workspaces } from '../tests/helpers.ts'
 import * as main from './index.ts'
 import { inlineHtml } from './inline.ts'
 import { resetWorkspaceCache } from './workspace.ts'
@@ -26,6 +26,14 @@ test('context reports uninitialized without creating files', async () => {
   const ctx = await worker.request('dc.context', { ws: 'w1' })
   assert.equal(ctx.initialized, false)
   assert.equal(existsSync(path.join(root, 'fishbone-design/canvas.design.json')), false)
+  await worker.deactivate()
+})
+
+test('New design (dc.init) in a bare workspace root creates the canvas (#71)', async () => {
+  const root = makeBareRoot()
+  const worker = await boot(root)
+  assert.deepEqual(await worker.request('dc.init', { ws: 'w1' }), { created: true })
+  assert.ok(existsSync(path.join(root, 'fishbone-design/canvas.design.json')))
   await worker.deactivate()
 })
 

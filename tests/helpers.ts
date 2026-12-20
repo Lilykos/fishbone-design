@@ -2,6 +2,11 @@ import { cpSync, mkdtempSync, mkdirSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
+/** A workspace root with no fishbone-design/ folder at all: a workspace that has never had a canvas (#71). */
+export function makeBareRoot(): string {
+  return realpathSync(mkdtempSync(path.join(tmpdir(), 'dc-bare-')))
+}
+
 /** A fresh workspace root whose fishbone-design/ holds copies of the named fixtures. */
 export function makeRoot(fixtures: string[] = ['sample-alternatives', 'minimal']): string {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'dc-test-')))

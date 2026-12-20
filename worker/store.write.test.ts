@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { makeRoot } from '../tests/helpers.ts'
+import { makeBareRoot, makeRoot } from '../tests/helpers.ts'
 import { addComment, ConflictError, deleteComment, editText, initCanvas, moveElement, readComments, rememberDesignAgent, trashDesign, viewArtboard } from './store.ts'
 
 const anchor = { artboardId: 'a', dcId: 'p', path: 'body > p', tag: 'p', text: 'Hello', html: '<p>', rect: { x: 0, y: 0, width: 1, height: 1 } }
@@ -80,6 +80,14 @@ test('initCanvas gives the entry a random id', async () => {
   const entry = JSON.parse(readFileSync(path.join(root, 'fishbone-design/canvas.design.json'), 'utf8'))
   assert.equal(entry.version, 1)
   assert.match(entry.id, /^[a-f0-9]{16}$/)
+})
+
+test('initCanvas creates the canvas folder in a bare workspace root (#71)', async () => {
+  const root = makeBareRoot()
+  assert.equal(await initCanvas(root), true)
+  assert.ok(existsSync(path.join(root, 'fishbone-design/canvas.design.json')))
+  assert.ok(existsSync(path.join(root, 'fishbone-design/.canvas/dc.mjs')))
+  assert.ok(existsSync(path.join(root, 'fishbone-design/.canvas/GUIDE.md')))
 })
 
 test('initCanvas installs the agent CLI and guide under fishbone-design/.canvas', async () => {

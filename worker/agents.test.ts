@@ -1,7 +1,7 @@
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { makeRoot, workspaces } from '../tests/helpers.ts'
+import { makeBareRoot, makeRoot, workspaces } from '../tests/helpers.ts'
 import { execFileSync } from 'node:child_process'
 import { commentsPrompt, newDesignPrompt } from '../shared/prompts.ts'
 import { addComment, deleteComment, initCanvas } from './store.ts'
@@ -108,6 +108,19 @@ test('dc.start launches an agent with a pointer to the brief', async () => {
   assert.match(typed.text, /^Read fishbone-design\/\.requests\/\d{8}-\d{6}-new\.md and do what it asks\.$/)
   const file = typed.text.slice(5, typed.text.indexOf(' and do'))
   assert.match(readFileSync(path.join(root, file), 'utf8'), /A pricing page/)
+  await worker.deactivate()
+})
+
+test('dc.start in a bare workspace root creates the canvas folder and writes the brief there (#71)', async () => {
+  const root = makeBareRoot()
+  let launched = false
+  const { worker } = await boot(root, {
+    'agents.list': () => listed(launched ? [row({ terminalId: 'new-t' })] : []),
+    'agent.launch': () => { launched = true; return { terminalId: 'new-t' } }
+  })
+  const out = await worker.request('dc.start', { ws: 'w1', brief: 'A pricing page', kind: 'wireframe', agent: 'claude' })
+  assert.ok(!out.cancelled)
+  assert.ok(existsSync(path.join(root, 'fishbone-design/canvas.design.json')))
   await worker.deactivate()
 })
 

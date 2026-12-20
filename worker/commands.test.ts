@@ -1,7 +1,7 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
-import { makeRoot, workspaces } from '../tests/helpers.ts'
+import { makeBareRoot, makeRoot, workspaces } from '../tests/helpers.ts'
 import * as main from './index.ts'
 import { resetWorkspaceCache } from './workspace.ts'
 
@@ -15,6 +15,15 @@ async function boot(map: Record<string, string>, focused: string) {
 
 test('Open canvas sets the focused workspace up and opens its canvas entry', async () => {
   const root = makeRoot([])
+  const { host, worker } = await boot({ w1: root }, 'w1')
+  await worker.command('fishbone-design.openCanvas')
+  assert.ok(existsSync(path.join(root, 'fishbone-design/canvas.design.json')))
+  assert.deepEqual((host.callsOf('editor.open') as any[])[0], { workspaceId: 'w1', path: 'fishbone-design/canvas.design.json' })
+  await worker.deactivate()
+})
+
+test('Open canvas in a bare workspace root creates the canvas folder and opens its entry (#71)', async () => {
+  const root = makeBareRoot()
   const { host, worker } = await boot({ w1: root }, 'w1')
   await worker.command('fishbone-design.openCanvas')
   assert.ok(existsSync(path.join(root, 'fishbone-design/canvas.design.json')))

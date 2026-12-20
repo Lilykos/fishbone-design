@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { makeRoot } from '../tests/helpers.ts'
+import { makeBareRoot, makeRoot } from '../tests/helpers.ts'
 import { PathError } from './paths.ts'
 import * as store from './store.ts'
 import { writeRequest } from './agents.ts'
@@ -65,6 +65,15 @@ test('a canvas folder that links out of the workspace is refused for reads and w
   await assert.rejects(store.initCanvas(root), refused)
   await assertNoWrites(root, 'minimal', away)
   assert.ok(existsSync(path.join(away, 'minimal/design.json')))
+})
+
+test('a fishbone-design that is a link to nowhere is refused in a bare root, and nothing is made through it (#71)', async () => {
+  const root = makeBareRoot()
+  const { zip } = await store.exportDesign(makeRoot(['minimal']), 'minimal')
+  symlinkSync(path.join(root, 'nowhere'), path.join(root, 'fishbone-design'))
+  await assert.rejects(store.initCanvas(root), /links to a folder that does not exist/)
+  await assert.rejects(store.importDesign(root, zip), /links to a folder that does not exist/)
+  assert.equal(existsSync(path.join(root, 'nowhere')), false)
 })
 
 test('a design folder that links out of the canvas folder is refused for reads and writes', async () => {

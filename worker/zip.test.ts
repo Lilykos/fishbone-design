@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { makeRoot } from '../tests/helpers.ts'
+import { makeBareRoot, makeRoot } from '../tests/helpers.ts'
 import { exportDesign, importDesign } from './store.ts'
 import { readZip, writeZip } from './zip.ts'
 
@@ -18,6 +18,16 @@ test('export then import round-trips a design and renames a taken slug', async (
   )
   assert.equal(JSON.parse(readFileSync(path.join(to, 'fishbone-design/minimal-2/design.json'), 'utf8')).title, 'Minimal (2)')
   assert.equal(result.title, 'Minimal (2)')
+})
+
+test('import into a bare workspace root creates the canvas folder and the design (#71)', async () => {
+  const from = makeRoot(['minimal'])
+  const to = makeBareRoot()
+  const { zip } = await exportDesign(from, 'minimal')
+  const result = await importDesign(to, zip)
+  assert.equal(result.slug, 'minimal')
+  assert.ok(existsSync(path.join(to, 'fishbone-design/canvas.design.json')))
+  assert.ok(existsSync(path.join(to, 'fishbone-design/minimal/design.json')))
 })
 
 test('export leaves out dot-folders such as the request history', async () => {
