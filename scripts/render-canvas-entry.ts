@@ -40,10 +40,10 @@ const mobile = page(box(8, 4, 60, 4, INK, 1) + box(8, 14, 84, 14, "#9fbf9a", 6) 
 const board = (id: string, title: string, width: number, height: number, html: string) => ({ id, title, file: `${id}.html`, width, height, html, error: null, version: `v-${id}`, source: `s-${id}` });
 
 const at = (minutesAgo: number) => Date.now() - minutesAgo * 60_000;
-const anchor = (artboardId: string, text: string) => ({ artboardId, dcId: "x", path: "body > h1", tag: "h1", text, html: `<h1>${text}</h1>`, rect: { x: 40, y: 60, width: 200, height: 60 } });
-const sent = { ...makeComment(1, "resolved", "Make the headline a little larger and add a short line about free shipping under the buttons.", "home"), anchor: anchor("home", "Slow down. The kettle is on."), sentAt: at(34), resolvedAt: at(30), resolution: "Desktop headline enlarged from 72px to 84px, and added “Free shipping on every order” under the buttons." };
-const unsent = { ...makeComment(2, "pending", "Add a short line under each plan name saying who it is for.", "pricing"), anchor: anchor("pricing", "Choose your ritual") };
-const inflight = { ...makeComment(2, "sent", unsent.body, "pricing"), anchor: unsent.anchor, sentAt: at(5) };
+const anchor = (artboardId: string, text: string) => ({ artboardId, dcId: "heading", path: "body > h1", tag: "h1", text, html: `<h1>${text}</h1>`, rect: { x: 40, y: 60, width: 200, height: 60 } });
+const sent = { ...makeComment(1, "resolved", "Make the headline a little larger and add a short line about free shipping under the buttons.", "home"), id: "c-4b7", anchor: anchor("home", "Slow down. The kettle is on."), sentAt: at(34), resolvedAt: at(30), resolution: "Desktop headline enlarged from 72px to 84px, and added “Free shipping on every order” under the buttons." };
+const unsent = { ...makeComment(2, "pending", "Add a short line under each plan name saying who it is for.", "pricing"), id: "c-9a4", anchor: anchor("pricing", "Choose your ritual") };
+const inflight = { ...makeComment(2, "sent", unsent.body, "pricing"), id: "c-9a4", anchor: unsent.anchor, sentAt: at(5) };
 
 const revising = scene.includes("revising");
 const fake = makeFake({
@@ -67,7 +67,8 @@ const fake = makeFake({
 });
 
 // Sends go through the real send sheet, as main.ts does, with a Claude session that drew the design and a Codex one.
-fake.api.sendToAgent = async (text, kind, onConfirm, summary, _terminalId, facts) => {
+fake.api.sendToAgent = async (request, onConfirm) => {
+  const { text, kind, summary, facts } = request;
   const done = await openSendSheet({
     host: document.querySelector(".dc-root") as HTMLElement, text, kind, ...(onConfirm ? { onConfirm } : {}), ...(summary ? { summary } : {}), ...(facts ? { facts } : {}),
     rows: [{ terminalId: "t0330", title: "Claude", agent: "claude", state: "waiting", sessionId: "s1" }], preferred: "claude:s1", onSend: async () => {}, onLaunch: async () => {},
@@ -125,6 +126,8 @@ const byLabel = (label: string) => [...document.querySelectorAll("button")].find
     else if (step === "picker") click(".dc-picker");
     else if (step === "sendmenu") click('[data-testid="design-canvas-send-menu"]');
     else if (step === "sheet") click('[data-testid="design-canvas-send"]');
+    // The request itself, as the agent will read it, opened: the send sheet's exact text.
+    else if (step === "request") (document.querySelector(".dc-discs details") as HTMLDetailsElement | null)?.setAttribute("open", "");
     else if (step === "zoommenu") click(".dc-zoom");
     else if (step === "fit") (document.querySelector(".dc-btn.dc-icon:not(.dc-head-zoom)[aria-label^='Fit'], .dc-btn.dc-icon:not(.dc-head-zoom)[data-tip^='Fit']") as HTMLElement | null)?.click();
     else if (step === "focussend") (document.querySelector('[data-testid="design-canvas-send"]') as HTMLElement | null)?.focus();

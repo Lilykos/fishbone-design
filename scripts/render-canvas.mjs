@@ -1,6 +1,6 @@
 // Renders the canvas in headless Chrome at a size and theme, for comparing with the mockups.
 //   node scripts/render-canvas.mjs <out.png> <width> <height> <theme> <scene> [virtual-time ms; "real" as the budget drives Chrome over its debugging port in real time instead, for frames that need real time to load (thumbnails)]
-// scene: steps joined by "+" (more, picker, sendmenu, sheet, sendall, zoommenu, popover) and "revising" or "changed". A toast lasts about 3.5 s: stop earlier to catch it. Chrome's path: CHROME.
+// scene: steps joined by "+" (more, picker, sendmenu, sheet, request (opens the exact request in the sheet), sendall, zoommenu, popover) and "revising" or "changed". A toast lasts about 3.5 s: stop earlier to catch it. Chrome's path: CHROME.
 import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";

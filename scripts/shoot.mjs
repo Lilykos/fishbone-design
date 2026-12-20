@@ -4,7 +4,8 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-export async function shootWhenReady({ page, out, width, height, settleMs = 400 }) {
+// `scale` is the device pixel ratio. Headless Chrome at 2x draws the panel's scaled thumbnails at a quarter of their box (1x fills it).
+export async function shootWhenReady({ page, out, width, height, settleMs = 400, scale = 2 }) {
   const dir = mkdtempSync(join(tmpdir(), "shoot-"));
   const chrome = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
   const child = spawn(chrome, ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--remote-debugging-port=0", `--user-data-dir=${join(dir, "profile")}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
@@ -30,7 +31,7 @@ export async function shootWhenReady({ page, out, width, height, settleMs = 400 
   const send = (method, params = {}) => new Promise((done) => { const id = ++nextId; waiting.set(id, done); socket.send(JSON.stringify({ id, method, params })); });
   try {
     await send("Runtime.enable");
-    await send("Emulation.setDeviceMetricsOverride", { width: Number(width), height: Number(height), deviceScaleFactor: 2, mobile: false });
+    await send("Emulation.setDeviceMetricsOverride", { width: Number(width), height: Number(height), deviceScaleFactor: scale, mobile: false });
     await send("Page.navigate", { url: page });
     const deadline = Date.now() + 25000;
     for (;;) {

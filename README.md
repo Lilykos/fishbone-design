@@ -1,6 +1,6 @@
 # fishbone Design
 
-Formerly “Design canvas” (plugin id design-canvas).
+Formerly Orcanvas (plugin id `orcanvas`), and before that “Design canvas” (`design-canvas`).
 
 Where you and your agents design together, in [Orca](https://github.com/stablyai/orca). Your agent draws
 designs as HTML artboards in `fishbone-design/`; you look at them side by side on a canvas, point at what should
@@ -14,6 +14,11 @@ A port of the MIT-licensed Paseo plugin
 0.4.1, with fixes for what got in the way in real use (see [CHANGELOG](CHANGELOG.md)). Designs made with
 the Paseo plugin open unchanged.
 
+## Install
+
+Run `orca plugin install Lilykos/fishbone-design`, then approve the access Orca lists. It needs Orca 1.4.274 or
+newer. Open the **fishbone Design** panel from the right sidebar to start.
+
 ## Use it
 
 1. **Start a design.** Open the **fishbone Design** panel in the right sidebar (the status bar item and **Design: Open panel** do the same; or press `Cmd/Ctrl+Alt+D` for
@@ -23,7 +28,7 @@ the Paseo plugin open unchanged.
    While it draws, the panel's banner shows the checklist with a thumbnail for each artboard as it finishes,
    and a **Stop** button if fishbone Design started the agent.
 
-   ![The panel's drawing banner at 320 px wide: a checklist of five artboards with thumbnails, Watch on canvas and Stop.](docs/images/drawing-banner-dark.png)
+   ![The panel's drawing banner at 320 px wide: Claude is drawing the Quiet Leaf landing page, with a checklist of five artboards (three done with thumbnails, one being drawn, one still to come), Watch on canvas and Stop.](docs/images/drawing-banner-dark.png)
 
 2. **Point at what should change.** Press **Comment** (`C`) and click an element. It picks the nearest named
    element (Alt+click picks the exact one). Write what should change. The popover's ↑ steps to the parent
@@ -32,7 +37,7 @@ the Paseo plugin open unchanged.
    and lets you pick the agent, or start Claude when none is running. The agent reads the request and revises
    the design.
 
-   ![The Send these comments sheet: the exact request text, a choice of agent, Cancel and Send.](docs/images/send-sheet-dark.png)
+   ![The Send these comments sheet: the comment's design and artboard, the exact request text the agent will read, the agent to send it to (Claude), and Cancel and Send.](docs/images/send-sheet-dark.png)
 
 4. **Check the result.** A pin turns green when the agent has resolved its comment; open the pin to read the
    agent's note. Tweak the design with **Tweaks**, which shows the values the agent declared (colors, sliders,
@@ -45,15 +50,17 @@ More on the canvas:
   selecting and commenting, so the design works as it would in a browser.
 - **Navigate:** scroll to pan, `Cmd/Ctrl`+scroll to zoom, `+` and `-` to zoom, `0` to fit, `1` for 100%, `Shift+G` for the layout grid.
   `Cmd/Ctrl+Z` undoes moves, resizes and text edits.
-- **Designs:** **Design: New design…** opens the canvas on its new-design card. The **fishbone Design** panel is an inbox:
-  a banner says what the agent is doing, **Needs you** lists designs with comments to send or changes to review,
-  **Working** shows what is being drawn, and **All designs** lists the rest with live thumbnails (as a list or a
-  grid), with the other workspaces' designs one row away. **+ New** opens the composer, the gear opens the
-  settings, and exported zips can be imported. It follows Orca's light and dark themes.
+- **Designs:** **Design: New design…** opens the canvas on its new-design card. The **fishbone Design** panel is an inbox.
+  Its headline says what is going on (“2 comments to send”, “Claude is drawing, 4 of 5”). **Needs you** lists designs
+  with comments to send (Send) or changes to review (Review changes); **Working** appears only while an agent draws,
+  with the artboard checklist, Watch on canvas and Stop; and **Designs** lists the rest, each with a thumbnail and its
+  state, and the other workspaces' designs one row away. **+ New** opens the composer, the gear opens the settings,
+  and exported zips can be imported. Workspaces on another machine are listed but not supported yet. It follows
+  Orca's light and dark themes.
 
   | Dark | Light |
   | --- | --- |
-  | ![The panel in dark: a design under Needs you with one comment not sent yet, and a Send button.](docs/images/panel-needs-you-dark.png) | ![The same panel in the light theme.](docs/images/panel-needs-you-light.png) |
+  | ![The panel in dark: two designs under Needs you, each with a comment not sent yet and a Send button, above the Designs list.](docs/images/panel-needs-you-dark.png) | ![The same panel in the light theme.](docs/images/panel-needs-you-light.png) |
 
 ## Settings
 
@@ -76,12 +83,16 @@ Agents work with a small CLI the canvas installs at `fishbone-design/.canvas/dc.
 `fishbone-design/.canvas/GUIDE.md`):
 
 ```bash
-node fishbone-design/.canvas/dc.mjs create <slug> '<json>'      # set a design up
-node fishbone-design/.canvas/dc.mjs list | read <slug> [--all]  # what's there, open comments, tweak values
-node fishbone-design/.canvas/dc.mjs resolve <slug> <comment id> "what changed" ...  # ids as the request names them
-node fishbone-design/.canvas/dc.mjs tweaks <slug> '<json list>'
-node fishbone-design/.canvas/dc.mjs validate [slug]
+node fishbone-design/.canvas/dc.mjs create <slug> <json> [--request <id>]  # set a design up
+node fishbone-design/.canvas/dc.mjs list                                   # designs, with artboard and open-comment counts
+node fishbone-design/.canvas/dc.mjs read <slug> [--all]                    # manifest, open comments (--all: resolved too), tweak values
+node fishbone-design/.canvas/dc.mjs resolve <slug> <id|n> <note> ...       # comments by the ids the request names, one note each
+node fishbone-design/.canvas/dc.mjs tweaks <slug> <json>                   # replace the design's tweaks (a JSON list)
+node fishbone-design/.canvas/dc.mjs validate [slug]                        # check manifests, comments, tweak values and pages
 ```
+
+A JSON argument is the text itself, `@file` (the file's contents) or `-` (stdin). Put JSON in a file or pipe it
+rather than quoting it, since quotes break in cmd.exe and PowerShell 5.1.
 
 ## Files
 
@@ -98,16 +109,26 @@ For repeatable canvas work across projects, install the [fishbone Design skill](
 ## Security
 
 The plugin runs a Node worker with your user's access (`trusted-worker`) and asks for: `workspace:read`,
-`workspace:write`, `agent:read`, `agent:launch`, `terminal:send` (only to type the one-line pointer into an
-agent), `storage:own`, `settings:own`, `notifications:show`. The worker and the agents' command-line tool read and write only
-under each workspace's `fishbone-design/`. Before each read or write they follow symlinks, and refuse a design
-folder, a file in one, or `.trash/` that leads outside `fishbone-design/`, and a `fishbone-design/` that leads
-outside its workspace. A link swapped in between that check and the write itself is not caught. Artboards run in
-sandboxed iframes, each a document of the plugin's own whose first element is a content security policy that blocks
-network loads; the page's markup follows it. A page whose HTML is over 8 MB, whose files add up to over 24 MB
-(counting each copy), or that refers to files more than 2000 times is not drawn, and its board says why;
-a design's own script can still navigate its frame, so open only designs you trust. Thumbnails and previews are
-drawn without running the page's scripts.
+`workspace:write`, `agent:read`, `agent:launch`, `terminal:send` (to type the one-line pointer into an agent, and
+the Escape that Stop presses), `storage:own`, `settings:own`, `notifications:show`. The worker and the agents'
+command-line tool read and write only under each workspace's `fishbone-design/`. Before each read or write they
+follow symlinks, and refuse a design folder, a file in one, or `.trash/` that leads outside `fishbone-design/`, and a
+`fishbone-design/` that leads outside its workspace. A link swapped in between that check and the write itself is not
+caught. Stop ends the turn of a Claude or Codex agent that fishbone Design started: it presses Escape in the agent's
+terminal (or uses Orca's own interrupt where this Orca has one), never Ctrl+C, and the agent's session stays.
+Artboards run in sandboxed iframes, each a document of the plugin's own whose first element is a content security
+policy that blocks network loads; the page's markup follows it. Links and form submits in an artboard cannot take
+its frame to another page, and a meta refresh is cancelled. A design's own script can still navigate its frame (and
+may make a request); the canvas notices, ignores that page and loads the design again, so open only designs you
+trust. A page whose HTML is over 8 MB, whose files add up to over 24 MB (counting each copy), or that refers to files
+more than 2000 times is not drawn, and its board says why. Thumbnails and previews are drawn without running the
+page's scripts.
+
+## Uninstall
+
+Run `orca plugin uninstall lilykos.fishbone-design`. The plugin goes, and the `fishbone-design/` folders in your
+workspaces stay: your designs, `comments.json` and the CLI copy under `.canvas/` are yours, so delete a folder
+yourself if you want it gone.
 
 ## Develop
 
@@ -122,5 +143,7 @@ orca plugin dev load .             # asks for approval
 
 Keep test designs **outside** this folder (e.g. `../orca-design-playground/`): files written into a dev
 plugin's folder hot-reload it, which interrupts requests in flight.
+
+Third-party licences (zod, Antonio font): see [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md).
 
 Licensed MIT; see [LICENSE](LICENSE) for both copyright lines.
