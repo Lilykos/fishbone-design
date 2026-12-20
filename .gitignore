@@ -2,6 +2,6 @@ node_modules/
 .orca/
 .superpowers/
 .DS_Store
-design/
+/design/
 /fishbone-design/
 /screenshots/

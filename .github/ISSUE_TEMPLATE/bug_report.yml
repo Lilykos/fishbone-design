@@ -1,0 +1,45 @@
+name: Bug report
+description: Something in fishbone Design is broken or behaves unexpectedly
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. The details below help us reproduce it.
+  - type: input
+    id: orca-version
+    attributes:
+      label: Orca version
+      description: The output of `orca --version` in a terminal.
+      placeholder: "e.g. 1.4.314"
+    validations:
+      required: true
+  - type: input
+    id: fishbone-design-version
+    attributes:
+      label: fishbone Design version
+      description: The `version` in the plugin's `orca-plugin.json`, or the version Orca's plugin list shows.
+      placeholder: "e.g. 1.0.0"
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you see, and what did you do just before?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: plugin-log
+    attributes:
+      label: Plugin log
+      description: |
+        Find the plugin's key with `orca plugin list`, then run `orca plugin logs <key> --json` and paste the output here.
+        Remove anything private, such as paths or names you do not want public.
+      render: shell

@@ -1,0 +1,61 @@
+name: CI
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  # vendor/zod.js and assets/dc.mjs are committed bundles. Rebuilding them must change nothing, so a change
+  # to zod or tools/dc.ts that was not re-bundled fails here.
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Check the bundles match their sources
+        run: |
+          npm run vendor
+          git diff --exit-code -- vendor/zod.js assets/dc.mjs
+
+  # The `orca` CLI is not on npm. This job takes it from the pinned Orca release, the same way the
+  # fishbone-api-usage plugin's CI does, and runs the same commands `orca plugin` runs on a developer's
+  # machine. Bumping Orca means bumping the version and its sha256 (the release's asset digest).
+  plugin:
+    runs-on: ubuntu-latest
+    env:
+      ORCA_VERSION: 1.4.314
+      ORCA_DEB: orca-ide_1.4.314_amd64.deb
+      ORCA_DEB_SHA256: 6c0e41ce0da1df644b36fe18aa942cfec2dd4a52d94d1834b20c93400f540f32
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Fetch the Orca CLI
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/$ORCA_DEB" \
+            "https://github.com/stablyai/orca/releases/download/v$ORCA_VERSION/$ORCA_DEB"
+          echo "$ORCA_DEB_SHA256  $RUNNER_TEMP/$ORCA_DEB" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/orca-kit"
+          dpkg-deb --fsys-tarfile "$RUNNER_TEMP/$ORCA_DEB" |
+            tar -x -C "$RUNNER_TEMP/orca-kit" ./opt/Orca/resources
+          cli="$RUNNER_TEMP/orca-kit/opt/Orca/resources/app.asar.unpacked/out/cli/index.js"
+          test -f "$cli"
+          echo "ORCA_CLI=$cli" >> "$GITHUB_ENV"
+      - name: Generate Orca declarations and type-check
+        run: |
+          set -euo pipefail
+          node "$ORCA_CLI" plugin types .
+          npx tsc -p .
+      - name: Run the plugin tests
+        run: node "$ORCA_CLI" plugin test .
+      - name: Check the plugin
+        run: node "$ORCA_CLI" plugin check .
