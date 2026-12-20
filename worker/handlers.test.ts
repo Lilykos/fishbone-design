@@ -314,3 +314,25 @@ test('C6: a piece asked for by a transfer the worker no longer has says so, rath
   assert.notEqual(part.transfer, 'gone', 'the reader sees a different transfer and starts over')
   await worker.deactivate()
 })
+
+test('a removed workspace leaves no watch behind (#74)', async () => {
+  const root = makeRoot(['minimal'])
+  const worker = await boot(root)
+  await worker.request('dc.watch', { ws: 'w1' })
+  const page = path.join(root, 'fishbone-design/minimal/a.html')
+  const delivered = () => worker.posts.some((p) => p.event === 'dc.changed' && JSON.stringify(p.payload) === JSON.stringify({ ws: 'w1', slugs: ['minimal'], list: false }))
+  for (let i = 0; i < 40 && !delivered(); i++) {
+    writeFileSync(page, `<p data-dc-id="p">probe ${i}</p>`)
+    await until(delivered, 250)
+  }
+  try {
+    assert.ok(delivered(), 'the watcher never delivered a write')
+    await worker.emit('workspace.removed', { workspaceId: 'w1', workspaceListId: 'w1', kind: 'worktree', path: root })
+    const armed = worker.posts.length
+    writeFileSync(page, '<p data-dc-id="p">after the removal</p>')
+    await new Promise((r) => setTimeout(r, 1500))
+    assert.equal(worker.posts.slice(armed).filter((p) => p.event === 'dc.changed').length, 0)
+  } finally {
+    await worker.deactivate()
+  }
+})

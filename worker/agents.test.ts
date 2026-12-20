@@ -7,7 +7,9 @@ import { commentsPrompt, newDesignPrompt } from '../shared/prompts.ts'
 import { addComment, deleteComment, initCanvas } from './store.ts'
 import { CLI_ASSET } from './cli-asset.ts'
 import * as main from './index.ts'
-import { awaitingDesign, launch, pickTarget, pointerLine, send, start, typing, writeRequest } from './agents.ts'
+import { awaitingDesign, launch, parseRecorded, pickTarget, pointerLine, send, start, typing, writeRequest } from './agents.ts'
+import { isOwned } from './owned.ts'
+import { canStop } from './stop.ts'
 import { resetWorkspaceCache } from './workspace.ts'
 import type { AgentRow } from '../shared/protocol.ts'
 
@@ -804,4 +806,40 @@ test('RR2-6: with two new designs and neither marked, neither is guessed onto th
   } finally {
     await worker.deactivate()
   }
+})
+
+test('parseRecorded takes only a known agent kind and a plain session id (T06)', () => {
+  assert.deepEqual(parseRecorded('claude:s-old'), { agent: 'claude', sessionId: 's-old' })
+  assert.deepEqual(parseRecorded('codex:3f2a9c1e-7b40-4d8e-9a61-0c2b5e8f1d27'), { agent: 'codex', sessionId: '3f2a9c1e-7b40-4d8e-9a61-0c2b5e8f1d27' })
+  for (const bad of ['claude:S1; echo pwned', 'claude:$(id)', 'claude:a b', 'claude:`id`', 'claude:a|b', 'claude:', 'claude:-x', 'nope:s1', 'claude:' + 'x'.repeat(200)]) {
+    assert.equal(parseRecorded(bad), null, bad)
+  }
+})
+
+test('a recorded session with shell characters never reaches agent.resume (T06)', async () => {
+  const root = makeRoot(['minimal'])
+  writeFileSync(path.join(root, 'fishbone-design/canvas.design.json'), JSON.stringify({ version: 1, agents: { minimal: 'claude:S1; echo pwned' } }))
+  const { host, worker } = await boot(root, { 'agents.list': listed([]), 'agent.resume': { terminalId: 'term-x', started: true } })
+  await assert.rejects(
+    worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'x' }),
+    (e: any) => e.code === 'invalid_params' && /\[no_agent\]/.test(e.message)
+  )
+  assert.equal(host.callsOf('agent.resume').length, 0)
+  await worker.deactivate()
+})
+
+test('a session that is running elsewhere is not marked as ours, and the send fails at once (T06)', async () => {
+  const root = makeRoot(['minimal'])
+  writeFileSync(path.join(root, 'fishbone-design/canvas.design.json'), JSON.stringify({ version: 1, agents: { minimal: 'claude:s-busy' } }))
+  const { host, worker } = await boot(root, { 'agents.list': listed([]), 'agent.resume': { terminalId: 'term-busy', started: false } })
+  const began = Date.now()
+  await assert.rejects(
+    worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'comments', text: 'x' }),
+    (e: any) => e.code === 'action_failed' && /running elsewhere/.test(e.message)
+  )
+  assert.ok(Date.now() - began < 5_000, 'the send waited for an agent this plugin never started')
+  assert.equal(isOwned('term-busy'), false)
+  assert.equal(canStop(host as any, 'term-busy', 'claude'), false)
+  assert.equal(host.callsOf('terminal.sendText').length, 0)
+  await worker.deactivate()
 })

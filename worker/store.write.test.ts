@@ -4,6 +4,7 @@ import path from 'node:path'
 import { makeBareRoot, makeRoot } from '../tests/helpers.ts'
 import { addComment, ConflictError, deleteComment, editText, initCanvas, moveElement, readComments, rememberDesignAgent, trashDesign, viewArtboard } from './store.ts'
 import { CLI_ASSET } from './cli-asset.ts'
+import { splitDeclarations } from './html-patch.ts'
 
 const anchor = { artboardId: 'a', dcId: 'p', path: 'body > p', tag: 'p', text: 'Hello', html: '<p>', rect: { x: 0, y: 0, width: 1, height: 1 } }
 const page = (root: string) => path.join(root, 'fishbone-design/minimal/a.html')
@@ -118,3 +119,22 @@ test('initCanvas leaves a Paseo README in place', async () => {
   await initCanvas(root)
   assert.equal(readFileSync(path.join(root, 'fishbone-design/README.md'), 'utf8'), paseo)
 })
+
+test('splitDeclarations keeps a character reference whole (#73)', () => {
+  assert.deepEqual(splitDeclarations('font-family: &quot;Inter&quot;, sans-serif; color: red'), ['font-family: &quot;Inter&quot;, sans-serif', 'color: red'])
+  assert.deepEqual(splitDeclarations('font-family: &#39;Inter&#39;; color: red'), ['font-family: &#39;Inter&#39;', 'color: red'])
+})
+
+for (const style of ['font-family: &quot;Inter&quot;, sans-serif; color: red', 'font-family: &#39;Inter&#39;; color: red']) {
+  test(`a move and a resize keep the inline style "${style}" intact (#73)`, async () => {
+    const root = makeRoot(['minimal'])
+    const html = `<!doctype html><p data-dc-id="p" style="${style}">Hi</p>`
+    writeFileSync(page(root), html)
+    const moved = await viewArtboard(root, 'minimal', 'a')
+    await moveElement(root, 'minimal', 'a', 'p', { translate: '10px 0px' }, moved.source)
+    assert.equal(readFileSync(page(root), 'utf8'), html.replace(`style="${style}"`, `style="${style}; translate: 10px 0px"`))
+    const resized = await viewArtboard(root, 'minimal', 'a')
+    await moveElement(root, 'minimal', 'a', 'p', { width: '200px', height: '120px' }, resized.source)
+    assert.equal(readFileSync(page(root), 'utf8'), html.replace(`style="${style}"`, `style="${style}; translate: 10px 0px; width: 200px; height: 120px"`))
+  })
+}
