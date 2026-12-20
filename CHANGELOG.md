@@ -19,6 +19,8 @@ settings and panel preferences reset. It requires Orca 1.4.274 or newer (for the
   designs stay where they are, and how many are still in the older folder when both folders hold designs.
 - An older canvas whose `comments.json` can't be read stays where it is, since a request may still be waiting on it.
 - A `fishbone-design/README.md` you wrote is left alone.
+- The shortcut for Design: Open canvas is now `Cmd/Ctrl+Alt+G`. It was `Cmd/Ctrl+Alt+D`, which macOS uses to show or
+  hide the Dock.
 
 **Canvas.**
 

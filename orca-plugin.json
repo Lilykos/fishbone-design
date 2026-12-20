@@ -71,7 +71,7 @@
     "keybindings": [
       {
         "command": "fishbone-design.openCanvas",
-        "key": "Mod+Alt+D",
+        "key": "Mod+Alt+G",
         "when": "workspace"
       }
     ],

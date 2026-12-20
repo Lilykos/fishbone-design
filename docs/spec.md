@@ -41,7 +41,7 @@ Designs made with the Paseo plugin must open unchanged.
 | Send message to the agent | Write `.requests/<ts>-<kind>.md`, then `terminal.sendText` with one line: `Read fishbone-design/<slug>/.requests/<file> and do what it asks.` and Enter |
 | Agent tools (`design_create`, …) | `node fishbone-design/.canvas/dc.mjs <cmd>`, described in the README and `.canvas/GUIDE.md` |
 | Home screen (sidebar) | HTML sidebar panel `home` (`panels` in the manifest): an inbox of designs (needs you, working, all, other workspaces) with live thumbnails, a status banner, a settings menu and a new-design composer |
-| Command Center, `/canvas` | Palette commands `Design: Open panel`, `Design: Open canvas` and `Design: New design…`. `Mod+Alt+D` runs Open canvas |
+| Command Center, `/canvas` | Palette commands `Design: Open panel`, `Design: Open canvas` and `Design: New design…`. `Mod+Alt+G` runs Open canvas |
 | Design pill above the composer | None (Orca has no composer pills). The status bar item `Design` opens the panel |
 
 ## Manifest: capabilities and settings
