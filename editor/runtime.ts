@@ -69,7 +69,17 @@ export const RUNTIME_SOURCE = String.raw`(function () {
   function pageHeight() {
     var d = document.documentElement;
     var b = document.body;
-    return Math.max(d ? d.scrollHeight : 0, b ? b.scrollHeight : 0, d ? d.offsetHeight : 0);
+    var full = Math.max(d ? d.scrollHeight : 0, b ? b.scrollHeight : 0, d ? d.offsetHeight : 0);
+    // The root is never shorter than the frame it is shown in, so a page that fits would report the frame's height.
+    // When the page fits, its own height is the bottom of what it draws.
+    if (full > window.innerHeight || !b) return full;
+    var bottom = 0;
+    var all = b.getElementsByTagName("*");
+    for (var i = 0; i < all.length; i++) {
+      var r = all[i].getBoundingClientRect();
+      if (r.bottom > bottom) bottom = r.bottom;
+    }
+    return Math.ceil(bottom + window.scrollY);
   }
 
   function reportSize() {
