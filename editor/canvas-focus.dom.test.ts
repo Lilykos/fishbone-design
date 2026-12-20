@@ -37,3 +37,28 @@ test('T11: a Space held in an artboard pans the canvas, and letting it go or los
   fromPage(c, 'home', { type: 'space', held: false })
   assert.equal(c.$('.dc-panning'), null, 'letting Space go stops the pan')
 })
+
+test('T11: a Space held on the canvas is let go when the window loses focus', async () => {
+  const c = (m = await mountFake(Window))
+  await c.settle(100)
+  press(c, c.root, ' ')
+  assert.ok(c.$('.dc-panning'), 'Space held on the canvas pans')
+  // Switching to another window: the key's up never arrives here.
+  c.dom.win.dispatchEvent(new c.dom.win.Event('blur') as never)
+  assert.equal(c.$('.dc-panning'), null, 'the canvas stops panning')
+})
+
+test('T11: a Space held in an artboard whose page is loaded again is let go with the old page', async () => {
+  const c = (m = await mountFake(Window))
+  await c.settle(100)
+  fromPage(c, 'home', { type: 'ready', height: 600 })
+  fromPage(c, 'home', { type: 'space', held: true })
+  assert.ok(c.$('.dc-panning'), 'a Space held in the artboard pans')
+  // The agent changes the page: the old page is gone, and its keyup with it.
+  c.fake.state.artboards = c.fake.state.artboards.map((artboard) =>
+    artboard.id === 'home' ? { ...artboard, html: '<h1>Changed</h1>', version: 'v-home-2' } : artboard)
+  c.fake.state.version += 1
+  c.handle.refresh(['landing'], true)
+  await c.settle(400)
+  assert.equal(c.$('.dc-panning'), null, 'the canvas does not go on panning')
+})

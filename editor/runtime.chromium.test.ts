@@ -233,3 +233,62 @@ test('N5: in Chrome, a page shorter than its frame reports its own height, and a
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   }
 })
+
+test('N6: in Chrome, a Space held in an artboard turns a drag on an element into a pan of the canvas, and moves nothing', async () => {
+  if (!CHROME) {
+    console.log('skipped: no Chrome to load the documents in (set CHROME_PATH)')
+    return
+  }
+  const { server, seen, port } = await recordingServer()
+  const dir = mkdtempSync(join(tmpdir(), 'dc-n6-'))
+  try {
+    const token = 'tok789'
+    // The page does what a person does once the Move tool is on: presses on the named element and drags it, with or without Space held.
+    const drag = (withSpace: boolean) => buildSrcdoc(`<div data-dc-id="box" style="position:absolute;left:20px;top:20px;width:100px;height:60px;background:#ccc">box</div><script>
+      addEventListener('message', function (e) {
+        if (!e.data || e.data.type !== 'mode' || e.data.mode !== 'move') return;
+        setTimeout(function () {
+          var box = document.querySelector('[data-dc-id=box]');
+          if (${withSpace}) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+          var at = function (type, x) { return new PointerEvent(type, { pointerId: 1, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: 40, bubbles: true, cancelable: true }) };
+          box.dispatchEvent(at('pointerdown', 50));
+          box.dispatchEvent(at('pointermove', 70));
+          box.dispatchEvent(at('pointermove', 90));
+          box.dispatchEvent(at('pointerup', 90));
+        }, 100);
+      });
+    </script>`, token)
+    const pages = [drag(true), drag(false)]
+    const outer = `<!doctype html><html><body><script>
+      var docs = ${JSON.stringify(pages).replace(/</g, '\\u003c')}, token = ${JSON.stringify(token)}, frames = [];
+      var seen = docs.map(function () { return { wheel: 0, moved: 0, space: 0 } });
+      addEventListener('message', function (e) {
+        var i = frames.findIndex(function (f) { return f.contentWindow === e.source });
+        if (i >= 0 && e.data && e.data.token === token && e.data.type in seen[i]) seen[i][e.data.type]++;
+      });
+      docs.forEach(function (doc) {
+        var f = document.createElement('iframe');
+        f.setAttribute('sandbox', 'allow-scripts');
+        f.style.cssText = 'width:300px;height:200px;border:0';
+        f.addEventListener('load', function () { f.contentWindow.postMessage({ mark: 'design-canvas/1', type: 'mode', mode: 'move' }, '*') });
+        f.srcdoc = doc;
+        frames.push(f);
+        document.body.append(f);
+      });
+      setTimeout(function () { fetch(${JSON.stringify(`http://127.0.0.1:${port}/result?`)} + encodeURIComponent(JSON.stringify(seen)), { mode: 'no-cors' }) }, 2000);
+    </script></body></html>`
+    const file = join(dir, 'space.html')
+    writeFileSync(file, outer)
+    await runInChrome(file, join(dir, 'profile'), () => seen.some((path) => path.startsWith('/result?')))
+    const hit = seen.find((path) => path.startsWith('/result?'))
+    assert.ok(hit, `the page reported: ${JSON.stringify(seen)}`)
+    const [held, plain] = JSON.parse(decodeURIComponent(hit.slice('/result?'.length))) as Array<{ wheel: number; moved: number; space: number }>
+    assert.ok(plain!.moved >= 1, `the control drag moves the element: ${JSON.stringify(plain)}`)
+    assert.equal(held!.moved, 0, 'a drag with Space held writes no move')
+    assert.ok(held!.wheel >= 1, `and it pans the canvas: ${JSON.stringify(held)}`)
+    assert.equal(held!.space, 1, 'the canvas is told the Space is held')
+  } finally {
+    server.close()
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  }
+})

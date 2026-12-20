@@ -663,6 +663,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   /** While the agent draws a new design: the designs there were before, so the new one can be shown. */
   let expectingNew: Set<string> | null = null;
   let spaceHeld = false;
+  /** The artboard whose page said Space is held; a page that is loaded again takes its Space with it, with no keyup. */
+  let spaceBoard: Board | null = null;
   /** Space is held (here or in an artboard): a press and drag pans the canvas. Released with the key, or when the window loses focus. */
   function holdSpace(held: boolean): void {
     spaceHeld = held;
@@ -1410,6 +1412,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       if (board.placed) frame.style.height = `${board.placed.height}px`;
       frame.addEventListener("load", () => frameLoaded(board, frame));
       board.frame = frame;
+    }
+    if (spaceBoard === board) {
+      spaceBoard = null;
+      holdSpace(false);
     }
     board.ready = false;
     board.left = false;
@@ -4614,6 +4620,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         handleKey(message.key, message.meta, message.shift);
         break;
       case "space":
+        spaceBoard = message.held ? board : null;
         holdSpace(message.held);
         break;
       case "moved":
@@ -4786,6 +4793,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (sideOverlays() && !popover) userSide(null);
   }, true);
   win.addEventListener("blur", closeMenu);
+  // A Space held when the window loses focus never sees its keyup: the canvas would go on panning.
+  const releaseSpace = () => holdSpace(false);
+  win.addEventListener("blur", releaseSpace);
   // A slider dragged past its row keeps the outlines until it is let go.
   tweakList.addEventListener("mouseleave", () => {
     if (!tweakDragging) showTweak(null);
@@ -5064,6 +5074,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       win.removeEventListener("message", onMessage);
       doc.removeEventListener("pointerdown", closeMenuOutside, true);
       win.removeEventListener("blur", closeMenu);
+      win.removeEventListener("blur", releaseSpace);
       win.removeEventListener("pointerup", endTweakDrag);
       root.remove();
     },
