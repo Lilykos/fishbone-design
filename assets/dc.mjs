@@ -2,8 +2,8 @@
 // fishbone Design agent CLI (generated from tools/dc.ts).
 
 // tools/dc.ts
-import { existsSync, readFileSync } from "node:fs";
-import { writeFile as writeFile2 } from "node:fs/promises";
+import { existsSync, statSync } from "node:fs";
+import { readFile as readFile4, writeFile as writeFile2 } from "node:fs/promises";
 import path4 from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -8824,6 +8824,10 @@ var SIZE_PRESETS = {
   mobile: { width: 390, height: 844 }
 };
 var SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
+var CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
+function isOneLine(text) {
+  return !CONTROL_CHARS.test(text);
+}
 var slugSchema = kp.string().regex(SLUG, "Use lowercase letters, digits and dashes, starting with a letter or digit (at most 63)");
 var designKindSchema = kp.enum(["prototype", "wireframe", "one-pager", "slides", "other"]);
 var artboardSchema = kp.object({
@@ -8933,17 +8937,17 @@ var CLI_FILE = ".canvas/dc.mjs";
 var CLI = `node ${DESIGN_DIR}/${CLI_FILE}`;
 var GUIDE_PATH = `${DESIGN_DIR}/.canvas/GUIDE.md`;
 function oneLine(text, max) {
-  const flat = text.replace(/\s+/g, " ").trim();
+  const flat = text.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}\u2026` : flat;
 }
 function formatComment(comment, manifest) {
   const { anchor } = comment;
   const artboard = manifest?.artboards.find((candidate) => candidate.id === anchor.artboardId);
-  const where = artboard ? `${artboard.title} (${artboard.file})` : anchor.artboardId;
-  const element = anchor.dcId ? `[data-dc-id="${anchor.dcId}"]` : anchor.path;
+  const where = artboard ? `${oneLine(artboard.title, 120)} (${oneLine(artboard.file, 200)})` : oneLine(anchor.artboardId, 63);
+  const element = anchor.dcId ? `[data-dc-id="${oneLine(anchor.dcId, 120)}"]` : oneLine(anchor.path, 2e3);
   const lines = [
     `#${comment.number} on ${where}`,
-    `  Element: <${anchor.tag}> ${element}`
+    `  Element: <${oneLine(anchor.tag, 40)}> ${element}`
   ];
   if (anchor.text) lines.push(`  Text: "${oneLine(anchor.text, 120)}"`);
   lines.push(`  Comment: ${comment.body.replace(/\n/g, "\n    ")}`);
@@ -8956,9 +8960,18 @@ function formatTweaks(manifest, values) {
   if (tweaks2.length === 0) return "No tweaks declared.";
   return tweaks2.map((tweak) => {
     const value = effectiveValue(tweak, values);
-    const changed = tweak.id in values ? ` (default ${cssValue(tweak, tweak.default)})` : "";
-    return `- ${tweak.id} "${tweak.label}": ${tweak.var} = ${cssValue(tweak, value)}${changed}`;
+    const changed = tweak.id in values ? ` (default ${oneLine(cssValue(tweak, tweak.default), 200)})` : "";
+    return `- ${tweak.id} "${oneLine(tweak.label, 60)}": ${tweak.var} = ${oneLine(cssValue(tweak, value), 200)}${changed}`;
   }).join("\n");
+}
+
+// shared/page-budget.ts
+var MAX_PAGE_SOURCE = 8 * 1024 * 1024;
+var MAX_INLINED_BYTES = 24 * 1024 * 1024;
+var MAX_INLINED_FILES = 2e3;
+var MAX_PAGE_CHARS = MAX_PAGE_SOURCE + Math.ceil(MAX_INLINED_BYTES / 3) * 4 + MAX_INLINED_FILES * 256;
+function megabytes(bytes) {
+  return `${Math.round(bytes / (1024 * 1024))} MB`;
 }
 
 // worker/inline.ts
@@ -8989,18 +9002,22 @@ points at elements and writes comments, and asks you to revise.
 Run these from the folder that contains \`${folder}/\`. When your workspace is the \`${folder}/\` folder itself,
 drop the prefix and use \`node .canvas/dc.mjs\` instead. Each prints JSON and exits 0 (ok), 1 (usage) or 2 (invalid).
 
-- \`${CLI2} create <slug> '<json>'\`: makes \`${folder}/<slug>/\` with design.json and a placeholder page per
+- \`${CLI2} create <slug> <json>\`: makes \`${folder}/<slug>/\` with design.json and a placeholder page per
   artboard, which you then overwrite. The JSON is \`{"title", "kind", "description"?, "artboards": [{"id",
-  "title", "width", "height"?, "group"?, "file"?}]}\`; \`file\` defaults to \`<id>.html\`. When your request's
-  create command ends in \`--request <id>\`, keep it: it records that you made the design.
+  "title", "width", "height"?, "group"?, "file"?}], "tweaks"?}\`; \`file\` defaults to \`<id>.html\`. Any other key is
+  refused. Titles and labels are one line, with no line breaks. The JSON is the text itself, \`@file.json\` (a file), or
+  \`-\` (stdin): write it to a file or pipe it, rather than quoting it, since quotes are lost on Windows. When your
+  request's create command ends in \`--request <id>\`, keep it: it records that you made the design.
 - \`${CLI2} list\`: the designs, with artboard and open-comment counts.
 - \`${CLI2} read <slug> [--all]\`: the manifest, open comments (each with the element it points at) and
   the tweak values the user set.
 - \`${CLI2} resolve <slug> <id> "<what you changed>" [<id> "<what you changed>" ...]\`: marks
-  comments resolved, one line each. The canvas shows each note on its comment. Use the comment ids
+  comments resolved, one line each. A note can be \`@file.txt\` (its text) or \`-\` (stdin, once per command) in
+  place of the quoted text. The canvas shows each note on its comment. Use the comment ids
   your request's resolve command names (\`read\` lists them too), so you resolve exactly those.
-- \`${CLI2} tweaks <slug> '<json list>'\`: replaces the design's tweaks (below); \`@file.json\` reads a file.
-- \`${CLI2} validate [slug]\`: checks manifests, comments and pages. Run it when you finish.
+- \`${CLI2} tweaks <slug> <json list>\`: replaces the design's tweaks (below). The list is the JSON itself,
+  \`@file.json\`, or \`-\` (stdin).
+- \`${CLI2} validate [slug]\`: checks manifests, comments, tweak values and pages, including that the canvas can show each page (no placeholder left, no scripts or fonts from the web, local files present and within the size limits). Run it when you finish.
 
 ## Layout
 
@@ -9154,15 +9171,6 @@ async function assertInsideDesign(workspaceRoot, target) {
     }
     if (at2 === base2) return;
   }
-}
-
-// shared/page-budget.ts
-var MAX_PAGE_SOURCE = 8 * 1024 * 1024;
-var MAX_INLINED_BYTES = 24 * 1024 * 1024;
-var MAX_INLINED_FILES = 2e3;
-var MAX_PAGE_CHARS = MAX_PAGE_SOURCE + Math.ceil(MAX_INLINED_BYTES / 3) * 4 + MAX_INLINED_FILES * 256;
-function megabytes(bytes) {
-  return `${Math.round(bytes / (1024 * 1024))} MB`;
 }
 
 // worker/inline.ts
@@ -9813,13 +9821,15 @@ async function exists(file) {
 
 // tools/dc.ts
 var USAGE = `node ${DESIGN_DIR}/${CLI_FILE} <command>
-  create <slug> '<json>' [--request <id>]
-                                    {"title","kind","description"?,"artboards":[{"id","title","width","height"?,"group"?,"file"?}]}
+  A JSON or note argument is the text itself, @file (read that file) or - (read stdin). Put JSON in a file or pipe
+  it, rather than quoting it: quotes inside single quotes are lost in cmd.exe and PowerShell 5.1.
+  create <slug> <json> [--request <id>]
+                                    {"title","kind","description"?,"artboards":[{"id","title","width","height"?,"group"?,"file"?}],"tweaks"?}
   list                              designs with artboard and open-comment counts
   read <slug> [--all]               manifest, open comments (--all: resolved too) and tweak values
   resolve <slug> <id|n> <note> ...  mark comments resolved, one note each (by the ids your request names)
-  tweaks <slug> '<json>'            replace the design's tweaks (a JSON list, or @file.json)
-  validate [slug]                   check manifests, comments and pages`;
+  tweaks <slug> <json>              replace the design's tweaks (a JSON list)
+  validate [slug]                   check manifests, comments, tweak values and pages, and that the canvas can show them`;
 var Exit = class extends Error {
   constructor(code, payload) {
     super("exit");
@@ -9839,13 +9849,37 @@ function findRoot(from) {
     if (path4.dirname(dir) === dir) return path4.resolve(from);
   }
 }
-function parseJson2(arg, what) {
-  if (!arg) throw usage(`Missing ${what}`);
-  const text = arg.startsWith("@") ? readFileSync(arg.slice(1), "utf8") : arg;
+function decode(bytes) {
+  if (bytes[0] === 255 && bytes[1] === 254) return bytes.subarray(2).toString("utf16le");
+  return bytes.toString("utf8").replace(/^\uFEFF/, "");
+}
+var stdinRead = false;
+async function textArg(arg, what, literalIfMissing = false) {
+  if (!arg) throw usage(`Missing ${what}. Pass it as text, as @file, or pipe it to - .`);
+  if (arg === "-") {
+    if (stdinRead) throw usage(`${what}: - reads stdin, which a command reads once`);
+    stdinRead = true;
+    if (process.stdin.isTTY) throw usage(`${what}: nothing is piped to -. Pipe it in, or pass @file instead.`);
+    const chunks = [];
+    for await (const chunk of process.stdin) chunks.push(chunk);
+    return decode(Buffer.concat(chunks));
+  }
+  if (arg.startsWith("@")) {
+    try {
+      return decode(await readFile4(arg.slice(1)));
+    } catch (error) {
+      if (literalIfMissing && error.code === "ENOENT") return arg;
+      throw usage(`${what}: can't read ${arg.slice(1)} (${error.code ?? error.message})`);
+    }
+  }
+  return arg;
+}
+async function jsonArg(arg, what) {
+  const text = await textArg(arg, what);
   try {
     return JSON.parse(text);
   } catch (error) {
-    throw invalid(`${what} is not valid JSON: ${error.message}`);
+    throw invalid(`${what} is not valid JSON: ${error.message}. Pass it as @file.json, or pipe it to - , so it needs no quoting on the command line.`);
   }
 }
 function issues(error) {
@@ -9855,6 +9889,28 @@ function slugArg(value) {
   const parsed = slugSchema.safeParse(value);
   if (!parsed.success) throw usage(`Give a design slug (lowercase letters, digits, dashes): ${value ?? "(none)"}`);
   return parsed.data;
+}
+var PLACEHOLDER_MARK = 'data-dc-id="placeholder"';
+function webLoads(html) {
+  const found = [];
+  for (const tag of html.matchAll(/<(script|link|img|source|video|audio|track|iframe|embed|image|use|input)\b[^>]*>/gi)) {
+    const text = tag[0];
+    for (const set of text.matchAll(/\ssrcset\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
+      for (const candidate of (set[1] ?? set[2] ?? "").split(",")) {
+        const value = candidate.trim().split(/\s+/)[0] ?? "";
+        if (/^(?:https?:)?\/\//i.test(value)) found.push(value);
+      }
+    }
+    if (/^<link\b/i.test(text) && !/\brel\s*=\s*["']?[^"'>]*\b(?:stylesheet|icon|preload|prefetch|modulepreload)\b/i.test(text)) continue;
+    for (const attr of text.matchAll(/\s(?:src|poster|href|xlink:href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
+      const value = (attr[1] ?? attr[2] ?? attr[3] ?? "").trim();
+      if (/^(?:https?:)?\/\//i.test(value)) found.push(value);
+    }
+  }
+  for (const css of html.matchAll(/@import\s+["']?\s*((?:https?:)?\/\/[^"'\s)]*)|(?<![\w$.-])url\(\s*["']?\s*((?:https?:)?\/\/[^"'\s)]*)/g)) {
+    found.push((css[1] ?? css[2] ?? "").trim());
+  }
+  return [...new Set(found)];
 }
 function placeholderPage(title, artboardTitle) {
   return `<!doctype html>
@@ -9878,18 +9934,24 @@ function placeholderPage(title, artboardTitle) {
 </html>
 `;
 }
+var lineText = (max) => kp.string().min(1).max(max).refine(isOneLine, "Use one line, without control characters or line breaks");
+var lineTweaks = tweaksListSchema.refine(
+  (tweaks2) => tweaks2.every((tweak) => isOneLine(tweak.label)),
+  "Use one line for each tweak label, without control characters or line breaks"
+);
 var createInput = kp.object({
-  title: kp.string().min(1).max(200),
+  title: lineText(200),
   kind: designKindSchema,
   description: kp.string().max(4e3).optional(),
-  artboards: kp.array(artboardSchema.extend({ file: artboardSchema.shape.file.optional() })).min(1).max(48)
-});
+  artboards: kp.array(artboardSchema.extend({ title: lineText(120), file: artboardSchema.shape.file.optional() }).strict()).min(1).max(48),
+  tweaks: lineTweaks.optional()
+}).strict();
 async function create(root, args) {
   const slug = slugArg(args[0]);
   const flag = args.indexOf("--request");
   const requestId = flag >= 2 ? args[flag + 1] : void 0;
   if (flag >= 0 && (flag < 2 || !requestId || !REQUEST_ID.test(requestId))) throw usage("--request takes the id your request gives, after the slug and the JSON");
-  const input = createInput.safeParse(parseJson2(args[1], "the design JSON"));
+  const input = createInput.safeParse(await jsonArg(args[1], "the design JSON"));
   if (!input.success) throw invalid(`Invalid design: ${issues(input.error)}`);
   const dir = designDir(root, slug);
   const folder = path4.basename(designRoot(root));
@@ -9899,7 +9961,8 @@ async function create(root, args) {
     title: input.data.title,
     kind: input.data.kind,
     ...input.data.description ? { description: input.data.description } : {},
-    artboards: input.data.artboards.map((artboard) => ({ ...artboard, file: artboard.file ?? `${artboard.id}.html` }))
+    artboards: input.data.artboards.map((artboard) => ({ ...artboard, file: artboard.file ?? `${artboard.id}.html` })),
+    ...input.data.tweaks?.length ? { tweaks: input.data.tweaks } : {}
   };
   const checked = manifestSchema.safeParse(manifest);
   if (!checked.success) throw invalid(`Invalid design: ${issues(checked.error)}`);
@@ -9950,7 +10013,8 @@ async function resolve(root, args) {
   const resolutions = [];
   for (let i = 0; i < pairs.length; i += 2) {
     const ref = pairs[i];
-    resolutions.push({ comment: /^\d+$/.test(ref) ? Number(ref) : ref, note: pairs[i + 1] });
+    const note = (await textArg(pairs[i + 1], `the note for ${ref}`, true)).trim();
+    resolutions.push({ comment: /^\d+$/.test(ref) ? Number(ref) : ref, note });
   }
   const result = await resolveComments(root, slug, resolutions, Date.now());
   const problems = [];
@@ -9965,7 +10029,7 @@ async function resolve(root, args) {
 }
 async function tweaks(root, args) {
   const slug = slugArg(args[0]);
-  const parsed = tweaksListSchema.safeParse(parseJson2(args[1], "the tweaks JSON"));
+  const parsed = lineTweaks.safeParse(await jsonArg(args[1], "the tweaks JSON"));
   if (!parsed.success) throw invalid(`Invalid tweaks: ${issues(parsed.error)}`);
   const manifest = await readManifest(root, slug);
   if (!manifest.manifest) throw invalid(manifest.error);
@@ -9986,17 +10050,44 @@ async function validate(root, args) {
     } catch (error) {
       problems.push(`${slug}/comments.json: ${error.message}`);
     }
+    try {
+      await readTweakValues(root, slug);
+    } catch (error) {
+      problems.push(error.message);
+    }
+    const dir = designDir(root, slug);
     for (const artboard of manifest.manifest.artboards) {
+      const name = `${slug}/${artboard.file}`;
+      let file;
       let html;
       try {
-        html = await readPageSource(await resolveInside(designDir(root, slug), designDir(root, slug), artboard.file));
+        file = await resolveInside(dir, dir, artboard.file);
+        html = await readPageSource(file);
       } catch (error) {
-        if (error instanceof PathError) problems.push(`${slug}/${artboard.file}: ${error.message}`);
+        if (error instanceof PathError) problems.push(`${name}: ${error.message}`);
         else if (error instanceof PageBudgetError) problems.push(`${slug}/${error.message.replace(/^\[\w+\] /, "")}, so the canvas can't show it. Make the page smaller or split it into more artboards.`);
-        else problems.push(`${slug}/${artboard.file} is missing (artboard ${artboard.id})`);
+        else problems.push(`${name} is missing (artboard ${artboard.id})`);
         continue;
       }
-      if (!/data-dc-id\s*=/.test(html)) problems.push(`${slug}/${artboard.file} has no data-dc-id, so comments can only point at positions`);
+      if (!/data-dc-id\s*=/.test(html)) problems.push(`${name} has no data-dc-id, so comments can only point at positions`);
+      if (html.includes(PLACEHOLDER_MARK)) problems.push(`${name} is still the placeholder from create, so the canvas shows it as not drawn yet. Write the artboard's page there.`);
+      for (const url of webLoads(html)) problems.push(`${name} loads ${url} from the web, which the canvas blocks. Use a local copy in the design folder, or drop it.`);
+      let inlined;
+      try {
+        inlined = await inlineHtml(html, file, designRoot(root));
+      } catch (error) {
+        if (error instanceof PageBudgetError) {
+          problems.push(`${slug}/${error.message.replace(/^\[\w+\] /, "")}, so the canvas can't show it. Make the page smaller or split it into more artboards.`);
+          continue;
+        }
+        throw error;
+      }
+      for (const used of inlined.files) {
+        if (used === path4.join(dir, TWEAKS_CSS)) continue;
+        const reference = path4.relative(dir, used);
+        if (!existsSync(used)) problems.push(`${name} refers to ${reference}, which is missing`);
+        else if (statSync(used).size > MAX_ASSET_BYTES) problems.push(`${name} refers to ${reference}, which is over ${megabytes(MAX_ASSET_BYTES)}, so the canvas can't show it`);
+      }
     }
   }
   if (!existsSync(designRoot(root))) problems.push(`No ${DESIGN_DIR}/ folder here`);

@@ -27,18 +27,22 @@ points at elements and writes comments, and asks you to revise.
 Run these from the folder that contains \`${folder}/\`. When your workspace is the \`${folder}/\` folder itself,
 drop the prefix and use \`node .canvas/dc.mjs\` instead. Each prints JSON and exits 0 (ok), 1 (usage) or 2 (invalid).
 
-- \`${CLI} create <slug> '<json>'\`: makes \`${folder}/<slug>/\` with design.json and a placeholder page per
+- \`${CLI} create <slug> <json>\`: makes \`${folder}/<slug>/\` with design.json and a placeholder page per
   artboard, which you then overwrite. The JSON is \`{"title", "kind", "description"?, "artboards": [{"id",
-  "title", "width", "height"?, "group"?, "file"?}]}\`; \`file\` defaults to \`<id>.html\`. When your request's
-  create command ends in \`--request <id>\`, keep it: it records that you made the design.
+  "title", "width", "height"?, "group"?, "file"?}], "tweaks"?}\`; \`file\` defaults to \`<id>.html\`. Any other key is
+  refused. Titles and labels are one line, with no line breaks. The JSON is the text itself, \`@file.json\` (a file), or
+  \`-\` (stdin): write it to a file or pipe it, rather than quoting it, since quotes are lost on Windows. When your
+  request's create command ends in \`--request <id>\`, keep it: it records that you made the design.
 - \`${CLI} list\`: the designs, with artboard and open-comment counts.
 - \`${CLI} read <slug> [--all]\`: the manifest, open comments (each with the element it points at) and
   the tweak values the user set.
 - \`${CLI} resolve <slug> <id> "<what you changed>" [<id> "<what you changed>" ...]\`: marks
-  comments resolved, one line each. The canvas shows each note on its comment. Use the comment ids
+  comments resolved, one line each. A note can be \`@file.txt\` (its text) or \`-\` (stdin, once per command) in
+  place of the quoted text. The canvas shows each note on its comment. Use the comment ids
   your request's resolve command names (\`read\` lists them too), so you resolve exactly those.
-- \`${CLI} tweaks <slug> '<json list>'\`: replaces the design's tweaks (below); \`@file.json\` reads a file.
-- \`${CLI} validate [slug]\`: checks manifests, comments and pages. Run it when you finish.
+- \`${CLI} tweaks <slug> <json list>\`: replaces the design's tweaks (below). The list is the JSON itself,
+  \`@file.json\`, or \`-\` (stdin).
+- \`${CLI} validate [slug]\`: checks manifests, comments, tweak values and pages, including that the canvas can show each page (no placeholder left, no scripts or fonts from the web, local files present and within the size limits). Run it when you finish.
 
 ## Layout
 

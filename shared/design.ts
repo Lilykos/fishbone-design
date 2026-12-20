@@ -23,6 +23,13 @@ export const SIZE_PRESETS = {
 
 const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
+/** Control characters, newlines and tabs included: a design's text that the agent reads on one line must have none (T04). */
+export const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
+
+export function isOneLine(text: string): boolean {
+  return !CONTROL_CHARS.test(text);
+}
+
 export const slugSchema = z
   .string()
   .regex(SLUG, "Use lowercase letters, digits and dashes, starting with a letter or digit (at most 63)");
