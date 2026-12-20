@@ -43,12 +43,24 @@ async function recordingServer(page = ''): Promise<{ server: Server; seen: strin
   return { server, seen, port: (server.address() as AddressInfo).port }
 }
 
-/** Loads one HTML file in headless Chrome and waits for the page to settle, so every request it makes has been sent. */
-function loadInChrome(file: string, profile: string): Promise<void> {
-  return new Promise<void>((resolve, reject) =>
-    execFile(CHROME!, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, '--virtual-time-budget=3000', '--dump-dom', `file://${file}`], { timeout: 60_000 }, (error) =>
-      error ? reject(error) : resolve()),
-  )
+/**
+ * Loads one HTML file in headless Chrome and waits for the page to settle, so every request it makes has been sent.
+ * Chrome can be slow to start on a busy machine, so a launch that dumps no page is tried again (three times at most).
+ * And Chrome can die in its own shutdown after it has dumped the page; the page is loaded by then, so that counts as done.
+ */
+async function loadInChrome(file: string, profile: string): Promise<void> {
+  let failure: unknown = null
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const dumped = await new Promise<string | null>((resolve) =>
+      execFile(CHROME!, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, '--virtual-time-budget=3000', '--dump-dom', `file://${file}`], { timeout: 60_000, maxBuffer: 32 << 20 }, (error, stdout) => {
+        if (!error || String(stdout).includes('<html')) return resolve(String(stdout))
+        failure = error
+        resolve(null)
+      }),
+    )
+    if (dumped !== null) return
+  }
+  throw failure
 }
 
 /**

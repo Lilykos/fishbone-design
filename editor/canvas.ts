@@ -144,6 +144,8 @@ export interface CanvasOptions {
   notify?(title: string, body: string): void;
   /** How often to look for changes on disk. */
   pollMs?: number;
+  /** How long the first fit of a design follows the stage's size while the stage settles (600 ms when not given; tests set it). */
+  fitSettleMs?: number;
   /** The Pin colour setting as a CSS colour, for the pins of comments not sent yet. */
   pinColor?: string;
   /** The kind the new-design card begins on (the "Start new designs as" setting); high fidelity when not given. */
@@ -1024,7 +1026,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   /** True from a design's first layout until its stage has stopped changing size (and the person has not moved the view). */
   let openFitSettling = false;
   let openFitTimer: ReturnType<typeof setTimeout> | null = null;
-  const OPEN_FIT_SETTLE_MS = 600;
+  const OPEN_FIT_SETTLE_MS = options.fitSettleMs ?? 600;
   function holdOpenFit(): void {
     openFitSettling = true;
     if (openFitTimer) clearTimeout(openFitTimer);

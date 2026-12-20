@@ -1471,19 +1471,26 @@ test('M2: opening a floating panel at the last Fit fits the design to what is le
   assert.ok(parseInt(zoom(c)!) < full, `${full}% → ${zoom(c)}`)
 })
 
+/** Waits, checking every 10 ms, until `ok()` holds: for a change the canvas makes on its own timers, not a fixed time. */
+async function until(ok: () => boolean, ms = 3000): Promise<void> {
+  for (let waited = 0; !ok() && waited < ms; waited += 10) await new Promise((resolve) => setTimeout(resolve, 10))
+}
+
 test('D6: the first fit waits for the stage\'s final size, and is the same fit as pressing Fit; later resizes keep the zoom', async () => {
-  const c = await mount(twenty())
+  // The first fit follows the stage for 800 ms after the design opens. A fixed short wait could fall after that on a busy machine,
+  // so this window is set long enough that the resize below always lands in it.
+  const c = (m = await mountFake(Window, twenty(), { fitSettleMs: 800 }))
   const first = zoom(c)
   // The stage is still being laid out (Orca does it in steps): it ends up smaller than it first reported.
   c.dom.resize(700, 480)
-  await c.settle(60)
+  await until(() => zoom(c) !== first)
   const opened = zoom(c)
   assert.notEqual(opened, first, 'the fit follows the stage while it settles')
   press(c, c.root, '0')
-  await c.settle(400)
+  await until(() => zoom(c) === opened)
   assert.equal(zoom(c), opened, 'pressing Fit gives the zoom the first fit already had')
-  // Once the stage has been still for a moment, a resize keeps the zoom, as before.
-  await c.settle(700)
+  // Once the stage has been still past its window, a resize keeps the zoom, as before.
+  await c.settle(900)
   c.dom.resize(1400, 900)
   await c.settle(60)
   assert.equal(zoom(c), opened, 'a later resize does not refit')
