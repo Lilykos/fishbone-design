@@ -5,8 +5,22 @@ import { fileURLToPath } from "node:url";
 
 export type Run = (command: string, args: string[]) => Promise<string>;
 
+/** Windows' orca is a .cmd file, which Node starts only through a shell (it refuses to start one directly). */
+export const needsShell = (command: string): boolean => /\.(cmd|bat)$/i.test(command);
+
+/** What cmd.exe would read as more than a plain word inside quotes: a quote, %variable%, ^, !, line ends and the joining characters. */
+export const unsafeInShell = (word: string): boolean => /["%^!&|<>\r\n\0]/.test(word);
+
 const runProgram: Run = (command, args) =>
-  new Promise((resolve, reject) => execFile(command, args, { timeout: 10_000 }, (error, stdout) => (error ? reject(error) : resolve(stdout))));
+  new Promise((resolve, reject) => {
+    const shell = needsShell(command);
+    // Through a shell the words are joined with spaces, so each one is quoted, and one that quoting cannot make safe (a folder
+    // name with a % or a quote in it) is refused rather than run. The caller then tries the next place.
+    if (shell && [command, ...args].some(unsafeInShell)) return reject(new Error("Not safe to pass through a shell."));
+    const words = shell ? [`"${command}"`, ...args.map((arg) => `"${arg}"`)] : null;
+    const file = words ? words[0]! : command;
+    execFile(file, words ? words.slice(1) : args, { timeout: 10_000, shell }, (error, stdout) => (error ? reject(error) : resolve(stdout)));
+  });
 
 /** This plugin's folder: the worker lives in worker/, one level down. */
 export const pluginRoot = (): string => fileURLToPath(new URL("..", import.meta.url));
@@ -20,7 +34,8 @@ export function pluginKey(root: string): string {
 // Where Orca's CLI may be, in order. Orca names it in ORCA_CLI_COMMAND when it sets that.
 function cliCandidates(platform: NodeJS.Platform, env: Record<string, string | undefined>): string[] {
   const own = env.ORCA_CLI_COMMAND ? [env.ORCA_CLI_COMMAND] : [];
-  if (platform === "win32") return [...own, "orca", ...(env.LOCALAPPDATA ? [`${env.LOCALAPPDATA}\\Programs\\Orca\\resources\\bin\\orca.cmd`] : [])];
+  // Forward slashes: Windows takes them, and a path in a shell line is not read with its backslashes escaped.
+  if (platform === "win32") return [...own, "orca", ...(env.LOCALAPPDATA ? [`${env.LOCALAPPDATA.replace(/\\/g, "/")}/Programs/Orca/resources/bin/orca.cmd`] : [])];
   return [...own, "orca", ...(platform === "darwin" ? ["/Applications/Orca.app/Contents/Resources/bin/orca"] : [])];
 }
 

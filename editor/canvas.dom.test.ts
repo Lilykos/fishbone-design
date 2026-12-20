@@ -1471,19 +1471,26 @@ test('M2: opening a floating panel at the last Fit fits the design to what is le
   assert.ok(parseInt(zoom(c)!) < full, `${full}% → ${zoom(c)}`)
 })
 
+/** Waits, checking every 10 ms, until `ok()` holds: for a change the canvas makes on its own timers, not a fixed time. */
+async function until(ok: () => boolean, ms = 3000): Promise<void> {
+  for (let waited = 0; !ok() && waited < ms; waited += 10) await new Promise((resolve) => setTimeout(resolve, 10))
+}
+
 test('D6: the first fit waits for the stage\'s final size, and is the same fit as pressing Fit; later resizes keep the zoom', async () => {
-  const c = await mount(twenty())
+  // The first fit follows the stage for 800 ms after the design opens. A fixed short wait could fall after that on a busy machine,
+  // so this window is set long enough that the resize below always lands in it.
+  const c = (m = await mountFake(Window, twenty(), { fitSettleMs: 800 }))
   const first = zoom(c)
   // The stage is still being laid out (Orca does it in steps): it ends up smaller than it first reported.
   c.dom.resize(700, 480)
-  await c.settle(60)
+  await until(() => zoom(c) !== first)
   const opened = zoom(c)
   assert.notEqual(opened, first, 'the fit follows the stage while it settles')
   press(c, c.root, '0')
-  await c.settle(400)
+  await until(() => zoom(c) === opened)
   assert.equal(zoom(c), opened, 'pressing Fit gives the zoom the first fit already had')
-  // Once the stage has been still for a moment, a resize keeps the zoom, as before.
-  await c.settle(700)
+  // Once the stage has been still past its window, a resize keeps the zoom, as before.
+  await c.settle(900)
   c.dom.resize(1400, 900)
   await c.settle(60)
   assert.equal(zoom(c), opened, 'a later resize does not refit')
@@ -1733,4 +1740,185 @@ test('S4 (c): an export refused for a page too big to list its files says so, an
   click(c.$$('.dc-popup .dc-menu-pick').find((b) => b.textContent!.trim() === 'Export')!)
   await c.settle(40)
   assert.equal(c.$('.dc-toast')!.textContent!.trim(), "Couldn't export. a.html is over 8 MB of HTML, so the files it uses can't be listed. Ask the agent to make it smaller, or split it into more artboards.")
+})
+
+// T25: an Enter or Escape that ends an IME composition belongs to the input method, and a request sent from
+// the canvas is not sent twice while the first one is still on its way.
+test('T25: the Enter that confirms an IME candidate does not rename the design', async () => {
+  const c = await mount()
+  click(c.byName('More'))
+  click(c.$$('.dc-popup .dc-menu-pick')[0]!)
+  await c.settle(20)
+  const field = c.$('.dc-menu-field') as HTMLInputElement
+  typeInto(c, field, 'Tea shop')
+  press(c, field, 'Enter', { isComposing: true })
+  assert.equal(c.fake.called('renameDesign').length, 0, 'the composing Enter renames nothing')
+  assert.ok(c.$('.dc-menu-field'), 'the field is still there to finish typing in')
+  press(c, c.$('.dc-menu-field')!, 'Enter')
+  await c.settle(20)
+  assert.deepEqual(c.fake.called('renameDesign')[0]?.args, ['landing', 'Tea shop'])
+})
+
+test('T25: the Escape that cancels an IME candidate does not start discarding a comment draft', async () => {
+  const c = await mount()
+  pick(c)
+  const area = popoverNode(c)!.querySelector('textarea')!
+  typeInto(c, area, 'half a thought')
+  press(c, area, 'Escape', { isComposing: true })
+  assert.ok(popoverNode(c), 'the composing Escape keeps the popover')
+  assert.notEqual(popoverNode(c)!.querySelector('.dc-hint')!.textContent, 'Press Esc again to discard', 'and does not count as the first press')
+  press(c, area, 'Escape')
+  assert.ok(popoverNode(c), 'the first real Escape only asks')
+  assert.equal(popoverNode(c)!.querySelector('.dc-hint')!.textContent, 'Press Esc again to discard')
+})
+
+test('T25: Cmd+Enter that ends an IME composition does not start a design', async () => {
+  const c = await mount()
+  c.handle.startNew()
+  await c.settle(20)
+  const area = c.$('[data-testid="design-canvas-new"] textarea') as HTMLTextAreaElement
+  typeInto(c, area, 'A tea shop')
+  press(c, area, 'Enter', { metaKey: true, isComposing: true })
+  await c.settle(20)
+  assert.equal(c.fake.called('startDesign').length, 0)
+  press(c, area, 'Enter', { metaKey: true })
+  await c.settle(20)
+  assert.equal(c.fake.called('startDesign').length, 1)
+})
+
+test('T25: a second click on Send tweaks while the first is on its way sends one request, even when the status redraws the footer', async () => {
+  const c = await mount({ comments: [], tweaks: TWEAKS })
+  click(c.byName('Tweaks'))
+  const toggle = c.$$('.dc-tweak')[2]!.querySelector('input[type="checkbox"]') as HTMLInputElement
+  toggle.checked = false
+  toggle.dispatchEvent(new c.dom.win.Event('change', { bubbles: true }) as unknown as Event)
+  const release = c.fake.hold('sendToAgent')
+  click(c.byName('Send tweaks…'))
+  await c.settle(20)
+  // The agent starting to work redraws the footer, which used to make Send tweaks clickable again.
+  c.handle.setAgentStatus('running', 'Claude')
+  click(c.byName('Send tweaks…'))
+  await c.settle(20)
+  release()
+  await c.settle(20)
+  assert.equal(c.fake.called('sendToAgent').length, 1)
+})
+
+test('T25: a second click on Ask the agent for tweaks while the first is on its way sends one request', async () => {
+  const c = await mount({ comments: [], tweaks: TWEAKS })
+  click(c.byName('Tweaks'))
+  const release = c.fake.hold('sendToAgent')
+  click(c.byName('Ask the agent for tweaks'))
+  await c.settle(20)
+  c.handle.setAgentStatus('running', 'Claude')
+  click(c.byName('Ask the agent for tweaks'))
+  await c.settle(20)
+  release()
+  await c.settle(20)
+  assert.equal(c.fake.called('sendToAgent').length, 1)
+})
+
+test('T25: a second click on Ask the agent to fix it while the first is on its way sends one request', async () => {
+  const c = await mount({ error: 'landing/design.json is not valid JSON: Expected property name' })
+  const release = c.fake.hold('sendToAgent')
+  click(c.byName('Ask the agent to fix it'))
+  click(c.byName('Ask the agent to fix it'))
+  await c.settle(20)
+  release()
+  await c.settle(20)
+  assert.equal(c.fake.called('sendToAgent').length, 1)
+})
+
+test('T26: the Tweaks hint says what the Send tweaks button does', async () => {
+  const c = await mount({ comments: [], tweaks: TWEAKS })
+  click(c.byName('Tweaks'))
+  const toggle = c.$$('.dc-tweak')[2]!.querySelector('input[type="checkbox"]') as HTMLInputElement
+  toggle.checked = false
+  toggle.dispatchEvent(new c.dom.win.Event('change', { bubbles: true }) as unknown as Event)
+  const hint = c.$('.dc-tweak-foot .dc-hint')!.textContent!
+  assert.ok(hint.includes('Send tweaks asks the agent'), hint)
+  assert.ok(!hint.includes('Apply'), hint)
+})
+
+test('T26: with no agent running, the Send button names the default agent from the settings', async () => {
+  // Kept in `m`, so the afterEach unmounts it even when an assertion fails.
+  const c = (m = await mountFake(Window, { comments: [makeComment(1, 'pending', 'Bigger')] }, { defaultAgent: 'codex' }))
+  await c.settle(20)
+  assert.equal(sendButton(c).textContent!.trim(), 'Send 1 to Codex')
+})
+
+test('T26: the New design card names its kind "Agent decides", so the third choice says what it does', async () => {
+  const c = await mount()
+  c.handle.startNew()
+  await c.settle(20)
+  assert.deepEqual(c.$$('.dc-seg button').map((b) => b.textContent), ['Wireframe', 'High fidelity', 'Agent decides'])
+})
+
+// T28: accessibility, and the keys and wheel on other layouts and mice.
+test('T28: the design picker is named with the design it shows', async () => {
+  const c = await mount()
+  assert.equal(c.$('[data-testid="design-canvas-picker"]')!.getAttribute('aria-label'), 'Design: Landing page')
+})
+
+test('T28: the comment popover is a labelled dialog', async () => {
+  const c = await mount()
+  const popover = pick(c)
+  assert.equal(popover.getAttribute('role'), 'dialog')
+  assert.equal(popover.getAttribute('aria-label'), 'Comment')
+})
+
+test('T28: a design thumbnail in the picker is a titled frame', async () => {
+  const c = await mount({ designs: [{ slug: 'landing', title: 'Landing page', kind: 'prototype' as const, artboards: 2, openComments: 0, error: null }] })
+  const calm = { state: 'all', reasons: { unsent: 0, resolved: 0, changedArtboards: [], isNew: false }, lastOpenedAt: null }
+  c.fake.api.homeDesigns = async () => ({ label: 'tea-shop · main', designs: [{ ws: 'w', workspaceName: 'main', project: 'tea-shop', slug: 'landing', title: 'Landing page', kind: 'prototype', artboards: 2, openComments: 0, updatedAt: Date.now(), error: null, state: calm }] as never })
+  c.fake.api.cover = async () => ({ text: '<h1>Cover</h1>', width: 800 })
+  click(c.$('.dc-picker')!)
+  await c.settle(20)
+  intersectAll()
+  await c.settle(20)
+  assert.equal(c.$('.dc-menu-thumb iframe')?.getAttribute('title'), 'Preview of Landing page')
+})
+
+test('T28: Ctrl+wheel zooms by about a tenth for one notch, whatever the mouse reports for it', async () => {
+  const c = await mount()
+  await c.settle(100)
+  press(c, c.root, '1')
+  await c.settle(400)
+  // happy-dom's WheelEvent takes no modifier keys or pointer position, so they are set on the event.
+  const notch = (deltaY: number) => {
+    const event = new c.dom.win.WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true }) as unknown as Event
+    Object.assign(event, { ctrlKey: true, clientX: 50, clientY: 50 })
+    c.$('.dc-viewport')!.dispatchEvent(event)
+  }
+  // Windows reports a notch as 100 or 120 units; it used to zoom by 1.82 times.
+  notch(-120)
+  await c.settle(20)
+  const zoomed = parseInt(zoom(c)!)
+  assert.ok(zoomed > 105 && zoomed <= 115, `one notch in: ${zoomed}%`)
+})
+
+test('T28: the tool keys follow the key in the same place on a Greek or Cyrillic layout', async () => {
+  const c = await mount()
+  press(c, c.root, 'η', { code: 'KeyH' })
+  assert.equal(c.root.dataset.mode, 'hand', 'H on a Greek layout is eta, and H still picks Hand')
+  press(c, c.root, 'с', { code: 'KeyC' })
+  assert.equal(c.root.dataset.mode, 'comment', 'C on a Cyrillic layout is es, and C still picks Comment')
+  press(c, c.root, 'μ', { code: 'KeyV' })
+  assert.equal(c.root.dataset.mode, 'move', 'V on a Greek layout is mu, and V still picks Move')
+  press(c, c.root, 'ç', { code: 'KeyC', altKey: true })
+  assert.equal(c.root.dataset.mode, 'move', 'Option+C types a c with a cedilla and picks no tool')
+})
+
+test('T28: a move and a tweak made just before the tab closes are written at once, not after their quiet time', async () => {
+  const c = await mount({ comments: [], tweaks: TWEAKS })
+  await c.settle(100)
+  click(c.byName('Tweaks'))
+  const toggle = c.$$('.dc-tweak')[2]!.querySelector('input[type="checkbox"]') as HTMLInputElement
+  toggle.checked = false
+  toggle.dispatchEvent(new c.dom.win.Event('change', { bubbles: true }) as unknown as Event)
+  fromPage(c, 'home', { type: 'moved', dcId: 'title', before: { translate: '' }, after: { translate: '10px 20px' } })
+  c.dom.win.dispatchEvent(new c.dom.win.Event('pagehide'))
+  await c.settle(20)
+  assert.equal(c.fake.called('moveElement').length, 1, 'the move is written before its 250 ms quiet time ends')
+  assert.deepEqual(c.fake.called('saveTweaks').map((call) => call.args), [['landing', { badge: false }]], 'and the tweak before its 400 ms')
 })

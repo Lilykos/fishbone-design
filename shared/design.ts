@@ -81,6 +81,21 @@ export const manifestSchema = z
   });
 export type Manifest = z.infer<typeof manifestSchema>;
 
+/**
+ * Two artboard files whose names differ only by case: on macOS and Windows they are one file, so a design that lists both
+ * cannot be drawn as it reads. Returns the first such pair, or null. A design already on disk is still read (the schema allows it).
+ */
+export function caseClash(files: readonly string[]): [string, string] | null {
+  const seen = new Map<string, string>();
+  for (const file of files) {
+    const key = file.toLowerCase();
+    const other = seen.get(key);
+    if (other !== undefined && other !== file) return [other, file];
+    seen.set(key, file);
+  }
+  return null;
+}
+
 export const rectSchema = z.object({
   x: z.number(),
   y: z.number(),

@@ -251,3 +251,34 @@ test('a part of the page that was inert before the sheet opened stays inert afte
   assert.equal(already.hasAttribute('inert'), true)
   already.remove()
 })
+
+test('T26: while Codex starts, the Send button says Starting Codex, not Claude', async () => {
+  let finishLaunch: () => void = () => {}
+  const pending = open({ rows: [], onLaunch: () => new Promise<void>((resolve) => (finishLaunch = resolve)) })
+  const select = host.querySelector('select')!
+  const codex = [...select.options].find((option) => option.textContent === 'New Codex session')!
+  select.value = codex.value
+  select.dispatchEvent(new Event('change'))
+  byLabel('Start Codex and send').click()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  const label = buttons().map((b) => b.textContent?.trim()).join(' | ')
+  assert.ok(label.includes('Starting Codex'), `the busy button names Codex: ${label}`)
+  assert.ok(!label.includes('Claude'), `and never Claude: ${label}`)
+  finishLaunch()
+  assert.equal(await pending, true)
+})
+
+test('T26: a busy Codex is named as busy, not Claude', async () => {
+  const codexRow: AgentRow = { terminalId: 'c1', title: 'Codex', agent: 'codex', state: 'working', sessionId: 's1' }
+  void open({ rows: [codexRow] })
+  const hints = [...host.querySelectorAll<HTMLElement>('.dc-hint')].filter((node) => !node.hidden).map((node) => node.textContent)
+  assert.deepEqual(hints, ["Codex is busy. It will read this when it's free."])
+})
+
+test('T28: Ctrl+Enter in the sheet sends, as the Send button does', () => {
+  // onSend runs before the sheet closes, so the test reads it at once rather than waiting for the sheet to finish.
+  let sent = ''
+  void open({ rows: [row('a', 's1', 'Claude')], onSend: async (terminalId) => void (sent = terminalId) })
+  host.querySelector('.dc-sheet')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }))
+  assert.equal(sent, 'a')
+})

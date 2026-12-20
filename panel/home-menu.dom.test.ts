@@ -60,7 +60,7 @@ test('Drawn by and Start as open their choices in place', async () => {
   named(home, 'Drawn by').click()
   assert.equal(home.$$('.menu .opt').length, 0)
   named(home, 'Start as').click()
-  assert.deepEqual(home.$$('.menu .opt').map((o) => o.textContent), ['Wireframe', 'High fidelity', 'Other'])
+  assert.deepEqual(home.$$('.menu .opt').map((o) => o.textContent), ['Wireframe', 'High fidelity', 'Agent decides'])
   named(home, 'Wireframe').click()
   assert.deepEqual(home.settingWrites.at(-1), ['startKind', 'wireframe'])
   named(home, 'Start as').click()

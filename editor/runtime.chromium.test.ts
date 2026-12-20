@@ -43,12 +43,24 @@ async function recordingServer(page = ''): Promise<{ server: Server; seen: strin
   return { server, seen, port: (server.address() as AddressInfo).port }
 }
 
-/** Loads one HTML file in headless Chrome and waits for the page to settle, so every request it makes has been sent. */
-function loadInChrome(file: string, profile: string): Promise<void> {
-  return new Promise<void>((resolve, reject) =>
-    execFile(CHROME!, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, '--virtual-time-budget=3000', '--dump-dom', `file://${file}`], { timeout: 60_000 }, (error) =>
-      error ? reject(error) : resolve()),
-  )
+/**
+ * Loads one HTML file in headless Chrome and waits for the page to settle, so every request it makes has been sent.
+ * Chrome can be slow to start on a busy machine, so a launch that dumps no page is tried again (three times at most).
+ * And Chrome can die in its own shutdown after it has dumped the page; the page is loaded by then, so that counts as done.
+ */
+async function loadInChrome(file: string, profile: string): Promise<void> {
+  let failure: unknown = null
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const dumped = await new Promise<string | null>((resolve) =>
+      execFile(CHROME!, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, '--virtual-time-budget=3000', '--dump-dom', `file://${file}`], { timeout: 60_000, maxBuffer: 32 << 20 }, (error, stdout) => {
+        if (!error || String(stdout).includes('<html')) return resolve(String(stdout))
+        failure = error
+        resolve(null)
+      }),
+    )
+    if (dumped !== null) return
+  }
+  throw failure
 }
 
 /**
@@ -293,6 +305,108 @@ test('N6: in Chrome, a Space held in an artboard turns a drag on an element into
     assert.equal(held!.space, 1, 'the canvas is told the Space is held')
   } finally {
     server.close()
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  }
+})
+
+/** Opens one HTML file in headless Chrome for its virtual time to run out, and returns the DOM it dumps. */
+function dumpInChrome(file: string, profile: string): Promise<string> {
+  return new Promise<string>((resolve, reject) =>
+    execFile(CHROME!, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, '--virtual-time-budget=3000', '--dump-dom', `file://${file}`], { timeout: 60_000, maxBuffer: 32 << 20 }, (error, stdout) =>
+      error ? reject(error) : resolve(stdout)),
+  )
+}
+
+test('T25: in Chrome, the key that picks an IME candidate neither ends a text edit in an artboard nor cancels it', async () => {
+  if (!CHROME) {
+    console.log('skipped: no Chrome to load the documents in (set CHROME_PATH)')
+    return
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'dc-t25-'))
+  try {
+    // The page is the artboard as the canvas builds it, with a script after it that drives the runtime like a person would:
+    // it picks the title, starts the edit with Enter, then sends the keys an input method sends while composing.
+    const driver = `<script>
+      var posted = [];
+      window.addEventListener('message', function (e) {
+        if (e.source === window && e.data && e.data.mark === 'design-canvas/1') posted.push(e.data.type + (e.data.on === undefined ? '' : ':' + e.data.on));
+      });
+      function key(k, init) {
+        var target = document.querySelector('[data-dc-id=title], [data-dc-editing]') || document.body;
+        target.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ key: k, bubbles: true, cancelable: true }, init)));
+      }
+      function editing() { return !!document.querySelector('[data-dc-editing]'); }
+      setTimeout(function () {
+        window.dispatchEvent(new MessageEvent('message', { data: { mark: 'design-canvas/1', type: 'mode', mode: 'move' }, source: window }));
+        var title = document.querySelector('[data-dc-id=title]');
+        var at = function (type) { return new PointerEvent(type, { pointerId: 1, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: 30, clientY: 30, bubbles: true, cancelable: true }) };
+        title.dispatchEvent(at('pointerdown'));
+        title.dispatchEvent(at('pointerup'));
+        key('Enter');
+      }, 100);
+      setTimeout(function () {
+        var started = editing();
+        key('Enter', { isComposing: true });
+        var afterComposing = editing();
+        key('Enter', { keyCode: 229 });
+        var afterSafari = editing();
+        key('Escape', { isComposing: true });
+        var afterEscape = editing();
+        key('Enter');
+        var afterEnter = editing();
+        // A posted message arrives a turn later, so the list is written once the last one has come in.
+        setTimeout(function () {
+          document.body.insertAdjacentHTML('beforeend', '<pre id="result">' + JSON.stringify({ started: started, afterComposing: afterComposing, afterSafari: afterSafari, afterEscape: afterEscape, afterEnter: afterEnter, posted: posted }) + '</pre>');
+        }, 100);
+      }, 400);
+    </script>`
+    const file = join(dir, 'ime.html')
+    writeFileSync(file, buildSrcdoc('<h1 data-dc-id="title">Welcome</h1>', 'tok') + driver)
+    const dumped = await dumpInChrome(file, join(dir, 'profile'))
+    // The dump also holds the script that writes the result, so only a block that starts with its JSON is the result.
+    const hit = /<pre id="result">(\{[^<]*\})<\/pre>/.exec(dumped)
+    assert.ok(hit, 'the page reported its result')
+    const result = JSON.parse(hit[1]!) as { started: boolean; afterComposing: boolean; afterSafari: boolean; afterEscape: boolean; afterEnter: boolean; posted: string[] }
+    assert.equal(result.started, true, 'Enter starts the edit')
+    assert.equal(result.afterComposing, true, 'the Enter that picks an IME candidate keeps the edit open')
+    assert.equal(result.afterSafari, true, 'the keyCode 229 key of a composition keeps it open too')
+    assert.equal(result.afterEscape, true, 'the Escape that cancels a candidate keeps it open')
+    assert.equal(result.afterEnter, false, 'a real Enter ends the edit')
+    assert.ok(result.posted.includes('editing:false'), `and says so: ${result.posted.join(', ')}`)
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  }
+})
+
+test('T28: in Chrome, a tool key typed on a Greek layout reaches the canvas as its Latin key, and Ctrl+Y is passed on', async () => {
+  if (!CHROME) {
+    console.log('skipped: no Chrome to load the documents in (set CHROME_PATH)')
+    return
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'dc-t28-'))
+  try {
+    // The key in the V place types nu on a Greek layout; the artboard still tells the canvas v.
+    const driver = `<script>
+      var keys = [];
+      window.addEventListener('message', function (e) {
+        if (e.source === window && e.data && e.data.mark === 'design-canvas/1' && e.data.type === 'key') keys.push(e.data.key + (e.data.meta ? '+meta' : ''));
+      });
+      setTimeout(function () {
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '\\u03bd', code: 'KeyV', bubbles: true, cancelable: true }));
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '\\u03c5', code: 'KeyY', ctrlKey: true, bubbles: true, cancelable: true }));
+        setTimeout(function () {
+          document.body.insertAdjacentHTML('beforeend', '<pre id="result">' + JSON.stringify({ keys: keys }) + '</pre>');
+        }, 100);
+      }, 100);
+    </script>`
+    const file = join(dir, 'keys.html')
+    writeFileSync(file, buildSrcdoc('<h1 data-dc-id="title">Welcome</h1>', 'tok') + driver)
+    const dumped = await dumpInChrome(file, join(dir, 'profile'))
+    const hit = /<pre id="result">(\{[^<]*\})<\/pre>/.exec(dumped)
+    assert.ok(hit, 'the page reported its result')
+    const result = JSON.parse(hit[1]!) as { keys: string[] }
+    assert.deepEqual(result.keys, ['v', 'y+meta'])
+  } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   }
 })

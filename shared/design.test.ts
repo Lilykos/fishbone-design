@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
-import { manifestSchema, CANVAS_ENTRY, REQUESTS_DIR, CLI_FILE } from './design.ts'
+import { manifestSchema, caseClash, CANVAS_ENTRY, REQUESTS_DIR, CLI_FILE } from './design.ts'
 
 const board = (id: string) => ({ id, title: id, file: `${id}.html`, width: 390 })
 
@@ -23,4 +23,12 @@ test('names the Orca-specific files', () => {
 test('a design.json whose title has a newline still opens (T04: the read schema is not tightened)', () => {
   assert.equal(manifestSchema.safeParse({ version: 1, title: 'Two\nlines', kind: 'other', artboards: [board('a')] }).success, true)
   assert.equal(manifestSchema.safeParse({ version: 1, title: 'Two\nlines', kind: 'other', artboards: [{ ...board('a'), title: 'A\nB' }] }).success, true)
+})
+
+test('T28: two artboard files that differ only by case are a clash, and a design on disk with them still parses', () => {
+  assert.deepEqual(caseClash(['a.html', 'b.html']), null)
+  assert.deepEqual(caseClash(['a.html', 'B.html', 'A.html']), ['a.html', 'A.html'])
+  assert.deepEqual(caseClash(['same.html', 'same.html']), null, 'the same name twice is the schema\'s duplicate, not a clash')
+  const pair = { version: 1, title: 'Two cases', kind: 'other', artboards: [board('a'), { ...board('b'), file: 'A.html' }] }
+  assert.equal(manifestSchema.safeParse(pair).success, true, 'the schema does not refuse it: a design already on disk still opens')
 })

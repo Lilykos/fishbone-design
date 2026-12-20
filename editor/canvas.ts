@@ -1,6 +1,8 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
 import { type Anchor, type Comment, type CommentStatus, DESIGN_DIR, type DesignKind, isOpen, type MoveStyle, type Rect, type TextTarget } from "../shared/design";
 import { applyTweaksPrompt, commentsPrompt, fixDesignPrompt, tweaksPrompt } from "../shared/prompts";
+import { agentKindName } from "../shared/agent-name";
+import type { DefaultAgent } from "../shared/settings";
 import { holdModal } from "./modal";
 import { commentsSummary, pickedName, sheetModel } from "./send-sheet";
 import type { AgentRow, HomeDesign } from "../shared/protocol";
@@ -142,10 +144,14 @@ export interface CanvasOptions {
   notify?(title: string, body: string): void;
   /** How often to look for changes on disk. */
   pollMs?: number;
+  /** How long the first fit of a design follows the stage's size while the stage settles (600 ms when not given; tests set it). */
+  fitSettleMs?: number;
   /** The Pin colour setting as a CSS colour, for the pins of comments not sent yet. */
   pinColor?: string;
   /** The kind the new-design card begins on (the "Start new designs as" setting); high fidelity when not given. */
   startKind?: StartKind;
+  /** The agent a new one starts with (the "Default agent" setting); named on the Send button when none is running. */
+  defaultAgent?: DefaultAgent;
 }
 
 export interface CanvasHandle {
@@ -352,6 +358,22 @@ function elementName(t: Translate, element: { tag: string; text?: string }): str
   const text = (element.text ?? "").replace(/\s+/g, " ").trim();
   if (text) return text.length > 40 ? `${text.slice(0, 39)}…` : text;
   return friendlyTag(t, element.tag);
+}
+
+/**
+ * The key by its place on a US layout, so the tool and zoom keys work where the letters are not Latin (Greek, Cyrillic):
+ * the key typed there is ν, but the key in the V place is still V. Latin keys are taken as typed.
+ */
+function layoutKey(event: KeyboardEvent): string {
+  // Option on a Mac (and AltGr) types a different character on purpose (Option+C is ç), which is not the tool key.
+  if (event.altKey || event.key.length !== 1 || event.key.charCodeAt(0) < 128) return event.key;
+  const letter = /^Key([A-Z])$/.exec(event.code)?.[1];
+  if (letter) return event.shiftKey ? letter : letter.toLowerCase();
+  const digit = /^Digit([0-9])$/.exec(event.code)?.[1];
+  if (digit) return digit;
+  if (event.code === "Equal") return "=";
+  if (event.code === "Minus") return "-";
+  return event.key;
 }
 
 export function mountCanvas(options: CanvasOptions): CanvasHandle {
@@ -639,6 +661,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   let popover: { state: Popover; node: HTMLDivElement } | null = null;
   let agentStatus: AgentStatus = null;
   let sending = false;
+  /** Requests to the agent from the Tweaks footer and the unreadable card, while each is on its way: a second click sends nothing. */
+  let applyingTweaks = false;
+  let askingTweaks = false;
+  let askingFix = false;
   /** True once the person confirmed in the send sheet; before that the Send button keeps its label. */
   let sendConfirmed = false;
   let sentFlash = false;
@@ -1001,7 +1027,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   /** True from a design's first layout until its stage has stopped changing size (and the person has not moved the view). */
   let openFitSettling = false;
   let openFitTimer: ReturnType<typeof setTimeout> | null = null;
-  const OPEN_FIT_SETTLE_MS = 600;
+  const OPEN_FIT_SETTLE_MS = options.fitSettleMs ?? 600;
   function holdOpenFit(): void {
     openFitSettling = true;
     if (openFitTimer) clearTimeout(openFitTimer);
@@ -1044,7 +1070,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   function wheel(deltaX: number, deltaY: number, zoom: boolean, px: number, py: number): void {
     if (zoom) {
-      const step = Math.max(-60, Math.min(60, deltaY));
+      // A mouse notch reports 100 to 120 units, and a step of 60 zoomed by 1.82 times; a step is capped at 12, so a notch zooms by about 13%. A trackpad's small steps are not changed.
+      const step = Math.max(-12, Math.min(12, deltaY));
       setView(zoomAt(view, view.zoom * Math.exp(-step * 0.01), px, py), true);
     } else {
       setView({ ...view, x: view.x - deltaX, y: view.y - deltaY }, true);
@@ -2034,6 +2061,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     focusAfterRemoving(hadFocus);
     popover = { state, node: el("div", "dc-popover") };
     popover.node.dataset.testid = "design-canvas-popover";
+    popover.node.setAttribute("role", "dialog");
+    popover.node.setAttribute("aria-label", t("commentDialog"));
     popover.node.addEventListener("pointerdown", (event) => event.stopPropagation());
     popover.node.addEventListener("wheel", (event) => event.stopPropagation());
     viewport.append(popover.node);
@@ -2136,6 +2165,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
     area.addEventListener("keydown", (event) => {
       event.stopPropagation();
+      // The key that confirms or cancels an IME candidate is the input method's, not a request to send or discard.
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
         void go();
@@ -2522,7 +2553,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     // A dialog is open: only its Escape is taken, so a key forwarded from an artboard cannot undo or retool behind it (RR2-3).
     if (modal && key !== "Escape") return false;
     // Tools, zoom and guides wait until a design is on the canvas.
-    if (!design?.manifest && key !== "Escape" && !(meta && (key === "z" || key === "Z"))) return false;
+    if (!design?.manifest && key !== "Escape" && !(meta && (key === "z" || key === "Z" || key === "y" || key === "Y"))) return false;
     // Zoom takes the bare keys as well as Cmd/Ctrl: Orca can keep Cmd+= and Cmd+- for its own zoom, so these are the ones that reliably arrive.
     if (key === "=" || key === "+") zoomStep(1);
     else if (key === "-") zoomStep(-1);
@@ -2530,6 +2561,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     else if (key === "1") zoomTo100();
     else if (shift && (key === "G" || key === "g")) setGuides(!guides);
     else if (meta && (key === "z" || key === "Z")) void (shift ? redo() : undo());
+    // Ctrl+Y is the redo that Windows and Linux people expect (Ctrl+Shift+Z works too).
+    else if (meta && !shift && (key === "y" || key === "Y")) void redo();
     else if (!meta && !shift && key === "v") setMode("move");
     else if (!meta && !shift && key === "h") setMode("hand");
     else if (!meta && !shift && key === "c") setMode("comment");
@@ -2984,11 +3017,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const empty = tweaks.length === 0;
     placeChildren(tweakActions, [changed || empty ? applyButton : suggestButton]);
     placeChildren(tweakQuiet, changed ? [resetButton, suggestButton] : empty ? [suggestButton] : []);
-    applyButton.disabled = !changed || Boolean(design?.tweaksError);
+    applyButton.disabled = applyingTweaks || !changed || Boolean(design?.tweaksError);
     resetButton.disabled = Boolean(design?.tweaksError);
     suggestButton.classList.toggle("dc-primary", !changed && !empty);
     suggestButton.classList.toggle("dc-ghost", changed || empty);
-    suggestButton.disabled = !slug || !design?.manifest;
+    suggestButton.disabled = askingTweaks || !slug || !design?.manifest;
     tweakHint.textContent = running ? t("agentBusyHint", { agent: agentName() }) : tweaks.length ? t("tweaksHint") : "";
     tweaksCount.textContent = tweaks.length ? String(tweaks.length) : "";
     tweaksTab.replaceChildren(t("tweaks"), tweaksCount);
@@ -3188,11 +3221,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** The page's CSS is the agent's, so writing values into the design is the agent's job. */
   async function applyTweaks(): Promise<void> {
-    if (!slug || !design?.manifest || !Object.keys(prune(declaredTweaks(), tweakValues)).length) return;
+    if (applyingTweaks || !slug || !design?.manifest || !Object.keys(prune(declaredTweaks(), tweakValues)).length) return;
     // The request is this design's even if another is opened while the values are saved.
     const owner = slug;
     const manifest = design.manifest;
     const values = { ...tweakValues };
+    // Set until the request is on its way: the footer is redrawn meanwhile (the agent's status, say), which would make the button clickable again.
+    applyingTweaks = true;
     applyButton.disabled = true;
     try {
       await persistTweaks();
@@ -3201,12 +3236,14 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     } catch (error) {
       fail(error);
     } finally {
+      applyingTweaks = false;
       renderTweakButtons();
     }
   }
 
   async function suggestTweaks(): Promise<void> {
-    if (!slug) return;
+    if (askingTweaks || !slug) return;
+    askingTweaks = true;
     suggestButton.disabled = true;
     try {
       await api.sendToAgent({ text: tweaksPrompt(slug, design?.manifest ?? null), kind: "tweaks", slug });
@@ -3214,6 +3251,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     } catch (error) {
       fail(error);
     } finally {
+      askingTweaks = false;
       renderTweakButtons();
     }
   }
@@ -3304,11 +3342,14 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   async function askToFix(reason: string): Promise<void> {
-    if (!slug) return;
+    if (askingFix || !slug) return;
+    askingFix = true;
     try {
       await api.sendToAgent({ text: fixDesignPrompt(slug, reason), kind: "fix", slug });
     } catch (error) {
       fail(error);
+    } finally {
+      askingFix = false;
     }
   }
 
@@ -3519,6 +3560,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     picker.title = current ? (current.error ? `${current.slug}: ${t("designHasError")}` : current.title) : "";
     // With no designs the title reads "New design" and opens the brief card, as the empty canvas draws it.
     if (designs.length === 0) pickerLabel.textContent = t("newDesign");
+    // The label says what the button shows: its own text is hidden from a screen reader by an aria-label, so the name goes in it too.
+    picker.setAttribute("aria-label", pickerLabel.textContent ? `${t("designPicker")}: ${pickerLabel.textContent}` : t("designPicker"));
     renderChip();
     if (menu) renderMenu();
   }
@@ -3620,6 +3663,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       };
       field.addEventListener("keydown", (event) => {
         event.stopPropagation();
+        // Enter that picks a Japanese or Chinese candidate is not the rename's Enter.
+        if (event.isComposing || event.keyCode === 229) return;
         if (event.key === "Enter") {
           event.preventDefault();
           finish(true);
@@ -4011,6 +4056,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     void cover.then((found) => {
       if (!found || !thumb.isConnected || thumb.querySelector("iframe")) return;
       const frame = el("iframe");
+      frame.title = t("previewOf", { title: list?.designs.find((design) => design.slug === slugOf)?.title ?? slugOf });
       // A thumbnail is drawn, never run: an empty sandbox under the preview policy, as in the panel.
       frame.setAttribute("sandbox", "");
       frame.setAttribute("scrolling", "no");
@@ -4296,6 +4342,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
     area.addEventListener("keydown", (event) => {
       event.stopPropagation();
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
         void go();
@@ -4795,7 +4842,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       event.preventDefault();
       return;
     }
-    if (handleKey(event.key, event.metaKey || event.ctrlKey, event.shiftKey)) event.preventDefault();
+    if (handleKey(layoutKey(event), event.metaKey || event.ctrlKey, event.shiftKey)) event.preventDefault();
   });
   root.addEventListener("keyup", (event) => {
     if (event.key === " ") holdSpace(false);
@@ -4886,6 +4933,16 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }, 60_000);
   doc.addEventListener("visibilitychange", syncHidden);
   syncHidden();
+  // A closing or hidden tab stops its timers, so a move or tweak still waiting for its quiet time would never be written: write them now.
+  const writeWaiting = () => {
+    void flushMoves();
+    flushTweaks();
+  };
+  const hiding = () => {
+    if (doc.visibilityState === "hidden") writeWaiting();
+  };
+  win?.addEventListener("pagehide", writeWaiting);
+  doc.addEventListener("visibilitychange", hiding);
 
   setMode("move");
   // Focus the canvas so its shortcuts work right away; the chat keeps its own focus when shown beside it.
@@ -4902,9 +4959,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   // Orca pushes changes (refresh); the poll is only a safety net.
   const timer = setInterval(() => void tick(), options.pollMs ?? 5000);
 
-  /** The name on the Send button: the agent picked beside it, else the one last used, else Claude. */
+  /** The name on the Send button: the agent picked beside it, else the one last used, else the default agent from the settings. */
   function sendAgentName(): string {
-    const full = chosenName || agentTitle || t("sendAgentDefault");
+    const defaultAgent = options.defaultAgent ?? "claude";
+    const full = chosenName || agentTitle || (defaultAgent === "ask" ? t("agentFallback") : agentKindName(defaultAgent));
     return full.length > 20 ? `${full.slice(0, 19)}…` : full;
   }
 
@@ -5081,6 +5139,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       clearInterval(timer);
       stopGlide();
       doc.removeEventListener("visibilitychange", syncHidden);
+      doc.removeEventListener("visibilitychange", hiding);
+      win?.removeEventListener("pagehide", writeWaiting);
       if (toastTimer) clearTimeout(toastTimer);
       if (finishedTimer) clearTimeout(finishedTimer);
       if (finishTimer) clearTimeout(finishTimer);

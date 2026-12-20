@@ -64,7 +64,10 @@ export function pickedName(model: SheetModel, rows: readonly AgentRow[], termina
 
 /** Where a request goes, in words: the first line of the send sheet. */
 export function sendLead(model: SheetModel, rows: readonly AgentRow[], terminalId: string | null): string {
-  if (model.offerLaunch) return t("sendSheetLeadNew", { agent: "Claude" });
+  if (model.offerLaunch) {
+    const start = START_AGENTS.find((agent) => terminalId === `${START_PREFIX}${agent}`) ?? "claude";
+    return t("sendSheetLeadNew", { agent: agentTitle(start) });
+  }
   if (terminalId === RESUME && model.resume) return t("sendSheetLeadResume", { agent: capitalised(model.resume) });
   const name = pickedName(model, rows, terminalId);
   return name ? t("sendSheetLead", { agent: name }) : t("sendSheetLeadChoose");
@@ -186,7 +189,7 @@ export function openSendSheet(options: SheetOptions): Promise<boolean> {
     const title = el("h3", "", t(TITLES[options.kind ?? "comments"]));
     title.id = "dc-sheet-title";
     const subline = el("div", "dc-lead");
-    const queued = el("div", "dc-hint", t("sendSheetBusy"));
+    const queued = el("div", "dc-hint");
     // Always in the DOM, so a screen reader announces the error when it is filled in.
     const error = el("div", "dc-error");
     error.setAttribute("role", "alert");
@@ -278,10 +281,16 @@ export function openSendSheet(options: SheetOptions): Promise<boolean> {
       const target = select.value;
       const picking = target === PICK_AGENT && options.onPickAgent;
       if (picking) void run(send, t("sendSheetPicking"), select, picking, true);
-      else void run(send, t(start ? "sendSheetStarting" : "sendSheetSending"), select, () =>
+      else void run(send, start ? t("sendSheetStarting", { agent: agentTitle(start) }) : t("sendSheetSending"), select, () =>
         start ? options.onLaunch(start) : options.onSend(target),
       false);
     }, "dc-btn dc-primary");
+    // Ctrl+Enter (Cmd+Enter on a Mac) sends from anywhere in the sheet, as it does in the comment box.
+    sheet.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || send.disabled) return;
+      event.preventDefault();
+      send.click();
+    });
     const label = send.appendChild(el("span", "dc-send-label"));
     const update = () => {
       const start = newAgent();
@@ -294,6 +303,8 @@ export function openSendSheet(options: SheetOptions): Promise<boolean> {
         ? t("sendSheetLeadPickAgent")
         : start ? t("sendSheetLeadNew", { agent: agentTitle(start) })
           : select.value ? sendLead(model, options.rows, select.value) : t("sendSheetLeadChoose");
+      // Named for the agent picked, which is the one that is busy.
+      queued.textContent = t("sendSheetBusy", { agent: picked?.agent ? agentKindName(picked.agent) : t("bannerAgentFallback") });
       queued.hidden = picked?.state !== "working";
     };
     select.addEventListener("change", update);

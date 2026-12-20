@@ -364,3 +364,32 @@ test('T17: a note that starts with @ but names no file is the note itself', () =
   const c = JSON.parse(readFileSync(path.join(root, 'fishbone-design/minimal/comments.json'), 'utf8')).comments[0]
   assert.equal(c.resolution, '@media rules fixed')
 })
+
+test('T28: create refuses two artboard files whose names differ only by case, and writes nothing', () => {
+  const root = makeRoot([])
+  const spec = { title: 'Demo', kind: 'wireframe', artboards: [{ id: 'a', title: 'A', width: 390, file: 'a.html' }, { id: 'b', title: 'B', width: 390, file: 'A.html' }] }
+  const r = dc(root, ['create', 'demo', JSON.stringify(spec)])
+  assert.equal(r.code, 2)
+  assert.match(String(r.out.error), /a\.html and A\.html are one file on macOS and Windows/)
+  assert.equal(existsSync(path.join(root, 'fishbone-design/demo')), false)
+})
+
+test('T28: validate names two artboard files that differ only by case', () => {
+  const root = makeRoot(['minimal'])
+  const file = path.join(root, 'fishbone-design/minimal/design.json')
+  const m = JSON.parse(readFileSync(file, 'utf8'))
+  m.artboards.push({ ...m.artboards[0], id: 'other', file: 'A.html' })
+  writeFileSync(file, JSON.stringify(m))
+  const r = dc(root, ['validate'])
+  assert.equal(r.code, 2)
+  assert.match(JSON.stringify(r.out), /a\.html and A\.html are one file on macOS and Windows/)
+})
+
+test('T28: a design on disk with two artboard files that differ only by case still reads', () => {
+  const root = makeRoot(['minimal'])
+  const file = path.join(root, 'fishbone-design/minimal/design.json')
+  const m = JSON.parse(readFileSync(file, 'utf8'))
+  m.artboards.push({ ...m.artboards[0], id: 'other', file: 'A.html' })
+  writeFileSync(file, JSON.stringify(m))
+  assert.equal(dc(root, ['read', 'minimal']).code, 0, 'read opens it, as the canvas does')
+})

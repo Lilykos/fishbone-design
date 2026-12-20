@@ -1152,18 +1152,34 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     if (event.key === " ") setSpace(false);
   }, true);
 
+  // The key by its place on a US layout, as the canvas reads it: the tool keys work on a Greek or Cyrillic keyboard.
+  function layoutKey(event) {
+    // Option on a Mac (and AltGr) types a different character on purpose, which is not the tool key.
+    if (event.altKey || event.key.length !== 1 || event.key.charCodeAt(0) < 128) return event.key;
+    var letter = /^Key([A-Z])$/.exec(event.code || "");
+    if (letter) return event.shiftKey ? letter[1] : letter[1].toLowerCase();
+    var digit = /^Digit([0-9])$/.exec(event.code || "");
+    if (digit) return digit[1];
+    if (event.code === "Equal") return "=";
+    if (event.code === "Minus") return "-";
+    return event.key;
+  }
+
   window.addEventListener("keydown", function (event) {
     var meta = event.metaKey || event.ctrlKey;
-    var key = event.key;
+    var key = layoutKey(event);
+    // A key that ends an IME composition (Enter picks a candidate) is the input method's: it changes nothing here.
+    var composing = event.isComposing || event.keyCode === 229;
     // Editing text: Enter keeps it, Escape puts it back, everything else is typing.
     if (editing) {
       event.stopPropagation();
-      if (key === "Enter" || key === "Escape") {
+      if (!composing && (key === "Enter" || key === "Escape")) {
         event.preventDefault();
         endEdit(key === "Enter");
       }
       return;
     }
+    if (composing) return;
     // Space on a focused button or link activates it, and in a field it is typed; elsewhere it holds the pan.
     var control = event.target && event.target.closest ? event.target.closest("button, a, summary") : null;
     if (key === " " && !control && !editable(event.target)) {
@@ -1195,7 +1211,7 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     // The zoom keys also arrive bare, but not when they are typed into a field in the design.
     var zoomKey = key === "=" || key === "+" || key === "-" || key === "0" || key === "1";
     var wanted = key === "Escape" || (event.shiftKey && (key === "G" || key === "g")) ||
-      (meta && (key === "z" || key === "Z")) || (zoomKey && (meta || !editable(event.target))) ||
+      (meta && (key === "z" || key === "Z" || key === "y" || key === "Y")) || (zoomKey && (meta || !editable(event.target))) ||
       (!meta && !event.shiftKey && (key === "c" || key === "v" || key === "h" || key === "p"));
     if (!wanted) return;
     if (meta) event.preventDefault();

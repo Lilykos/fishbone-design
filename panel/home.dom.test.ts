@@ -166,7 +166,7 @@ test('the composer explains wireframe and high fidelity, and starts on the setti
   const home = await panel()
   home.$('.new')!.click()
   const kinds = home.$$('.kind')
-  assert.deepEqual(kinds.map((k) => k.querySelector('b')!.textContent), ['Wireframe', 'High fidelity', 'Other'])
+  assert.deepEqual(kinds.map((k) => k.querySelector('b')!.textContent), ['Wireframe', 'High fidelity', 'Agent decides'])
   assert.equal(kinds[0]!.querySelector('span')!.textContent, 'Grey boxes, quick to change')
   assert.equal(kinds[1]!.querySelector('span')!.textContent, 'Real type, colour and copy')
   assert.deepEqual(home.$$('.kind input').filter((i) => (i as HTMLInputElement).checked).map((i) => (i as HTMLInputElement).value), ['prototype'])
@@ -214,6 +214,20 @@ test('Cmd+Enter in the brief creates too', async () => {
   home.$('textarea')!.dispatchEvent(new home.dom.win.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }) as unknown as Event)
   await home.dom.settle(20)
   assert.equal(home.requests.filter((r) => r.name === 'dc.start').length, before + 1)
+})
+
+test('T25: the Enter that picks an IME candidate in the brief creates nothing, and the Escape that cancels one keeps the composer', async () => {
+  const home = await panel()
+  home.$('.new')!.click()
+  const before = home.requests.filter((r) => r.name === 'dc.start').length
+  type(home, 'A settings screen')
+  const brief = home.$('textarea')!
+  brief.dispatchEvent(new home.dom.win.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, isComposing: true, bubbles: true }) as unknown as Event)
+  await home.dom.settle(20)
+  assert.equal(home.requests.filter((r) => r.name === 'dc.start').length, before)
+  brief.dispatchEvent(new home.dom.win.KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true }) as unknown as Event)
+  await home.dom.settle(20)
+  assert.equal(home.$('.composescreen')!.hidden, false, 'still on the composer')
 })
 
 test('with no designs the panel shows the first run: the explanation, three steps and the composer', async () => {
