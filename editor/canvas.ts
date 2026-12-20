@@ -649,6 +649,18 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   /** While the agent draws a new design: the designs there were before, so the new one can be shown. */
   let expectingNew: Set<string> | null = null;
   let spaceHeld = false;
+  /** Space is held (here or in an artboard): a press and drag pans the canvas. Released with the key, or when the window loses focus. */
+  function holdSpace(held: boolean): void {
+    spaceHeld = held;
+    if (held) {
+      viewport.classList.add("dc-grab");
+      world.classList.add("dc-panning");
+      return;
+    }
+    if (mode === "hand") return;
+    viewport.classList.remove("dc-grab");
+    if (!drag) world.classList.remove("dc-panning");
+  }
   let banner: HTMLDivElement | null = null;
   let unreadable: HTMLDivElement | null = null;
   let empty: HTMLDivElement | null = null;
@@ -1912,9 +1924,16 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   // ---- Popover -----------------------------------------------------------------------------
 
+  /** Removing the popover (or the part of it with focus) would drop focus to the page body, where no shortcut listens: the canvas takes it back. */
+  function focusAfterRemoving(hadFocus: boolean): void {
+    if (hadFocus && (!doc.activeElement || doc.activeElement === doc.body)) root.focus({ preventScroll: true });
+  }
+
   function closePopover(): void {
     if (!popover) return;
+    const hadFocus = popover.node.contains(doc.activeElement);
     popover.node.remove();
+    focusAfterRemoving(hadFocus);
     popover = null;
     selectedBoardId = null;
     broadcast({ type: "clear-selection" });
@@ -1923,7 +1942,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   function openPopover(state: Popover): void {
+    const hadFocus = !!popover && popover.node.contains(doc.activeElement);
     popover?.node.remove();
+    focusAfterRemoving(hadFocus);
     popover = { state, node: el("div", "dc-popover") };
     popover.node.dataset.testid = "design-canvas-popover";
     popover.node.addEventListener("pointerdown", (event) => event.stopPropagation());
@@ -2049,7 +2070,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   function renderPopover(): void {
     if (!popover) return;
     const { state, node } = popover;
+    const hadFocus = node.contains(doc.activeElement);
     node.innerHTML = "";
+    if (hadFocus) queueMicrotask(() => focusAfterRemoving(true));
     if (state.kind === "new") {
       const head = el("div", "dc-popover-head");
       const target = elementName(t, state.picked);
@@ -4489,6 +4512,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       case "key":
         handleKey(message.key, message.meta, message.shift);
         break;
+      case "space":
+        holdSpace(message.held);
+        break;
       case "moved":
       case "resized":
         if (mode === "move") queueMove(board, message.dcId, message.before, message.after);
@@ -4626,20 +4652,14 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const control = event.target instanceof win!.HTMLElement && !!event.target.closest("button, a, summary");
     if (event.key === " " && control) return;
     if (event.key === " " && !event.repeat) {
-      spaceHeld = true;
-      viewport.classList.add("dc-grab");
-      world.classList.add("dc-panning");
+      holdSpace(true);
       event.preventDefault();
       return;
     }
     if (handleKey(event.key, event.metaKey || event.ctrlKey, event.shiftKey)) event.preventDefault();
   });
   root.addEventListener("keyup", (event) => {
-    if (event.key !== " ") return;
-    spaceHeld = false;
-    if (mode === "hand") return;
-    viewport.classList.remove("dc-grab");
-    if (!drag) world.classList.remove("dc-panning");
+    if (event.key === " ") holdSpace(false);
   });
 
   // A press anywhere else, or into an artboard (which takes focus), closes the design menu.

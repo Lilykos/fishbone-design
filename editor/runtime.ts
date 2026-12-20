@@ -38,6 +38,9 @@ export const RUNTIME_SOURCE = String.raw`(function () {
   // The Move tool's selection and the drag in progress
   var selected = null;
   var drag = null;
+  // Space is held here (the canvas pans while it is): a drag then pans the canvas, and moves nothing
+  var spaceHeld = false;
+  var panDrag = null;
   // The text being edited: { span, before, target }
   var editing = null;
   var frameQueued = false;
@@ -1006,6 +1009,13 @@ export const RUNTIME_SOURCE = String.raw`(function () {
 
   // Move: press selects the named element under the pointer, dragging moves it.
   window.addEventListener("pointerdown", function (event) {
+    // Space held: the press pans the canvas, so the page gets no press and no element moves.
+    if (spaceHeld && event.button === 0 && !isOurs(event.target)) {
+      event.preventDefault();
+      event.stopPropagation();
+      panDrag = { x: event.clientX, y: event.clientY };
+      return;
+    }
     if (mode !== "move" || event.button !== 0 || isOurs(event.target)) return;
     if (inEditor(event.target)) return;
     endEdit(true);
@@ -1032,6 +1042,13 @@ export const RUNTIME_SOURCE = String.raw`(function () {
   }, true);
 
   window.addEventListener("pointermove", function (event) {
+    if (panDrag) {
+      var pan = { x: event.clientX - panDrag.x, y: event.clientY - panDrag.y };
+      panDrag = { x: event.clientX, y: event.clientY };
+      // The canvas pans by a wheel: the content moves with the pointer, so the wheel moves the other way.
+      if (pan.x || pan.y) post({ type: "wheel", deltaX: -pan.x, deltaY: -pan.y, zoom: false, x: event.clientX, y: event.clientY });
+      return;
+    }
     if (!drag) return;
     var dx = event.clientX - drag.x, dy = event.clientY - drag.y;
     if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
@@ -1062,6 +1079,15 @@ export const RUNTIME_SOURCE = String.raw`(function () {
   }
   window.addEventListener("pointerup", endDrag, true);
   window.addEventListener("pointercancel", endDrag, true);
+  window.addEventListener("pointerup", function () { panDrag = null; }, true);
+  window.addEventListener("pointercancel", function () { panDrag = null; }, true);
+  // The canvas holds the same state: a Space that is let go, or lost with the window, must not leave the canvas panning.
+  function setSpace(held) {
+    if (spaceHeld === held) return;
+    spaceHeld = held;
+    post({ type: "space", held: held });
+  }
+  window.addEventListener("blur", function () { panDrag = null; setSpace(false); });
 
   document.addEventListener("click", function (event) {
     if (isOurs(event.target)) return;
@@ -1111,6 +1137,10 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     post({ type: "wheel", deltaX: event.deltaX, deltaY: event.deltaY, zoom: zoom, x: event.clientX, y: event.clientY });
   }, { passive: false });
 
+  window.addEventListener("keyup", function (event) {
+    if (event.key === " ") setSpace(false);
+  }, true);
+
   window.addEventListener("keydown", function (event) {
     var meta = event.metaKey || event.ctrlKey;
     var key = event.key;
@@ -1121,6 +1151,13 @@ export const RUNTIME_SOURCE = String.raw`(function () {
         event.preventDefault();
         endEdit(key === "Enter");
       }
+      return;
+    }
+    // Space on a focused button or link activates it, and in a field it is typed; elsewhere it holds the pan.
+    var control = event.target && event.target.closest ? event.target.closest("button, a, summary") : null;
+    if (key === " " && !control && !editable(event.target)) {
+      event.preventDefault();
+      setSpace(true);
       return;
     }
     if (editable(event.target) && mode === "preview") return;
