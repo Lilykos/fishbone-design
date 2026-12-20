@@ -317,7 +317,15 @@ export function createComposer(deps: ComposerDeps): Composer {
       message.textContent = describeFailure(error);
     }
   }
-  picker.addEventListener("change", () => void importZip(picker.files?.[0] ?? null));
+  // A pick is imported, then the picker is emptied: a change event only comes when the input's value changes, so the same zip picked again would do nothing.
+  async function importPicked(): Promise<void> {
+    try {
+      await importZip(picker.files?.[0] ?? null);
+    } finally {
+      picker.value = "";
+    }
+  }
+  picker.addEventListener("change", () => void importPicked());
   importButton.addEventListener("click", () => picker.click());
 
   syncKind();

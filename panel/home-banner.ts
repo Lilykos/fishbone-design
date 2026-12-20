@@ -187,6 +187,9 @@ function workingCard(name: string, agentKind: string | null, ...children: HTMLEl
   return card;
 }
 
+/** Whether an agent of the workspace needs an answer from the person: the banner says so, or the attention summary's agent does. */
+export const asksAnswer = (status: WorkspaceStatus): boolean => status.banner.kind === "needs-answer" || status.agent.state === "needs-answer";
+
 /** The agent on the design run; older workers say nothing about the run, and the workspace's agent is the one drawing then. */
 export const runnerOf = (status: WorkspaceStatus): WorkspaceStatus["agent"] | null =>
   status.run !== undefined ? status.run : status.agent.state === "working" ? status.agent : null;
@@ -214,7 +217,7 @@ export function renderBanner(host: HTMLElement, input: BannerInput, actions: Ban
   const { banner, agent, drawing } = status;
   const name = agent.name || t("bannerAgentFallback");
   const runner = runnerOf(status);
-  const answer = banner.kind === "needs-answer" || agent.state === "needs-answer" ? { text: banner.kind === "needs-answer" ? banner.text : t("bannerNeedsAnswer", { agent: name }), agent: agent.agent, name } : null;
+  const answer = asksAnswer(status) ? { text: banner.kind === "needs-answer" ? banner.text : t("bannerNeedsAnswer", { agent: name }), agent: agent.agent, name } : null;
   // Drawing or revising: the checklist, with a way to watch it on the canvas, and Stop when the worker can stop the agent.
   // The card is kept while the same design is drawn: its previews are frames of the artboards, and a frame moved or made again would load its page again.
   if (drawing && runner?.state === "working") {

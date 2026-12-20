@@ -6,7 +6,7 @@ import type { HomeDesign, HomeWorkspace, WorkspaceStatus } from "../shared/proto
 import { describeFailure } from "../editor/errors";
 import { t } from "../editor/i18n";
 import { pinColor, readSettings, writeSetting, type SettingKey, type Settings } from "../shared/settings";
-import { bannerKey, renderBanner, runnerOf, titleRow, workingMark } from "./home-banner";
+import { asksAnswer, bannerKey, renderBanner, runnerOf, titleRow, workingMark } from "./home-banner";
 import { createComposer, type StartProblem } from "./home-composer";
 import { css } from "./home-css";
 import { agentLabel, ago, el, icon } from "./home-dom";
@@ -286,6 +286,11 @@ function stopAgent(ws: string): void {
  */
 function settleStarted(status: WorkspaceStatus | null): void {
   if (!started) return;
+  // A question from the agent is what the person must see now: it takes the card's place, and the card does not come back once it is answered.
+  if (status && asksAnswer(status)) {
+    hideStarted();
+    return;
+  }
   if (status?.agent.state === "working") started.sawWorking = true;
   else if (status && (started.sawWorking || (status.agent.state === "done" && status.agent.since !== null && status.agent.since >= started.at))) hideStarted();
   if (started && designs.some((design) => design.ws === started!.ws && design.updatedAt > started!.at)) hideStarted();
@@ -345,6 +350,16 @@ const putOff = (): boolean => {
   const status = statusOf();
   return status !== null && later[status.ws] === bannerKey(status);
 };
+/**
+ * A Later ends once its workspace's banner has changed. Kept, it would also hide a later review that reads the same
+ * ("Claude revised Pricing page") after the banner went on to something else; the stored one goes here.
+ */
+function forgetChangedLater(): void {
+  const kept = Object.entries(later).filter(([ws, key]) => !statuses.has(ws) || bannerKey(statuses.get(ws)!) === key);
+  if (kept.length === Object.keys(later).length) return;
+  later = Object.fromEntries(kept);
+  store("home:later", later);
+}
 const fail = (error: unknown): void => void (notice.textContent = describeFailure(error));
 async function openFromBanner(slug: string): Promise<void> {
   const design = designsHere().find((candidate) => candidate.slug === slug);
@@ -416,6 +431,7 @@ function render(): void {
     paintHeadline(headline, null);
     return;
   }
+  forgetChangedLater();
   // On another host there is nothing here to list, start or watch: the note says so, and New design is not offered.
   const remote = remoteChosen();
   remoteNote.hidden = !remote;
