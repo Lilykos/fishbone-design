@@ -3,13 +3,26 @@ import type { OrcaWorkerApi } from "orca/worker";
 import { z } from "../vendor/zod.js";
 import { slugSchema } from "../shared/design";
 import type { HomeDesign, HomeWorkspace } from "../shared/protocol";
+import { summarizeAgents, type WorkspaceStatus } from "../shared/inbox";
 import { Transfers } from "./chunks";
 import { openCanvas } from "./commands";
 import { olderCanvas } from "./paths";
 import { keptCanvas } from "./migrate";
 import type { Inbox } from "./inbox";
 import * as store from "./store";
-import { designHome, listWorkspaceRows, type HostCaller } from "./workspace";
+import { designHome, isLocalRow, listWorkspaceRows, REMOTE_UNSUPPORTED, type HostCaller } from "./workspace";
+
+/** A workspace on another host has no agent, drawing or designs to report here: its status says so, and the panel shows the note. */
+function remoteStatus(ws: string): WorkspaceStatus {
+  return {
+    ws,
+    agent: summarizeAgents([], 0),
+    drawing: null,
+    counts: { designs: 0, toSend: 0, needsYou: 0, working: 0 },
+    banner: { kind: "facts", tone: "neutral", text: REMOTE_UNSUPPORTED, short: "fishbone Design", slug: null, round: null },
+    designs: [],
+  };
+}
 
 export async function listHome(host: HostCaller, inbox: Inbox): Promise<{ designs: HomeDesign[]; workspaces: HomeWorkspace[] }> {
   const rows = await listWorkspaceRows(host, true);
@@ -17,6 +30,7 @@ export async function listHome(host: HostCaller, inbox: Inbox): Promise<{ design
   const designs: HomeDesign[] = [];
   const workspaces = await Promise.all(
     rows.map(async (row): Promise<HomeWorkspace> => {
+      if (!isLocalRow(row)) return { ws: row.id, name: row.name, project: row.project ?? null, status: remoteStatus(row.id), remote: true };
       const root = designHome(row.path);
       const { status, designs: found } = await inbox.snapshot(row.id, root);
       // Dedupe by the folder that holds design/: a workspace opened at design/ maps to its parent, so the two show its designs once.

@@ -8,7 +8,7 @@ import { awaitingDesign, listAgents } from "./agents";
 import path from "node:path";
 import { designRoot, type KeptReason, migrateCanvas, type Migration, within } from "./paths";
 import * as store from "./store";
-import { type HostCaller, listWorkspaceRows } from "./workspace";
+import { type HostCaller, isLocalRow, listWorkspaceRows } from "./workspace";
 
 /** An agent whose turn isn't over may still write to the folder it was given. */
 function midTurn(row: AgentRow): boolean {
@@ -16,7 +16,8 @@ function midTurn(row: AgentRow): boolean {
 }
 
 export async function legacyInUse(host: HostCaller, workspaceId: string, root: string, folder: string): Promise<KeptReason | null> {
-  const rows = await listWorkspaceRows(host, true);
+  // A workspace on another host has no folder here, so its path is not this folder.
+  const rows = (await listWorkspaceRows(host, true)).filter(isLocalRow);
   // Another workspace opened at the folder, or inside it, would lose its folder.
   if (rows.some((row) => row.id !== workspaceId && within(folder, row.path))) return "open-elsewhere";
   // This workspace, and any other whose folder holds this one: their agents can reach the folder.

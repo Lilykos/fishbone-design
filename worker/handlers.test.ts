@@ -314,3 +314,25 @@ test('C6: a piece asked for by a transfer the worker no longer has says so, rath
   assert.notEqual(part.transfer, 'gone', 'the reader sees a different transfer and starts over')
   await worker.deactivate()
 })
+
+test('dc.locate never matches a canvas entry in the folder of a workspace on another host (#72)', async () => {
+  const local = makeRoot([])
+  const remote = makeRoot([])
+  writeFileSync(path.join(remote, 'fishbone-design/canvas.design.json'), '{"version":1,"id":"rrr"}')
+  resetWorkspaceCache()
+  const host = mockHost({
+    results: {
+      'workspace.list': {
+        workspaces: [
+          { id: 'wr', kind: 'worktree', name: 'remote', project: 'p', projectId: 'p1', path: remote, branch: 'main', hostId: 'ssh:devbox' },
+          { id: 'wl', kind: 'folder', name: 'local', project: null, projectId: null, path: local, branch: null, hostId: null },
+        ],
+        truncated: false,
+      },
+      'workspace.readContext': null,
+    },
+  })
+  const worker = await mountWorker(main, { host })
+  assert.deepEqual(await worker.request('dc.locate', { text: '{"version":1,"id":"rrr"}' }), { ws: null })
+  await worker.deactivate()
+})

@@ -215,7 +215,10 @@ firstRun.append(hello);
 const composeScreen = el("div", "composescreen");
 
 // The first run comes before the list, so with no design here its explanation and composer lead and the other workspaces sit under them.
-document.body.append(top, menu.node, loadNote, bannerHost, notice, firstRun, list.node, updated, composeScreen);
+// A workspace on another host has no designs this machine can read or change: this line says so in place of them (#72).
+const remoteNote = el("p", "remotenote", t("panelRemoteUnsupported"));
+remoteNote.hidden = true;
+document.body.append(top, menu.node, loadNote, bannerHost, notice, firstRun, list.node, updated, composeScreen, remoteNote);
 
 // ---- Rendering ----
 const statusOf = (): WorkspaceStatus | null => (chosenWs ? statuses.get(chosenWs) ?? null : null);
@@ -355,9 +358,12 @@ async function openFromBanner(slug: string): Promise<void> {
 
 // The worker watches design/ for the workspaces the panel shows, so a design an agent draws appears while the canvas is closed.
 const watching = new Set<string>();
+/** Whether the chosen workspace is on another host: its folder here is not read, watched or written. */
+const remoteChosen = (): boolean => workspaces.some((row) => row.ws === chosenWs && row.remote === true);
+
 function watchChosen(): void {
   const ws = chosenWs;
-  if (!ws || watching.has(ws)) return;
+  if (!ws || watching.has(ws) || remoteChosen()) return;
   watching.add(ws);
   void request("dc.watch", { ws }).catch(() => watching.delete(ws));
 }
@@ -371,7 +377,8 @@ function paintHeader(): void {
     // The part that tells two workspaces apart goes first when the label is long.
     const both = ws.project && ws.project !== ws.name ? [ws.project, ws.name] : [ws.name];
     const label = both.join(" · ");
-    wsSelect.append(new Option(label.length > 40 ? [...both].reverse().join(" · ") : label, ws.ws));
+    const shown = label.length > 40 ? [...both].reverse().join(" · ") : label;
+    wsSelect.append(new Option(ws.remote ? t("panelRemoteOption", { name: shown }) : shown, ws.ws));
   }
   wsSelect.selectedIndex = 0;
   if (chosenWs && workspaces.some((ws) => ws.ws === chosenWs)) wsSelect.value = chosenWs;
@@ -405,6 +412,15 @@ function render(): void {
   document.documentElement.style.setProperty("--oc-pin", pinColor(settings.pinColor));
   paintHeader();
   if (!loaded) {
+    for (const node of [bannerHost, list.node, firstRun, composeScreen]) node.hidden = true;
+    paintHeadline(headline, null);
+    return;
+  }
+  // On another host there is nothing here to list, start or watch: the note says so, and New design is not offered.
+  const remote = remoteChosen();
+  remoteNote.hidden = !remote;
+  newButton.hidden = remote;
+  if (remote) {
     for (const node of [bannerHost, list.node, firstRun, composeScreen]) node.hidden = true;
     paintHeadline(headline, null);
     return;

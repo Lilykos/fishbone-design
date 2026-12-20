@@ -169,6 +169,8 @@ export interface HomeWorkspace {
   olderCanvas?: { folder: string; designs: number } | null;
   /** The older canvas folder in use, which the last explicit open kept instead of renaming, and why. */
   keptCanvas?: { folder: string; reason: KeptReason } | null;
+  /** On another host (SSH, runtime): its designs are not read here and file work on it is refused, so the panel says it is not supported yet. */
+  remote?: boolean;
 }
 
 /** Why an explicit open left a canvas under an older name where it is (worker/paths.ts migrateCanvas). */

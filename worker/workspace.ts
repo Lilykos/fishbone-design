@@ -15,6 +15,17 @@ export interface WorkspaceRow {
   hostId: string | null;
 }
 
+/** What the panel says about a workspace on another host, and what a refused file operation on it says. */
+export const REMOTE_UNSUPPORTED = "Designs on remote workspaces aren't supported yet.";
+
+/**
+ * Whether a workspace row is on this machine. `workspace.list` records `local`, `ssh:…` or `runtime:…` as the host, or null for a
+ * project-group folder on this machine. A path on another host can name a folder that exists here too, so only these rows are read.
+ */
+export function isLocalRow(row: Pick<WorkspaceRow, "hostId">): boolean {
+  return row.hostId === null || row.hostId === "local";
+}
+
 /** The slice of the worker host API this module needs, so tests can pass a fake. */
 export interface HostCaller {
   call(method: string, params?: unknown, options?: { signal?: AbortSignal }): Promise<unknown>;
@@ -62,6 +73,7 @@ export async function resolveWorkspace(host: HostCaller, workspaceId: string): P
   let row = (await listWorkspaceRows(host)).find((candidate) => candidate.id === workspaceId);
   if (!row) row = (await listWorkspaceRows(host, true)).find((candidate) => candidate.id === workspaceId);
   if (!row) throw new HostCodeError("invalid_params", `Unknown workspace ${workspaceId}`);
+  if (!isLocalRow(row)) throw new HostCodeError("unsupported", REMOTE_UNSUPPORTED);
   return { root: designHome(row.path), cwd: row.path };
 }
 

@@ -295,6 +295,8 @@ const en = {
   "panelChooseWorkspace": "Choose a workspace to start in.",
   "panelChooseAgent": "Choose an agent",
   "panelNoWorkspace": "Open a workspace in Orca first.",
+  "panelRemoteOption": "{{name}} (remote)",
+  "panelRemoteUnsupported": "Designs on remote workspaces aren't supported yet.",
   "panelCreateHint": "⌘/Ctrl+Enter to create",
   "panelLoadFailed": "Couldn't load designs. {{error}}",
   "panelStale": "Couldn't refresh. Showing the designs as they were at {{time}}.",
