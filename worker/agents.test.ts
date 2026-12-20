@@ -1,10 +1,11 @@
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { makeRoot, workspaces } from '../tests/helpers.ts'
+import { makeBareRoot, makeRoot, workspaces } from '../tests/helpers.ts'
 import { execFileSync } from 'node:child_process'
 import { commentsPrompt, newDesignPrompt } from '../shared/prompts.ts'
 import { addComment, deleteComment, initCanvas } from './store.ts'
+import { CLI_ASSET } from './cli-asset.ts'
 import * as main from './index.ts'
 import { awaitingDesign, launch, pickTarget, pointerLine, send, start, typing, writeRequest } from './agents.ts'
 import { resetWorkspaceCache } from './workspace.ts'
@@ -108,6 +109,20 @@ test('dc.start launches an agent with a pointer to the brief', async () => {
   assert.match(typed.text, /^Read fishbone-design\/\.requests\/\d{8}-\d{6}-new\.md and do what it asks\.$/)
   const file = typed.text.slice(5, typed.text.indexOf(' and do'))
   assert.match(readFileSync(path.join(root, file), 'utf8'), /A pricing page/)
+  await worker.deactivate()
+})
+
+test('dc.start in a bare workspace root creates the canvas folder and writes the brief there (#71)', async () => {
+  const root = makeBareRoot()
+  let launched = false
+  const { worker } = await boot(root, {
+    'agents.list': () => listed(launched ? [row({ terminalId: 'new-t' })] : []),
+    'agent.launch': () => { launched = true; return { terminalId: 'new-t' } }
+  })
+  const out = await worker.request('dc.start', { ws: 'w1', brief: 'A pricing page', kind: 'wireframe', agent: 'claude' })
+  assert.ok(!out.cancelled)
+  assert.ok(existsSync(path.join(root, 'fishbone-design/canvas.design.json')))
+  assert.ok(readFileSync(path.join(root, 'fishbone-design/.canvas/dc.mjs')).equals(readFileSync(CLI_ASSET as string)), 'the CLI is installed (T02)')
   await worker.deactivate()
 })
 
@@ -418,7 +433,7 @@ async function sendTo(root: string, terminalId: string, ids: string[]): Promise<
 
 test('an old request resolves only the comment it carried, never the one that replaced it (review N4)', async () => {
   const root = makeRoot(['minimal'])
-  await initCanvas(root)
+  await initCanvas(root, CLI_ASSET as string)
   // #1 goes to agent A and is deleted; a new comment goes to agent B. Then A runs its resolve line.
   const old = await addComment(root, 'minimal', 'Make it blue', pin, 1)
   const forA = await sendTo(root, 'term-a', [old.id])
@@ -436,7 +451,7 @@ test('an old request resolves only the comment it carried, never the one that re
 
 test('a request records the comments it carried, even when a pin changes before it is filed (review N4)', async () => {
   const root = makeRoot(['minimal'])
-  await initCanvas(root)
+  await initCanvas(root, CLI_ASSET as string)
   const old = await addComment(root, 'minimal', 'Make it blue', pin, 1)
   const manifest = JSON.parse(readFileSync(path.join(root, 'fishbone-design/minimal/design.json'), 'utf8'))
   const text = commentsPrompt('minimal', manifest, commentsOf(root).filter((c) => c.id === old.id))
@@ -452,7 +467,7 @@ test('a request records the comments it carried, even when a pin changes before 
 
 test('a pin number that older requests sent as two different comments is refused, and says how to resolve (review N4)', async () => {
   const root = makeRoot(['minimal'])
-  await initCanvas(root)
+  await initCanvas(root, CLI_ASSET as string)
   // As an older version numbered pins: #1 deleted, and the next comment took #1 again; both were sent by number.
   const first = await addComment(root, 'minimal', 'Make it blue', pin, 1)
   const requests = path.join(root, 'fishbone-design/minimal/.requests')
@@ -479,7 +494,7 @@ test('a pin number that older requests sent as two different comments is refused
 
 test('a pin number from a request resolves the comment that request sent', async () => {
   const root = makeRoot(['minimal'])
-  await initCanvas(root)
+  await initCanvas(root, CLI_ASSET as string)
   const one = await addComment(root, 'minimal', 'First', pin, 1)
   const two = await addComment(root, 'minimal', 'Second', pin, 2)
   await sendComments(root, [1, 2])
@@ -491,7 +506,7 @@ test('a pin number from a request resolves the comment that request sent', async
 
 test('a pin number no request sent still resolves the comment with that number', async () => {
   const root = makeRoot(['minimal'])
-  await initCanvas(root)
+  await initCanvas(root, CLI_ASSET as string)
   const one = await addComment(root, 'minimal', 'Found by reading', pin, 1)
   assert.equal(cli(root, ['resolve', 'minimal', '1', 'Done']), 0)
   assert.equal(commentsOf(root).find((c) => c.id === one.id).status, 'resolved')
@@ -689,7 +704,7 @@ test('two agents started at once in one workspace each get the design they creat
 
 test('a brief sent to an agent that is already running records the design it creates (review C8)', async () => {
   const root = makeRoot([])
-  await initCanvas(root)
+  await initCanvas(root, CLI_ASSET as string)
   const { host, worker } = await boot(root, { 'agents.list': listed([row({ terminalId: 'term-9', sessionId: 's-run' })]) })
   await worker.request('dc.send', { ws: 'w1', kind: 'new', text: newDesignPrompt('A landing page') })
   createAsAgent(root, requestOf(host, 'term-9'), 'landing')
@@ -739,7 +754,7 @@ function createUnmarked(root: string, slug: string) {
 test('RR2-6: a new-design brief that was not delivered waits for no design, and claims none made later', async () => {
   refusedFast()
   const root = makeRoot([])
-  await initCanvas(root)
+  await initCanvas(root, CLI_ASSET as string)
   const { worker } = await boot(root, { 'agents.list': listed([row({ terminalId: 'term-9', sessionId: 's-run' })]), 'terminal.sendText': { accepted: false } })
   try {
     await assert.rejects(worker.request('dc.send', { ws: 'w1', kind: 'new', text: newDesignPrompt('A landing page') }), notAccepted)
@@ -776,7 +791,7 @@ test('RR2-6: an agent started on a brief it never accepted claims no design made
 
 test('RR2-6: with two new designs and neither marked, neither is guessed onto the one waiting request', async () => {
   const root = makeRoot([])
-  await initCanvas(root)
+  await initCanvas(root, CLI_ASSET as string)
   const { worker } = await boot(root, { 'agents.list': listed([row({ terminalId: 'term-9', sessionId: 's-run' })]) })
   try {
     await worker.request('dc.send', { ws: 'w1', kind: 'new', text: newDesignPrompt('A landing page') })

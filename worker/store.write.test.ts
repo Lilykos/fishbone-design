@@ -1,8 +1,9 @@
 import { assert, test } from 'orca/testing'
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { makeRoot } from '../tests/helpers.ts'
+import { makeBareRoot, makeRoot } from '../tests/helpers.ts'
 import { addComment, ConflictError, deleteComment, editText, initCanvas, moveElement, readComments, rememberDesignAgent, trashDesign, viewArtboard } from './store.ts'
+import { CLI_ASSET } from './cli-asset.ts'
 
 const anchor = { artboardId: 'a', dcId: 'p', path: 'body > p', tag: 'p', text: 'Hello', html: '<p>', rect: { x: 0, y: 0, width: 1, height: 1 } }
 const page = (root: string) => path.join(root, 'fishbone-design/minimal/a.html')
@@ -82,11 +83,32 @@ test('initCanvas gives the entry a random id', async () => {
   assert.match(entry.id, /^[a-f0-9]{16}$/)
 })
 
+test('initCanvas creates the canvas folder in a bare workspace root (#71)', async () => {
+  const root = makeBareRoot()
+  assert.equal(await initCanvas(root, CLI_ASSET as string), true)
+  assert.ok(existsSync(path.join(root, 'fishbone-design/canvas.design.json')))
+  assert.ok(existsSync(path.join(root, 'fishbone-design/.canvas/dc.mjs')))
+  assert.ok(existsSync(path.join(root, 'fishbone-design/.canvas/GUIDE.md')))
+})
+
 test('initCanvas installs the agent CLI and guide under fishbone-design/.canvas', async () => {
   const root = makeRoot([])
-  await initCanvas(root)
-  assert.ok(existsSync(path.join(root, 'fishbone-design/.canvas/dc.mjs')))
+  const cli = CLI_ASSET as string
+  await initCanvas(root, cli)
+  assert.ok(readFileSync(path.join(root, 'fishbone-design/.canvas/dc.mjs')).equals(readFileSync(cli)))
   assert.match(readFileSync(path.join(root, 'fishbone-design/.canvas/GUIDE.md'), 'utf8'), /dc\.mjs resolve/)
+})
+
+test('initCanvas replaces an older CLI copy with the bundle, and a call without a bundle leaves it alone (T02)', async () => {
+  const root = makeRoot(['minimal'])
+  const cli = CLI_ASSET as string
+  const installed = path.join(root, 'fishbone-design/.canvas/dc.mjs')
+  mkdirSync(path.dirname(installed), { recursive: true })
+  writeFileSync(installed, '// an older CLI\n')
+  await initCanvas(root)
+  assert.equal(readFileSync(installed, 'utf8'), '// an older CLI\n')
+  await initCanvas(root, cli)
+  assert.ok(readFileSync(installed).equals(readFileSync(cli)))
 })
 
 test('initCanvas leaves a Paseo README in place', async () => {

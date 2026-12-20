@@ -57,6 +57,8 @@ function entryId(text: string): string | null {
 
 export interface HandlerDeps {
   now(): number;
+  /** The plugin's bundled agent CLI, installed into each canvas (see worker/cli-asset.ts). */
+  cli?: string;
 }
 
 /** Rendered pages and transfers are kept this long at most. */
@@ -150,13 +152,13 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
   // Creating a canvas (New design) is an explicit open: a canvas under an older name moves first.
   handle("dc.init", ws, async ({ ws: workspaceId }, root) => {
     await migrateOnOpen(host, workspaceId, root, (await resolveWorkspace(host, workspaceId)).cwd);
-    return { created: await store.initCanvas(root) };
+    return { created: await store.initCanvas(root, deps.cli) };
   });
 
   handle("dc.list", ws, async (_input, root) => {
     const [initialized, slugs, version] = await Promise.all([store.isInitialized(root), store.listSlugs(root), store.listVersion(root)]);
     const designs = await Promise.all(slugs.map((slug) => store.summarize(root, slug)));
-    if (initialized) await store.refreshGuide(root).catch(() => {});
+    if (initialized) await store.refreshGuide(root, deps.cli).catch(() => {});
     return { initialized, designs, version };
   });
 
@@ -264,7 +266,7 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
     return {};
   });
   handle("dc.import.commit", ws.extend({ id: z.string() }), async ({ id }, root) =>
-    store.importDesign(root, Buffer.from(uploads.take(id), "base64")),
+    store.importDesign(root, Buffer.from(uploads.take(id), "base64"), deps.cli),
   );
 
   handle("dc.watch", ws, async ({ ws: workspaceId }, root) => {
@@ -336,7 +338,7 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
     "dc.start",
     ws.extend({ brief: z.string().trim().min(1).max(20_000), kind: designKindSchema.optional(), ...launchChoice }),
     async ({ ws: workspaceId, brief, kind, ...choice }, root, signal) =>
-      agents.start(host, { ...choice, workspaceId, root, cwd: (await resolveWorkspace(host, workspaceId)).cwd, text: newDesignPrompt(brief, kind), signal }, deps.now()),
+      agents.start(host, { ...choice, workspaceId, root, cwd: (await resolveWorkspace(host, workspaceId)).cwd, text: newDesignPrompt(brief, kind), signal, cli: deps.cli }, deps.now()),
   );
 
   // Where the agent is, what it is drawing, and what needs the person (see shared/inbox.ts).
@@ -347,7 +349,7 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
   );
   handle("dc.rounds", design, async ({ slug }, root) => inbox.rounds(root, slug));
 
-  registerHome(orca, handle as never, inbox);
+  registerHome(orca, handle as never, inbox, deps.cli);
 
   return () => {
     inbox.stop();

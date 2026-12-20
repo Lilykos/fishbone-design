@@ -41,10 +41,9 @@ import {
 import type { ArtboardView, DesignSummary, DesignView, StorageError } from "../shared/views";
 import { DESIGN_GUIDE, GUIDE_START, LEGACY_GUIDE_STARTS } from "./guide";
 import { sentComments } from "../shared/prompts";
-import { fileURLToPath } from "node:url";
 import { findByDcId, replaceText, setInlineStyle } from "./html-patch";
 import { inlineHtml, PageBudgetError, readPageSource } from "./inline";
-import { assertInsideDesign, designDir, designRoot, resolveInside } from "./paths";
+import { assertInsideDesign, designDir, designRoot, PathError, resolveInside } from "./paths";
 import { readZip, writeZip, type ZipEntry } from "./zip";
 
 /** A design folder holds a few dozen files; this bounds a runaway one. */
@@ -101,6 +100,12 @@ async function inCanvas(root: string, name: string): Promise<string> {
   return target;
 }
 
+/** The workspace root must be a folder before the canvas folder is made in it (#71). A link to a folder is fine. */
+async function assertWorkspaceFolder(root: string): Promise<void> {
+  const info = await stat(root).catch(() => null);
+  if (!info?.isDirectory()) throw new PathError(`${root} is not a folder`);
+}
+
 /**
  * Makes `dir` and any missing folder above it, but only inside the canvas folder: each folder is checked
  * before anything is made in it, so nothing is ever created through a link that leads out (review N5).
@@ -113,7 +118,9 @@ export async function mkdirInside(root: string, dir: string): Promise<void> {
     if (path.dirname(at) === at) break;
   }
   for (const folder of missing) {
-    await assertInsideDesign(root, path.dirname(folder));
+    // The canvas folder itself sits in the workspace root, which is outside it, so there only the root has to be a folder.
+    if (path.dirname(folder) === path.resolve(root)) await assertWorkspaceFolder(root);
+    else await assertInsideDesign(root, path.dirname(folder));
     await mkdir(folder).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "EEXIST") throw error;
     });
@@ -270,12 +277,13 @@ export async function isInitialized(root: string): Promise<boolean> {
 
 /**
  * Creates design/canvas.design.json (the file that opens the canvas) and the agents' guide when
- * missing. Returns whether it created the entry. Paseo's canvas.json is never written.
+ * missing, and installs the CLI from `cli` (see refreshGuide). Returns whether it created the entry.
+ * Paseo's canvas.json is never written.
  */
-export async function initCanvas(root: string): Promise<boolean> {
+export async function initCanvas(root: string, cli?: string): Promise<boolean> {
   const dir = designRoot(root);
   await mkdirInside(root, dir);
-  await refreshGuide(root);
+  await refreshGuide(root, cli);
   const marker = path.join(dir, CANVAS_ENTRY);
   try {
     await stat(marker);
@@ -296,15 +304,6 @@ export async function readCanvasEntry(root: string): Promise<string | null> {
   }
 }
 
-/** The bundled agent CLI that ships with the plugin; absent when this code runs inside the CLI itself. */
-function cliAsset(): string | null {
-  try {
-    return fileURLToPath(new URL("../assets/dc.mjs", import.meta.url));
-  } catch {
-    return null;
-  }
-}
-
 async function readOrNull(file: string): Promise<string | null> {
   try {
     return await readFile(file, "utf8");
@@ -320,11 +319,15 @@ export async function writeIfChanged(file: string, text: string): Promise<void> 
 }
 
 /**
- * Keeps design/.canvas/ current (the agents' guide and CLI) and writes design/README.md when it is
- * missing or an older copy of this guide. Orca: a README the user wrote, or Paseo's guide, stays,
+ * Keeps design/.canvas/ current (the agents' guide, and the CLI when `cli` is given) and writes design/README.md
+ * when it is missing or an older copy of this guide. Orca: a README the user wrote, or Paseo's guide, stays,
  * because agents are pointed at .canvas/GUIDE.md.
+ *
+ * `cli` is the path of the plugin's own bundle, passed in by the worker (worker/cli-asset.ts). The CLI never
+ * passes one: this file is bundled into the CLI too, and a path worked out there would point into the workspace,
+ * where anyone can plant a file that the next run copied over the CLI (T02).
  */
-export async function refreshGuide(root: string): Promise<void> {
+export async function refreshGuide(root: string, cli?: string): Promise<void> {
   const base = designRoot(root);
   await mkdirInside(root, base);
   const canvas = path.join(base, ".canvas");
@@ -335,9 +338,8 @@ export async function refreshGuide(root: string): Promise<void> {
   // the person edited is left as it is; only a missing one is written.
   const ignore = path.join(canvas, ".gitignore");
   if ((await readOrNull(ignore)) === null) await writeFileAtomic(ignore, "*\n");
-  const asset = cliAsset();
-  const cli = asset ? await readOrNull(asset) : null;
-  if (cli) await writeIfChanged(path.join(base, CLI_FILE), cli);
+  const bundle = cli ? await readOrNull(cli) : null;
+  if (bundle) await writeIfChanged(path.join(base, CLI_FILE), bundle);
   const readme = path.join(base, README_FILE);
   const current = await readOrNull(readme);
   const isOrcaGuide = current !== null && [GUIDE_START, ...LEGACY_GUIDE_STARTS].some((start) => current.startsWith(start));
@@ -800,7 +802,7 @@ const RESERVED = new Set([TRASH_DIR, CANVAS_FILE, README_FILE]);
  * design/. A taken name gets a -2, -3… suffix. Shared files the workspace lacks are added; ones it
  * has with other contents are kept and reported.
  */
-export async function importDesign(root: string, zip: Buffer): Promise<ImportResult> {
+export async function importDesign(root: string, zip: Buffer, cli?: string): Promise<ImportResult> {
   let archive;
   try {
     archive = readZip(zip, { maxEntries: MAX_VERSIONED_FILES, maxBytes: MAX_IMPORT_BYTES });
@@ -839,7 +841,7 @@ export async function importDesign(root: string, zip: Buffer): Promise<ImportRes
   }
 
   const base = designRoot(root);
-  await initCanvas(root);
+  await initCanvas(root, cli);
   const realBase = await realpath(base);
   return serialize(path.join(base, "#import"), async () => {
     const stem = (slugSchema.safeParse(from).success ? from : slugify(manifest.data.title)).slice(0, 56);

@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { makeRoot } from '../tests/helpers.ts'
+import { makeBareRoot, makeRoot } from '../tests/helpers.ts'
 import { PathError } from './paths.ts'
 import * as store from './store.ts'
 import { writeRequest } from './agents.ts'
@@ -65,6 +65,35 @@ test('a canvas folder that links out of the workspace is refused for reads and w
   await assert.rejects(store.initCanvas(root), refused)
   await assertNoWrites(root, 'minimal', away)
   assert.ok(existsSync(path.join(away, 'minimal/design.json')))
+})
+
+test('a fishbone-design that is a link to nowhere is refused in a bare root, and nothing is made through it (#71)', async () => {
+  const root = makeBareRoot()
+  const { zip } = await store.exportDesign(makeRoot(['minimal']), 'minimal')
+  symlinkSync(path.join(root, 'nowhere'), path.join(root, 'fishbone-design'))
+  await assert.rejects(store.initCanvas(root), /links to a folder that does not exist/)
+  await assert.rejects(store.importDesign(root, zip), /links to a folder that does not exist/)
+  assert.equal(existsSync(path.join(root, 'nowhere')), false)
+})
+
+test('the canvas folder is not made in a workspace root that is a file or missing, and a root that links to a folder works (#71)', async () => {
+  const dir = makeBareRoot()
+  const file = path.join(dir, 'a-file')
+  writeFileSync(file, 'x')
+  await assert.rejects(store.initCanvas(file))
+  await assert.rejects(store.initCanvas(path.join(dir, 'missing')))
+  assert.equal(existsSync(path.join(dir, 'missing')), false)
+  const link = path.join(dir, 'link')
+  symlinkSync(dir, link)
+  assert.equal(await store.initCanvas(link), true)
+  assert.ok(existsSync(path.join(dir, 'fishbone-design/canvas.design.json')))
+})
+
+test('mkdirInside makes nothing next to the canvas folder in the workspace root (#71)', async () => {
+  const root = makeBareRoot()
+  await assert.rejects(store.mkdirInside(root, path.join(root, 'elsewhere')), /outside/)
+  await assert.rejects(store.mkdirInside(root, path.join(root, 'fishbone-design', '..', 'elsewhere')), /outside/)
+  assert.equal(existsSync(path.join(root, 'elsewhere')), false)
 })
 
 test('a design folder that links out of the canvas folder is refused for reads and writes', async () => {

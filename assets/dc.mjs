@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { writeFile as writeFile2 } from "node:fs/promises";
 import path4 from "node:path";
-import { fileURLToPath as fileURLToPath2 } from "node:url";
+import { fileURLToPath } from "node:url";
 
 // vendor/zod.js
 var wp = Object.defineProperty;
@@ -9374,7 +9374,6 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { link, lstat, mkdir, open, readdir as readdir2, readFile as readFile3, realpath as realpath2, rename as rename2, rm as rm2, stat as stat2, utimes, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import path3 from "node:path";
-import { fileURLToPath } from "node:url";
 
 // worker/zip.ts
 var CRC_TABLE = (() => {
@@ -9420,6 +9419,10 @@ async function inDesign(root, slug, name) {
   await assertInsideDesign(root, target);
   return target;
 }
+async function assertWorkspaceFolder(root) {
+  const info = await stat2(root).catch(() => null);
+  if (!info?.isDirectory()) throw new PathError(`${root} is not a folder`);
+}
 async function mkdirInside(root, dir) {
   await assertInsideDesign(root, dir);
   const missing = [];
@@ -9428,7 +9431,8 @@ async function mkdirInside(root, dir) {
     if (path3.dirname(at2) === at2) break;
   }
   for (const folder of missing) {
-    await assertInsideDesign(root, path3.dirname(folder));
+    if (path3.dirname(folder) === path3.resolve(root)) await assertWorkspaceFolder(root);
+    else await assertInsideDesign(root, path3.dirname(folder));
     await mkdir(folder).catch((error) => {
       if (error.code !== "EEXIST") throw error;
     });
@@ -9529,10 +9533,10 @@ function withFileLock(root, file, task) {
     }
   });
 }
-async function initCanvas(root) {
+async function initCanvas(root, cli) {
   const dir = designRoot(root);
   await mkdirInside(root, dir);
-  await refreshGuide(root);
+  await refreshGuide(root, cli);
   const marker = path3.join(dir, CANVAS_ENTRY);
   try {
     await stat2(marker);
@@ -9542,13 +9546,6 @@ async function initCanvas(root) {
     await writeFileAtomic(marker, `${JSON.stringify({ version: 1, id: randomBytes(8).toString("hex") }, null, 2)}
 `);
     return true;
-  }
-}
-function cliAsset() {
-  try {
-    return fileURLToPath(new URL("../assets/dc.mjs", import.meta.url));
-  } catch {
-    return null;
   }
 }
 async function readOrNull(file) {
@@ -9563,7 +9560,7 @@ async function writeIfChanged(file, text) {
   if (await readOrNull(file) === text) return;
   await writeFileAtomic(file, text);
 }
-async function refreshGuide(root) {
+async function refreshGuide(root, cli) {
   const base2 = designRoot(root);
   await mkdirInside(root, base2);
   const canvas = path3.join(base2, ".canvas");
@@ -9572,9 +9569,8 @@ async function refreshGuide(root) {
   await writeIfChanged(path3.join(canvas, "GUIDE.md"), guide);
   const ignore = path3.join(canvas, ".gitignore");
   if (await readOrNull(ignore) === null) await writeFileAtomic(ignore, "*\n");
-  const asset = cliAsset();
-  const cli = asset ? await readOrNull(asset) : null;
-  if (cli) await writeIfChanged(path3.join(base2, CLI_FILE), cli);
+  const bundle = cli ? await readOrNull(cli) : null;
+  if (bundle) await writeIfChanged(path3.join(base2, CLI_FILE), bundle);
   const readme = path3.join(base2, README_FILE);
   const current = await readOrNull(readme);
   const isOrcaGuide = current !== null && [GUIDE_START, ...LEGACY_GUIDE_STARTS].some((start) => current.startsWith(start));
@@ -9834,7 +9830,7 @@ var Exit = class extends Error {
 var usage = (message) => new Exit(1, { ok: false, error: message, usage: USAGE });
 var invalid = (message, extra = {}) => new Exit(2, { ok: false, error: message, ...extra });
 function findRoot(from) {
-  const self = fileURLToPath2(import.meta.url);
+  const self = fileURLToPath(import.meta.url);
   if ([DESIGN_DIR, ...LEGACY_DESIGN_DIRS].some((folder) => self.endsWith(path4.sep + path4.join(folder, CLI_FILE)))) {
     return path4.dirname(path4.dirname(path4.dirname(self)));
   }
