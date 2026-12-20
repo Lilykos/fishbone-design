@@ -345,6 +345,16 @@ const putOff = (): boolean => {
   const status = statusOf();
   return status !== null && later[status.ws] === bannerKey(status);
 };
+/**
+ * A Later ends once its workspace's banner has changed. Kept, it would also hide a later review that reads the same
+ * ("Claude revised Pricing page") after the banner went on to something else; the stored one goes here.
+ */
+function forgetChangedLater(): void {
+  const kept = Object.entries(later).filter(([ws, key]) => !statuses.has(ws) || bannerKey(statuses.get(ws)!) === key);
+  if (kept.length === Object.keys(later).length) return;
+  later = Object.fromEntries(kept);
+  store("home:later", later);
+}
 const fail = (error: unknown): void => void (notice.textContent = describeFailure(error));
 async function openFromBanner(slug: string): Promise<void> {
   const design = designsHere().find((candidate) => candidate.slug === slug);
@@ -416,6 +426,7 @@ function render(): void {
     paintHeadline(headline, null);
     return;
   }
+  forgetChangedLater();
   // On another host there is nothing here to list, start or watch: the note says so, and New design is not offered.
   const remote = remoteChosen();
   remoteNote.hidden = !remote;

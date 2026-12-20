@@ -378,3 +378,21 @@ test('a status update keeps the Watch and Stop buttons as the same elements, so 
   await home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('done', Date.now()), banner: review }))
   same(button(home, 'Stopping…'), undefined, 'a finished run has no Stopping button left')
 })
+
+test('a Later is forgotten once the banner changes, so the same review shows again when the agent makes it again', async () => {
+  const home = await panel()
+  const pricing = () => needsRows(home).some((row) => row.querySelector('.t')!.textContent === 'Pricing page')
+  // Start from a banner that is not the review, so an earlier Later does not hide it from the start.
+  await home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('done', Date.now() - 6 * 60_000) }))
+  await home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('done', Date.now() - 4 * 60_000), banner: review }))
+  assert.ok(pricing(), 'the review is in Needs you')
+  button(home, 'Later')!.click()
+  await home.dom.settle()
+  assert.ok(!pricing(), 'put off')
+  // Another banner in between: the review has changed, so the Later goes.
+  await home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('done', Date.now() - 3 * 60_000) }))
+  assert.deepEqual(Object.keys(home.state.storage.get('home:later') as object), [], 'the stored Later is dropped')
+  // The same review made again is a new thing to look at, not the one put off.
+  await home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('done', Date.now() - 2 * 60_000), banner: review }))
+  assert.ok(pricing(), 'the review is back in Needs you')
+})
