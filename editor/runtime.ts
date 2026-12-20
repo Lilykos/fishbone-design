@@ -19,6 +19,9 @@ export const RUNTIME_SOURCE = String.raw`(function () {
   ${FAN_OUT_PINS_SRC}
   "use strict";
   var MARK = ${JSON.stringify(PROTOCOL_MARK)};
+  // Told by the canvas for each load (see buildSrcdoc): every message carries it, so the canvas can tell this page from
+  // another one that took its frame, which does not have it.
+  var TOKEN = "";
   var COMMENT_CURSOR = ${JSON.stringify(COMMENT_CURSOR)};
   var mode = "preview";
   var pins = [];
@@ -66,6 +69,7 @@ export const RUNTIME_SOURCE = String.raw`(function () {
 
   function post(message) {
     message.mark = MARK;
+    message.token = TOKEN;
     try { window.parent.postMessage(message, "*"); } catch (e) {}
   }
 
@@ -1119,9 +1123,10 @@ export const RUNTIME_SOURCE = String.raw`(function () {
   // Every other link is cancelled, whatever its target: a link to another site or another path would take the frame
   // away from the design, and the board would go on showing the other page. The same-page fragments are left alone.
   window.addEventListener("click", function (event) {
-    var link = event.target && event.target.closest ? event.target.closest("a[href],area[href]") : null;
+    // An SVG link may carry its address as xlink:href, which a browser follows just the same.
+    var link = event.target && event.target.closest ? event.target.closest("a[*|href],area[href]") : null;
     if (!link) return;
-    var href = link.getAttribute("href") || "";
+    var href = link.getAttribute("href") || link.getAttributeNS("http://www.w3.org/1999/xlink", "href") || "";
     if (href.charAt(0) === "#" || SIBLING_PAGE.test(href)) return;
     event.preventDefault();
   }, true);
@@ -1212,7 +1217,24 @@ export const RUNTIME_SOURCE = String.raw`(function () {
         schedule();
       }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
     }
-    window.addEventListener("load", function () { reportTweakUses(); schedule(); });
+    window.addEventListener("load", function () { post({ type: "loaded" }); reportTweakUses(); schedule(); });
+    // A meta refresh would take the frame to another page with no click and no script. Stopping the window once the
+    // page has loaded cancels the refresh that is waiting (one added later is stopped as it appears).
+    function stopRefresh() {
+      if (document.readyState === "complete" && document.querySelector('meta[http-equiv="refresh" i]')) {
+        try { window.stop(); } catch (e) {}
+      }
+    }
+    window.addEventListener("load", stopRefresh);
+    if (window.MutationObserver) new MutationObserver(function (records) {
+      if (document.readyState !== "complete") return;
+      for (var r = 0; r < records.length; r++) {
+        for (var n = 0; n < records[r].addedNodes.length; n++) {
+          var added = records[r].addedNodes[n];
+          if (added.nodeType === 1 && (added.localName === "meta" || added.querySelector("meta"))) { stopRefresh(); return; }
+        }
+      }
+    }).observe(document.documentElement, { childList: true, subtree: true });
     setInterval(schedule, 1000);
     lastHeight = pageHeight();
     post({ type: "ready", height: lastHeight });
@@ -1268,9 +1290,11 @@ function inShell(html: string, trusted: string): string {
   return `<!DOCTYPE html><html><head>${trusted}${page}`;
 }
 
-/** The artboard document: the CSP first, then the runtime, then the design's own page. */
-export function buildSrcdoc(html: string): string {
-  return inShell(html, `<meta http-equiv="Content-Security-Policy" content="${DESIGN_CSP}"><script>${escapeScript(RUNTIME_SOURCE)}</script>`);
+/** The artboard document: the CSP first, then the runtime (which signs its messages with `token`), then the design's own page. */
+export function buildSrcdoc(html: string, token = ""): string {
+  // The token is letters and digits only, so it cannot end the script or the string.
+  const runtime = RUNTIME_SOURCE.replace('var TOKEN = "";', `var TOKEN = "${token.replace(/[^A-Za-z0-9]/g, "")}";`);
+  return inShell(html, `<meta http-equiv="Content-Security-Policy" content="${DESIGN_CSP}"><script>${escapeScript(runtime)}</script>`);
 }
 
 /** A preview of an artboard for the panel: no runtime, no script, and no scrolling. Load it in an iframe with an empty sandbox. */

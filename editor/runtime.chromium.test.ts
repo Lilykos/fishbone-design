@@ -31,13 +31,13 @@ const PAGES = (url: (tag: string) => string): Array<[string, string]> => {
   ]
 }
 
-/** A local server that answers every request with an empty page and records the path asked for. */
-async function recordingServer(): Promise<{ server: Server; seen: string[]; port: number }> {
+/** A local server that answers every request with an empty page (or `page`) and records the path asked for. */
+async function recordingServer(page = ''): Promise<{ server: Server; seen: string[]; port: number }> {
   const seen: string[] = []
   const server = createServer((req, res) => {
     seen.push(req.url ?? '')
     // Closing each connection lets Chrome exit when the page is done; a kept-alive socket holds it open until its watchdog.
-    res.writeHead(200, { 'content-type': 'text/plain', connection: 'close' }).end('')
+    res.writeHead(200, { 'content-type': page ? 'text/html' : 'text/plain', connection: 'close' }).end(page)
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   return { server, seen, port: (server.address() as AddressInfo).port }
@@ -49,6 +49,22 @@ function loadInChrome(file: string, profile: string): Promise<void> {
     execFile(CHROME!, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, '--virtual-time-budget=3000', '--dump-dom', `file://${file}`], { timeout: 60_000 }, (error) =>
       error ? reject(error) : resolve()),
   )
+}
+
+/**
+ * Opens one HTML file in headless Chrome in real time (not the virtual time of `loadInChrome`, which does not wait for a
+ * server) until `done()` is true, then closes Chrome. For pages that navigate after they have loaded.
+ */
+async function runInChrome(file: string, profile: string, done: () => boolean): Promise<void> {
+  const chrome = execFile(CHROME!, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, `file://${file}`])
+  try {
+    for (let waited = 0; !done() && waited < 30_000; waited += 100) await new Promise((resolve) => setTimeout(resolve, 100))
+  } finally {
+    // Chrome writes its profile until it is gone, so the caller can remove the folder only after it has exited.
+    const exited = new Promise((resolve) => chrome.once('exit', resolve))
+    chrome.kill()
+    await exited
+  }
 }
 
 /** An iframe with the canvas's sandbox and the given document as its srcdoc. */
@@ -93,6 +109,7 @@ test('N3: in Chrome, a link or a form in an artboard does not take the frame to 
     const frames = [
       sandboxed(buildSrcdoc(`<a id="out" href="${url('external-link')}">out</a><script>document.getElementById('out').click()</script>`)),
       sandboxed(buildSrcdoc(`<form action="${url('external-form')}"><button>send</button></form><script>document.forms[0].requestSubmit()</script>`)),
+      sandboxed(buildSrcdoc(`<svg width="40" height="20"><a id="out" xlink:href="${url('external-svg')}" xmlns:xlink="http://www.w3.org/1999/xlink"><rect width="40" height="20"/></a></svg><script>document.getElementById('out').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))</script>`)),
       // The control: the same link with no runtime must take its frame to the server, so the harness sees a navigation that gets through.
       sandboxed(`<a href="${url('control-link')}">out</a><script>document.querySelector('a').click()</script>`),
     ]
@@ -104,5 +121,67 @@ test('N3: in Chrome, a link or a form in an artboard does not take the frame to 
   } finally {
     server.close()
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('N4: in Chrome, a meta refresh in an artboard goes nowhere; a page that navigates by script is told apart by its load and its token', async () => {
+  if (!CHROME) {
+    console.log('skipped: no Chrome to load the documents in (set CHROME_PATH)')
+    return
+  }
+  // The page a frame is taken to: it posts the key message for Undo, as a page that is not the design's would.
+  const stranger = `<script>parent.postMessage({ mark: 'design-canvas/1', type: 'key', key: 'z', meta: true, shift: false }, '*')</script>`
+  const { server, seen, port } = await recordingServer(stranger)
+  const dir = mkdtempSync(join(tmpdir(), 'dc-n4-'))
+  try {
+    const url = (tag: string) => `http://127.0.0.1:${port}/${tag}`
+    const token = 'tok123'
+    const pages = [
+      // Each of these is a refresh that would take the frame away: at once, after a wait, and added by script once the page has loaded.
+      buildSrcdoc(`<meta http-equiv="refresh" content="0;url=${url('meta-now')}"><p>a</p>`, token),
+      buildSrcdoc(`<meta http-equiv="refresh" content="1;url=${url('meta-later')}"><p>b</p>`, token),
+      buildSrcdoc(`<p>c</p><script>setTimeout(function () { document.head.append(Object.assign(document.createElement('meta'), { httpEquiv: 'refresh', content: '0;url=${url('meta-added')}' })) }, 300)</script>`, token),
+      // A script cannot be stopped: the canvas has to see it. At once, before the page has loaded; and after.
+      buildSrcdoc(`<script>location.href = ${JSON.stringify(url('script-now'))}</script>`, token),
+      buildSrcdoc(`<p>e</p><script>setTimeout(function () { location.href = ${JSON.stringify(url('script-later'))} }, 300)</script>`, token),
+      // The control: the same refresh with no runtime must reach the server.
+      `<meta http-equiv="refresh" content="0;url=${url('control-meta')}">`,
+    ]
+    // What the canvas sees of each frame: its loads, the messages that carry the token, and the ones that do not.
+    const outer = `<!doctype html><html><body><script>
+      var docs = ${JSON.stringify(pages).replace(/</g, '\\u003c')}, token = ${JSON.stringify(token)}, frames = [];
+      var seen = docs.map(function () { return { loads: 0, ready: 0, loaded: 0, foreign: 0 } });
+      addEventListener('message', function (e) {
+        var i = frames.findIndex(function (f) { return f.contentWindow === e.source });
+        if (i < 0 || !e.data || e.data.mark !== 'design-canvas/1') return;
+        if (e.data.token !== token) seen[i].foreign++;
+        else if (e.data.type === 'ready') seen[i].ready++;
+        else if (e.data.type === 'loaded') seen[i].loaded++;
+      });
+      docs.forEach(function (doc, i) {
+        var f = document.createElement('iframe');
+        f.setAttribute('sandbox', 'allow-scripts');
+        f.addEventListener('load', function () { seen[i].loads++ });
+        f.srcdoc = doc;
+        frames.push(f);
+        document.body.append(f);
+      });
+      setTimeout(function () { fetch(${JSON.stringify(url('result?'))} + encodeURIComponent(JSON.stringify(seen)), { mode: 'no-cors' }) }, 3500);
+    </script></body></html>`
+    const file = join(dir, 'navigation.html')
+    writeFileSync(file, outer)
+    await runInChrome(file, join(dir, 'profile'), () => seen.some((path) => path.startsWith('/result?')))
+    const hit = seen.find((path) => path.startsWith('/result?'))
+    assert.ok(hit, `the page reported: ${JSON.stringify(seen)}`)
+    const result = JSON.parse(decodeURIComponent(hit.slice('/result?'.length))) as Array<{ loads: number; ready: number; loaded: number; foreign: number }>
+    assert.ok(seen.includes('/control-meta'), `the control refresh reaches the server: ${JSON.stringify(seen)}`)
+    assert.deepEqual(seen.filter((path) => path.startsWith('/meta-')), [], 'no meta refresh in an artboard went anywhere, however it came or how long it waited')
+    for (const i of [0, 1, 2]) assert.deepEqual(result[i], { loads: 1, ready: 1, loaded: 1, foreign: 0 }, `artboard ${i} stayed on its own page, loaded once`)
+    // The canvas sees a navigation as a second load, or a load the page's own "loaded" does not answer; and the other page's message has no token.
+    assert.deepEqual(result[3], { loads: 1, ready: 0, loaded: 0, foreign: 1 }, 'a page that navigates before it has loaded: a load with no "ready" and no "loaded", and a message without the token')
+    assert.deepEqual(result[4], { loads: 2, ready: 1, loaded: 1, foreign: 1 }, 'a page that navigates later: a second load, and a message without the token')
+  } finally {
+    server.close()
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   }
 })

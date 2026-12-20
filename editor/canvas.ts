@@ -232,6 +232,16 @@ interface Board {
   grownBy: number;
   /** The page's height answered a growth with the same growth again (it sizes itself with vh): the board stops following it. */
   followStopped: boolean;
+  /** What this load's page signs its messages with (see buildSrcdoc): a page that took the frame over does not have it. */
+  token: string;
+  /** How many times the frame has finished loading since the canvas set its page. */
+  loads: number;
+  /** The page of this load said its window finished loading. */
+  pageLoaded: boolean;
+  /** The frame no longer shows the design's page (it navigated by itself): nothing is sent to it, and the design is loaded again. */
+  left: boolean;
+  /** When the design was last loaded again because its page left, so a page that keeps leaving is not loaded forever. */
+  leftAt: number;
 }
 
 type UndoEntry =
@@ -762,6 +772,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   function post(board: Board, message: RuntimeCommand): void {
+    // A frame that navigated by itself is not the design's page: it is sent nothing.
+    if (board.left) return;
     board.frame?.contentWindow?.postMessage({ mark: PROTOCOL_MARK, ...message }, "*");
   }
 
@@ -1284,6 +1296,49 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     board.wrap.classList.toggle("dc-loading", board.view.html !== null && !!board.frame && !board.ready && !board.stalled);
   }
 
+  /** A page that leaves again this soon after the design was loaded again for leaving is left as it is (a page that refreshes itself does this every time). */
+  const LEAVE_AGAIN_MS = 10_000;
+  /** The page's "loaded" message follows its frame's load; this long is allowed for it to arrive. */
+  const LOADED_AFTER_LOAD_MS = 1000;
+
+  /**
+   * The frame shows something other than the page the canvas set: a script, a meta refresh or a link took it elsewhere,
+   * or the page loaded itself again. Its messages stop counting, and the design is loaded again, unless this page left
+   * straight after the last time, when the board stays with its Reload button rather than looping.
+   */
+  function leftDesign(board: Board): void {
+    if (board.left) return;
+    board.left = true;
+    board.ready = false;
+    stopStall(board);
+    const now = Date.now();
+    if (board.leftAt && now - board.leftAt < LEAVE_AGAIN_MS) {
+      board.stalled = true;
+      markLoad(board);
+      boardLabel(board);
+      return;
+    }
+    board.leftAt = now;
+    void reloadBoard(board);
+  }
+
+  /**
+   * The canvas sets a page once, and that page's frame loads once, and its runtime says so ("loaded"). A second load is
+   * another document; so is a load that the runtime never answers (a page that navigated before it finished loading).
+   */
+  function frameLoaded(board: Board, frame: HTMLIFrameElement): void {
+    if (board.frame !== frame || board.left) return;
+    board.loads++;
+    if (board.loads > 1) {
+      leftDesign(board);
+      return;
+    }
+    const token = board.token;
+    setTimeout(() => {
+      if (board.frame === frame && board.token === token && !board.pageLoaded) leftDesign(board);
+    }, LOADED_AFTER_LOAD_MS);
+  }
+
   function stopStall(board: Board): void {
     if (board.stallTimer) clearTimeout(board.stallTimer);
     board.stallTimer = null;
@@ -1349,10 +1404,14 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       frame.title = board.view.title;
       frame.style.width = `${board.view.width}px`;
       if (board.placed) frame.style.height = `${board.placed.height}px`;
+      frame.addEventListener("load", () => frameLoaded(board, frame));
       board.frame = frame;
-      board.wrap.append(frame);
     }
     board.ready = false;
+    board.left = false;
+    board.loads = 0;
+    board.pageLoaded = false;
+    board.token = crypto.randomUUID().replace(/-/g, "");
     // A new page is measured afresh: the height it reports is followed again.
     board.grownBy = 0;
     board.followStopped = false;
@@ -1360,7 +1419,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     board.editing = false;
     board.reloadWaiting = false;
     board.loadStartedAt = Date.now();
-    board.frame.srcdoc = buildSrcdoc(board.view.html);
+    board.frame.srcdoc = buildSrcdoc(board.view.html, board.token);
+    // The frame joins the page after its document is set: a frame with no document yet reports a load of its own, empty one.
+    if (!board.frame.isConnected) board.wrap.append(board.frame);
     watchStall(board);
     markLoad(board);
   }
@@ -1496,6 +1557,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       stallTimer: null,
       grownBy: 0,
       followStopped: false,
+      token: "",
+      loads: 0,
+      pageLoaded: false,
+      left: false,
+      leftAt: 0,
     };
     label.addEventListener("pointerdown", (event) => {
       clearChanged(artboard.id);
@@ -4471,7 +4537,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   function onMessage(event: MessageEvent): void {
     const board = boardFor(event.source);
-    if (!board) return;
+    // Only the page the canvas set signs its messages with this load's token; a page that took the frame over cannot.
+    if (!board || board.left || (event.data as { token?: unknown } | null)?.token !== board.token) return;
     const parsed = fromRuntimeSchema.safeParse(event.data);
     if (!parsed.success) return;
     handle(board, parsed.data);
@@ -4479,7 +4546,15 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   function handle(board: Board, message: FromRuntime): void {
     switch (message.type) {
+      case "loaded":
+        board.pageLoaded = true;
+        break;
       case "ready":
+        // A page reports ready once. A second one is the page loading itself again, which the canvas did not ask for.
+        if (board.ready) {
+          leftDesign(board);
+          break;
+        }
         board.ready = true;
         // The page reports what it does from here; an editing state from before it loaded is not its own.
         board.editing = false;

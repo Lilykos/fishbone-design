@@ -95,6 +95,8 @@ export const fromRuntimeSchema = z.discriminatedUnion("type", [
     meta: z.boolean(),
     shift: z.boolean(),
   }),
+  /** The page's window finished loading. The canvas sets a page once and its frame loads once: a load this does not answer is another page. */
+  z.object({ ...base, type: z.literal("loaded") }),
   /** Space was pressed (`held` true) or let go (false) in the artboard, or the artboard lost focus while it was held. */
   z.object({ ...base, type: z.literal("space"), held: z.boolean() }),
   /** The Move tool moved a named element; `before` and `after` are its inline values. */
