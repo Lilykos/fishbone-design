@@ -209,6 +209,8 @@ interface Board {
   writing: Promise<void>;
   /** The user is typing in this page, so it must not reload. */
   editing: boolean;
+  /** A new version arrived while the user was typing; the page loads it when the typing ends. */
+  reloadWaiting: boolean;
   /** How many of this page's elements each listed tweak drives, once the page has said. */
   tweakCounts: Record<string, number> | null;
   /** The label's parts, drawn once and patched in place. */
@@ -1354,6 +1356,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     // A new page is measured afresh: the height it reports is followed again.
     board.grownBy = 0;
     board.followStopped = false;
+    // A new page starts with no text being typed in it, so the editing flag set by the old page no longer holds.
+    board.editing = false;
+    board.reloadWaiting = false;
     board.loadStartedAt = Date.now();
     board.frame.srcdoc = buildSrcdoc(board.view.html);
     watchStall(board);
@@ -1481,6 +1486,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       selfVersion: null,
       writing: Promise.resolve(),
       editing: false,
+      reloadWaiting: false,
       tweakCounts: null,
       nodes,
       reloading: false,
@@ -1541,7 +1547,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       if (existing.frame) existing.frame.style.width = `${artboard.width}px`;
       if (existing.idle) existing.idle.style.width = `${artboard.width}px`;
       if (artboard.height) existing.height = artboard.height;
-      if (reload) loadFrame(existing);
+      // Every reload waits for the typing in this page: a reload would lose what is being typed.
+      if (reload) {
+        if (existing.editing) existing.reloadWaiting = true;
+        else loadFrame(existing);
+      }
       boardLabel(existing);
       if (resized || reload) queueLayout();
     }
@@ -4462,6 +4472,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     switch (message.type) {
       case "ready":
         board.ready = true;
+        // The page reports what it does from here; an editing state from before it loaded is not its own.
+        board.editing = false;
         stopStall(board);
         markLoad(board);
         // A place in the batch is free: the next page in line starts.
@@ -4524,6 +4536,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         break;
       case "editing":
         board.editing = message.on;
+        // The typing is over: a new version that came meanwhile loads now.
+        if (!message.on && board.reloadWaiting) {
+          board.reloadWaiting = false;
+          loadFrame(board);
+        }
         queueMounts();
         break;
       case "tweak-uses":
