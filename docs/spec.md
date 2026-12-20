@@ -2,8 +2,8 @@
 
 A port of the MIT-licensed Paseo plugin `paseo-design-canvas` 0.4.1
 (github.com/961853266hyt/paseo-plugins, `plugins/design-canvas`, © 2026 961853266hyt) to an
-**Orca plugin**, with fixes for problems seen in real use. Feasibility is recorded in
-`docs/spike-findings.md`.
+**Orca plugin**, with fixes for problems seen in real use. The manifest is `orca-plugin.json`; the
+capabilities, commands and settings below are the ones it declares.
 
 ## What it does
 
@@ -21,7 +21,7 @@ Everything lives under `fishbone-design/` in the workspace:
 | `fishbone-design/canvas.design.json` | **New.** Opens the canvas: Orca's custom editor takes `.design.json`. Holds `{ "version": 1, "agents": { <slug>: <sessionId> } }` |
 | `fishbone-design/canvas.json` | Paseo's marker. Read for `agents` if present, and never written |
 | `fishbone-design/README.md` | The conventions for agents. Rewritten when it is an older copy of our guide; a README the person wrote is left alone |
-| `fishbone-design/.canvas/dc.mjs` | **New.** The agent CLI (replaces Paseo's agent tools) |
+| `fishbone-design/.canvas/dc.mjs`, `.canvas/GUIDE.md` | **New.** The agent CLI (replaces Paseo's agent tools) and its guide |
 | `fishbone-design/<slug>/design.json` | Manifest: `version`, `title`, `kind`, `description?`, `artboards[]` (`id`, `title`, `file`, `width`, `height?`, `group?`, `x?`, `y?`), `tweaks?` |
 | `fishbone-design/<slug>/<artboard>.html` | One page per artboard, with local CSS, images and fonts only |
 | `fishbone-design/<slug>/comments.json` | `{ version: 1, nextNumber, comments[] }`, with anchors as in Paseo |
@@ -39,10 +39,30 @@ Designs made with the Paseo plugin must open unchanged.
 | Server RPC | The worker's `orca.panels.handle("dc.*")` |
 | Polling for changes | `fs.watch` in the worker, then `panels.post("dc.changed")`, debounced 150 ms, ignoring dotfiles |
 | Send message to the agent | Write `.requests/<ts>-<kind>.md`, then `terminal.sendText` with one line: `Read fishbone-design/<slug>/.requests/<file> and do what it asks.` and Enter |
-| Agent tools (`design_create`, …) | `node fishbone-design/.canvas/dc.mjs <cmd>`, described in the README |
-| Home screen (sidebar) | HTML sidebar panel `home`: an inbox of designs (needs you, working, all, other workspaces) with live thumbnails, a status banner, a settings menu and a new-design composer |
-| Command Center, `/canvas` | Palette commands `Design: Open canvas` and `Design: New design…`, plus a keybinding |
-| Design pill above the composer | None (Orca has no composer pills). The status bar item `Design` opens the canvas |
+| Agent tools (`design_create`, …) | `node fishbone-design/.canvas/dc.mjs <cmd>`, described in the README and `.canvas/GUIDE.md` |
+| Home screen (sidebar) | HTML sidebar panel `home` (`panels` in the manifest): an inbox of designs (needs you, working, all, other workspaces) with live thumbnails, a status banner, a settings menu and a new-design composer |
+| Command Center, `/canvas` | Palette commands `Design: Open panel`, `Design: Open canvas` and `Design: New design…`. `Mod+Alt+D` runs Open canvas |
+| Design pill above the composer | None (Orca has no composer pills). The status bar item `Design` opens the panel |
+
+## Manifest: capabilities and settings
+
+The plugin is `trusted-worker` (entry `worker/index.ts`, plugin API 1, Orca 1.4.274 or newer). It asks for
+these capabilities, which the person approves at install: `workspace:read`, `workspace:write`, `agent:read`,
+`agent:launch`, `terminal:send`, `storage:own`, `settings:own` and `notifications:show`.
+
+Settings (Settings › Plugins › fishbone Design):
+
+| Key | Default | Values |
+|---|---|---|
+| `defaultAgent` | `claude` | `claude`, `codex`, `ask` |
+| `startKind` | `prototype` | `wireframe`, `prototype` (High fidelity), `other` |
+| `openCanvasOnCreate` | `true` | boolean |
+| `designsList` | `list` | `grid`, `list` |
+| `showOtherWorkspaces` | `true` | boolean |
+| `pinColor` | `terracotta` | `terracotta`, `magenta`, `violet`, `teal` |
+| `showRequestBeforeSending` | `true` | boolean |
+| `notifyWhenFinished` | `true` | boolean |
+| `notifyWhenNeedsAnswer` | `true` | boolean |
 
 ## Features to keep (the Paseo 0.4.1 feature set)
 
@@ -81,7 +101,6 @@ multi-user editing; a design-system library; network fonts and CDNs (blocked by 
 ## Security
 
 As in Paseo: artboards run in a `sandbox="allow-scripts"` iframe with the design CSP. The worker
-reads and writes only under `<workspace>/fishbone-design/` (real paths, symlinks checked). The plugin is
-`trusted-worker` with the capabilities `workspace:read`, `workspace:write`, `agent:read`,
-`agent:launch`, `terminal:send`, `storage:own` and `notifications:show`, which the person approves
-at install.
+reads and writes only under `<workspace>/fishbone-design/` (real paths, symlinks checked). The capabilities
+are listed under "Manifest" above; `terminal:send` is used only to type the one-line pointer into an agent.
+The README's Security section has the full list of limits.

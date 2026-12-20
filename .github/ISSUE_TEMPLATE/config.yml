@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Questions and how-to
+    url: https://github.com/Lilykos/fishbone-design#use-it
+    about: The README covers starting a design, sending comments to the agent, settings and the files it writes.
+  - name: Security report
+    url: https://github.com/Lilykos/fishbone-design/blob/main/SECURITY.md
+    about: Please report security issues privately, following SECURITY.md, not in a public issue.
