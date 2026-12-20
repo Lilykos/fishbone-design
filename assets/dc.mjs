@@ -8960,8 +8960,8 @@ function formatTweaks(manifest, values) {
   if (tweaks2.length === 0) return "No tweaks declared.";
   return tweaks2.map((tweak) => {
     const value = effectiveValue(tweak, values);
-    const changed = tweak.id in values ? ` (default ${cssValue(tweak, tweak.default)})` : "";
-    return `- ${tweak.id} "${oneLine(tweak.label, 60)}": ${tweak.var} = ${cssValue(tweak, value)}${changed}`;
+    const changed = tweak.id in values ? ` (default ${oneLine(cssValue(tweak, tweak.default), 200)})` : "";
+    return `- ${tweak.id} "${oneLine(tweak.label, 60)}": ${tweak.var} = ${oneLine(cssValue(tweak, value), 200)}${changed}`;
   }).join("\n");
 }
 

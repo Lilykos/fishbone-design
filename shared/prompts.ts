@@ -97,8 +97,8 @@ export function formatTweaks(manifest: Manifest, values: TweakValues): string {
   return tweaks
     .map((tweak) => {
       const value = effectiveValue(tweak, values);
-      const changed = tweak.id in values ? ` (default ${cssValue(tweak, tweak.default)})` : "";
-      return `- ${tweak.id} "${oneLine(tweak.label, 60)}": ${tweak.var} = ${cssValue(tweak, value)}${changed}`;
+      const changed = tweak.id in values ? ` (default ${oneLine(cssValue(tweak, tweak.default), 200)})` : "";
+      return `- ${tweak.id} "${oneLine(tweak.label, 60)}": ${tweak.var} = ${oneLine(cssValue(tweak, value), 200)}${changed}`;
     })
     .join("\n");
 }
@@ -109,7 +109,7 @@ export function applyTweaksPrompt(slug: string, manifest: Manifest, values: Twea
   const changed = prune(tweaks, values);
   const lines = tweaks
     .filter((tweak) => tweak.id in changed)
-    .map((tweak) => `- ${tweak.id} "${oneLine(tweak.label, 60)}": ${tweak.var} = ${cssValue(tweak, changed[tweak.id]!)} (now ${cssValue(tweak, tweak.default)})`);
+    .map((tweak) => `- ${tweak.id} "${oneLine(tweak.label, 60)}": ${tweak.var} = ${oneLine(cssValue(tweak, changed[tweak.id]!), 200)} (now ${oneLine(cssValue(tweak, tweak.default), 200)})`);
   return [
     `Please make these tweak values from fishbone Design part of the design "${oneLine(manifest.title, 200)}" in ${DESIGN_DIR}/${slug}/:`,
     "",
