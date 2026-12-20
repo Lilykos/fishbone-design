@@ -365,3 +365,36 @@ test('T25: in Chrome, the key that picks an IME candidate neither ends a text ed
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   }
 })
+
+test('T28: in Chrome, a tool key typed on a Greek layout reaches the canvas as its Latin key, and Ctrl+Y is passed on', async () => {
+  if (!CHROME) {
+    console.log('skipped: no Chrome to load the documents in (set CHROME_PATH)')
+    return
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'dc-t28-'))
+  try {
+    // The key in the V place types nu on a Greek layout; the artboard still tells the canvas v.
+    const driver = `<script>
+      var keys = [];
+      window.addEventListener('message', function (e) {
+        if (e.source === window && e.data && e.data.mark === 'design-canvas/1' && e.data.type === 'key') keys.push(e.data.key + (e.data.meta ? '+meta' : ''));
+      });
+      setTimeout(function () {
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '\\u03bd', code: 'KeyV', bubbles: true, cancelable: true }));
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '\\u03c5', code: 'KeyY', ctrlKey: true, bubbles: true, cancelable: true }));
+        setTimeout(function () {
+          document.body.insertAdjacentHTML('beforeend', '<pre id="result">' + JSON.stringify({ keys: keys }) + '</pre>');
+        }, 100);
+      }, 100);
+    </script>`
+    const file = join(dir, 'keys.html')
+    writeFileSync(file, buildSrcdoc('<h1 data-dc-id="title">Welcome</h1>', 'tok') + driver)
+    const dumped = await dumpInChrome(file, join(dir, 'profile'))
+    const hit = /<pre id="result">(\{[^<]*\})<\/pre>/.exec(dumped)
+    assert.ok(hit, 'the page reported its result')
+    const result = JSON.parse(hit[1]!) as { keys: string[] }
+    assert.deepEqual(result.keys, ['v', 'y+meta'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  }
+})

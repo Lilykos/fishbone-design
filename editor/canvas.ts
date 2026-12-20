@@ -358,6 +358,21 @@ function elementName(t: Translate, element: { tag: string; text?: string }): str
   return friendlyTag(t, element.tag);
 }
 
+/**
+ * The key by its place on a US layout, so the tool and zoom keys work where the letters are not Latin (Greek, Cyrillic):
+ * the key typed there is ν, but the key in the V place is still V. Latin keys are taken as typed.
+ */
+function layoutKey(event: KeyboardEvent): string {
+  if (event.key.length !== 1 || event.key.charCodeAt(0) < 128) return event.key;
+  const letter = /^Key([A-Z])$/.exec(event.code)?.[1];
+  if (letter) return event.shiftKey ? letter : letter.toLowerCase();
+  const digit = /^Digit([0-9])$/.exec(event.code)?.[1];
+  if (digit) return digit;
+  if (event.code === "Equal") return "=";
+  if (event.code === "Minus") return "-";
+  return event.key;
+}
+
 export function mountCanvas(options: CanvasOptions): CanvasHandle {
   const { host, t, api } = options;
   const doc = host.ownerDocument;
@@ -1052,7 +1067,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   function wheel(deltaX: number, deltaY: number, zoom: boolean, px: number, py: number): void {
     if (zoom) {
-      const step = Math.max(-60, Math.min(60, deltaY));
+      // A mouse notch reports 100 to 120 units, and a step of 60 zoomed by 1.82 times; a step is capped at 12, so a notch zooms by about 13%. A trackpad's small steps are not changed.
+      const step = Math.max(-12, Math.min(12, deltaY));
       setView(zoomAt(view, view.zoom * Math.exp(-step * 0.01), px, py), true);
     } else {
       setView({ ...view, x: view.x - deltaX, y: view.y - deltaY }, true);
@@ -2042,6 +2058,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     focusAfterRemoving(hadFocus);
     popover = { state, node: el("div", "dc-popover") };
     popover.node.dataset.testid = "design-canvas-popover";
+    popover.node.setAttribute("role", "dialog");
+    popover.node.setAttribute("aria-label", t("commentDialog"));
     popover.node.addEventListener("pointerdown", (event) => event.stopPropagation());
     popover.node.addEventListener("wheel", (event) => event.stopPropagation());
     viewport.append(popover.node);
@@ -2532,7 +2550,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     // A dialog is open: only its Escape is taken, so a key forwarded from an artboard cannot undo or retool behind it (RR2-3).
     if (modal && key !== "Escape") return false;
     // Tools, zoom and guides wait until a design is on the canvas.
-    if (!design?.manifest && key !== "Escape" && !(meta && (key === "z" || key === "Z"))) return false;
+    if (!design?.manifest && key !== "Escape" && !(meta && (key === "z" || key === "Z" || key === "y" || key === "Y"))) return false;
     // Zoom takes the bare keys as well as Cmd/Ctrl: Orca can keep Cmd+= and Cmd+- for its own zoom, so these are the ones that reliably arrive.
     if (key === "=" || key === "+") zoomStep(1);
     else if (key === "-") zoomStep(-1);
@@ -2540,6 +2558,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     else if (key === "1") zoomTo100();
     else if (shift && (key === "G" || key === "g")) setGuides(!guides);
     else if (meta && (key === "z" || key === "Z")) void (shift ? redo() : undo());
+    // Ctrl+Y is the redo that Windows and Linux people expect (Ctrl+Shift+Z works too).
+    else if (meta && !shift && (key === "y" || key === "Y")) void redo();
     else if (!meta && !shift && key === "v") setMode("move");
     else if (!meta && !shift && key === "h") setMode("hand");
     else if (!meta && !shift && key === "c") setMode("comment");
@@ -3537,6 +3557,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     picker.title = current ? (current.error ? `${current.slug}: ${t("designHasError")}` : current.title) : "";
     // With no designs the title reads "New design" and opens the brief card, as the empty canvas draws it.
     if (designs.length === 0) pickerLabel.textContent = t("newDesign");
+    // The label says what the button shows: its own text is hidden from a screen reader by an aria-label, so the name goes in it too.
+    picker.setAttribute("aria-label", pickerLabel.textContent ? `${t("designPicker")}: ${pickerLabel.textContent}` : t("designPicker"));
     renderChip();
     if (menu) renderMenu();
   }
@@ -4031,6 +4053,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     void cover.then((found) => {
       if (!found || !thumb.isConnected || thumb.querySelector("iframe")) return;
       const frame = el("iframe");
+      frame.title = t("previewOf", { title: list?.designs.find((design) => design.slug === slugOf)?.title ?? slugOf });
       // A thumbnail is drawn, never run: an empty sandbox under the preview policy, as in the panel.
       frame.setAttribute("sandbox", "");
       frame.setAttribute("scrolling", "no");
@@ -4816,7 +4839,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       event.preventDefault();
       return;
     }
-    if (handleKey(event.key, event.metaKey || event.ctrlKey, event.shiftKey)) event.preventDefault();
+    if (handleKey(layoutKey(event), event.metaKey || event.ctrlKey, event.shiftKey)) event.preventDefault();
   });
   root.addEventListener("keyup", (event) => {
     if (event.key === " ") holdSpace(false);

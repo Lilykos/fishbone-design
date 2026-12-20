@@ -6,6 +6,7 @@
 import type { DrawingBoard } from "../shared/protocol";
 import { readChunks } from "../editor/api";
 import { buildPreviewSrcdoc } from "../editor/runtime";
+import { t } from "../editor/i18n";
 import { el } from "./home-dom";
 import { PageCache } from "./page-cache";
 import { MAX_PAGE_CHARS } from "../shared/page-budget";
@@ -84,9 +85,10 @@ export function setPreview(slot: HTMLElement, ws: string, slug: string, updatedA
     });
 }
 
-function makeFrame(board: Pick<DrawingBoard, "width" | "height">): HTMLIFrameElement {
+function makeFrame(board: Pick<DrawingBoard, "title" | "width" | "height">): HTMLIFrameElement {
   const fit = fitPreview(board);
   const frame = el("iframe");
+  frame.title = t("previewOf", { title: board.title });
   // An empty sandbox: no script, no forms, no same-origin access. The preview policy blocks the network as well.
   frame.setAttribute("sandbox", "");
   frame.setAttribute("scrolling", "no");

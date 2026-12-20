@@ -79,6 +79,7 @@ async function loadCover(thumb: HTMLElement, retried = false): Promise<void> {
     // Gone, scrolled out, hidden, or replaced by a newer cover while it loaded: the observer asks again when it is in view.
     if (!cover || !thumb.isConnected || thumb.dataset.in !== "1" || thumb.dataset.key !== key || thumb.querySelector("iframe") || thumb.clientWidth === 0) return;
     const frame = el("iframe");
+    frame.title = t("previewOf", { title: thumb.dataset.title ?? "" });
     // Drawn, never run: an empty sandbox (no script, forms or navigation) under the preview policy, as the drawing checklist does.
     frame.setAttribute("sandbox", "");
     frame.setAttribute("scrolling", "no");
@@ -125,6 +126,7 @@ export function updateThumb(thumb: HTMLElement, design: HomeDesign): void {
   const key = coverKey(design);
   thumb.dataset.broken = design.error ? "1" : "";
   thumb.querySelector(".ph")!.textContent = design.title;
+  thumb.dataset.title = design.title;
   if (thumb.dataset.key !== key) {
     // The design changed since the frame was built: the next time it is in view it loads the new cover.
     thumb.querySelector("iframe")?.remove();

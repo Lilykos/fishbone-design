@@ -1846,3 +1846,56 @@ test('T26: the New design card names its kind "Agent decides", so the third choi
   await c.settle(20)
   assert.deepEqual(c.$$('.dc-seg button').map((b) => b.textContent), ['Wireframe', 'High fidelity', 'Agent decides'])
 })
+
+// T28: accessibility, and the keys and wheel on other layouts and mice.
+test('T28: the design picker is named with the design it shows', async () => {
+  const c = await mount()
+  assert.equal(c.$('[data-testid="design-canvas-picker"]')!.getAttribute('aria-label'), 'Design: Landing page')
+})
+
+test('T28: the comment popover is a labelled dialog', async () => {
+  const c = await mount()
+  const popover = pick(c)
+  assert.equal(popover.getAttribute('role'), 'dialog')
+  assert.equal(popover.getAttribute('aria-label'), 'Comment')
+})
+
+test('T28: a design thumbnail in the picker is a titled frame', async () => {
+  const c = await mount({ designs: [{ slug: 'landing', title: 'Landing page', kind: 'prototype' as const, artboards: 2, openComments: 0, error: null }] })
+  const calm = { state: 'all', reasons: { unsent: 0, resolved: 0, changedArtboards: [], isNew: false }, lastOpenedAt: null }
+  c.fake.api.homeDesigns = async () => ({ label: 'tea-shop · main', designs: [{ ws: 'w', workspaceName: 'main', project: 'tea-shop', slug: 'landing', title: 'Landing page', kind: 'prototype', artboards: 2, openComments: 0, updatedAt: Date.now(), error: null, state: calm }] as never })
+  c.fake.api.cover = async () => ({ text: '<h1>Cover</h1>', width: 800 })
+  click(c.$('.dc-picker')!)
+  await c.settle(20)
+  intersectAll()
+  await c.settle(20)
+  assert.equal(c.$('.dc-menu-thumb iframe')?.getAttribute('title'), 'Preview of Landing page')
+})
+
+test('T28: Ctrl+wheel zooms by about a tenth for one notch, whatever the mouse reports for it', async () => {
+  const c = await mount()
+  await c.settle(100)
+  press(c, c.root, '1')
+  await c.settle(400)
+  // happy-dom's WheelEvent takes no modifier keys or pointer position, so they are set on the event.
+  const notch = (deltaY: number) => {
+    const event = new c.dom.win.WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true }) as unknown as Event
+    Object.assign(event, { ctrlKey: true, clientX: 50, clientY: 50 })
+    c.$('.dc-viewport')!.dispatchEvent(event)
+  }
+  // Windows reports a notch as 100 or 120 units; it used to zoom by 1.82 times.
+  notch(-120)
+  await c.settle(20)
+  const zoomed = parseInt(zoom(c)!)
+  assert.ok(zoomed > 105 && zoomed <= 115, `one notch in: ${zoomed}%`)
+})
+
+test('T28: the tool keys follow the key in the same place on a Greek or Cyrillic layout', async () => {
+  const c = await mount()
+  press(c, c.root, 'η', { code: 'KeyH' })
+  assert.equal(c.root.dataset.mode, 'hand', 'H on a Greek layout is eta, and H still picks Hand')
+  press(c, c.root, 'с', { code: 'KeyC' })
+  assert.equal(c.root.dataset.mode, 'comment', 'C on a Cyrillic layout is es, and C still picks Comment')
+  press(c, c.root, 'μ', { code: 'KeyV' })
+  assert.equal(c.root.dataset.mode, 'move', 'V on a Greek layout is mu, and V still picks Move')
+})

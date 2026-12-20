@@ -41,3 +41,17 @@ test('T13: a text undo the file refuses reloads the board', async () => {
   await c.settle(200)
   assert.ok(wrap.classList.contains('dc-loading'), 'the refused undo loads the board again, so the file’s text is shown')
 })
+
+test('T28: Ctrl+Y redoes a move that Undo took back', async () => {
+  const c = (m = await mountFake(Window))
+  await c.settle(100)
+  fromPage(c, 'home', { type: 'moved', dcId: 'title', before: { translate: '' }, after: { translate: '10px 20px' } })
+  await c.settle(400)
+  undoKey(c)
+  await c.settle(400)
+  const writes = c.fake.called('moveElement').length
+  press(c, c.root, 'y', { ctrlKey: true })
+  await c.settle(400)
+  assert.equal(c.fake.called('moveElement').length, writes + 1, 'Ctrl+Y writes the move back')
+  assert.deepEqual(c.fake.called('moveElement').at(-1)!.args[3], { translate: '10px 20px' })
+})

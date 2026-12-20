@@ -147,6 +147,8 @@ const en = {
   "canvasNoticeNotEntry": "This file isn't a fishbone Design entry. Use Design: Open canvas to open a workspace's canvas.",
   "canvasNoticeNoWorkspace": "Open this file from a workspace to see its designs.",
   "canvasNoticeStartFailed": "fishbone Design could not start: {{error}}",
+  "previewOf": "Preview of {{title}}",
+  "commentDialog": "Comment",
   "sendSheetLeadChoose": "Choose where to send this",
   "sendSheetHow": "How this is sent",
   "newDesignTargetNew": "New {{agent}} in design · {{workspace}}",

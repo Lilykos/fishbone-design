@@ -274,3 +274,11 @@ test('T26: a busy Codex is named as busy, not Claude', async () => {
   const hints = [...host.querySelectorAll<HTMLElement>('.dc-hint')].filter((node) => !node.hidden).map((node) => node.textContent)
   assert.deepEqual(hints, ["Codex is busy. It will read this when it's free."])
 })
+
+test('T28: Ctrl+Enter in the sheet sends, as the Send button does', () => {
+  // onSend runs before the sheet closes, so the test reads it at once rather than waiting for the sheet to finish.
+  let sent = ''
+  void open({ rows: [row('a', 's1', 'Claude')], onSend: async (terminalId) => void (sent = terminalId) })
+  host.querySelector('.dc-sheet')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }))
+  assert.equal(sent, 'a')
+})

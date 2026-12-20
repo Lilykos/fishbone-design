@@ -285,6 +285,12 @@ export function openSendSheet(options: SheetOptions): Promise<boolean> {
         start ? options.onLaunch(start) : options.onSend(target),
       false);
     }, "dc-btn dc-primary");
+    // Ctrl+Enter (Cmd+Enter on a Mac) sends from anywhere in the sheet, as it does in the comment box.
+    sheet.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || send.disabled) return;
+      event.preventDefault();
+      send.click();
+    });
     const label = send.appendChild(el("span", "dc-send-label"));
     const update = () => {
       const start = newAgent();
