@@ -58,6 +58,8 @@ export const RUNTIME_SOURCE = String.raw`(function () {
   var pinsKnown = null;
   var pinScale = 0;
   var PX = /^-?\d+(?:\.\d+)?px$/;
+  // A link to a sibling page: the canvas opens that page for the person (see the click handler).
+  var SIBLING_PAGE = /^(?:\.\/)?([A-Za-z0-9][A-Za-z0-9._-]*\.html)(?:[?#].*)?$/;
 
   function post(message) {
     message.mark = MARK;
@@ -1068,14 +1070,28 @@ export const RUNTIME_SOURCE = String.raw`(function () {
       postPick(el);
       return;
     }
-    var link = event.target && event.target.closest ? event.target.closest("a[href]") : null;
+    var link = event.target && event.target.closest ? event.target.closest("a[href],area[href]") : null;
     if (!link) return;
     var href = link.getAttribute("href") || "";
-    var match = /^(?:\.\/)?([A-Za-z0-9][A-Za-z0-9._-]*\.html)(?:[?#].*)?$/.exec(href);
+    var match = SIBLING_PAGE.exec(href);
     if (match) {
       event.preventDefault();
       post({ type: "navigate", file: match[1] });
     }
+  }, true);
+
+  // Every other link is cancelled, whatever its target: a link to another site or another path would take the frame
+  // away from the design, and the board would go on showing the other page. The same-page fragments are left alone.
+  window.addEventListener("click", function (event) {
+    var link = event.target && event.target.closest ? event.target.closest("a[href],area[href]") : null;
+    if (!link) return;
+    var href = link.getAttribute("href") || "";
+    if (href.charAt(0) === "#" || SIBLING_PAGE.test(href)) return;
+    event.preventDefault();
+  }, true);
+  // A form submit would load a page in place of the design too (the design's policy refuses the request as well).
+  window.addEventListener("submit", function (event) {
+    event.preventDefault();
   }, true);
 
   window.addEventListener("wheel", function (event) {
