@@ -72,21 +72,19 @@ async function boot(): Promise<void> {
   if (text) {
     const located = (await request("dc.locate", { text })) as { ws: string | null; candidates?: string[] };
     if (!located.ws && located.candidates?.length) {
-      notice(
-        `This canvas file is in ${located.candidates.length} worktrees and none of them is focused. ` +
-          "Focus the worktree you want in the sidebar, then reopen this tab.",
-      );
+      const count = String(located.candidates.length);
+      notice(t(located.candidates.length === 1 ? "canvasNoticeWorktrees_one" : "canvasNoticeWorktrees_other", { count }));
       return;
     }
     if (!located.ws) {
-      notice("This file isn't an fishbone Design entry. Use Design: Open canvas to open a workspace's canvas.");
+      notice(t("canvasNoticeNotEntry"));
       return;
     }
     ws = located.ws;
   }
   if (!ws) ws = ((await orca.host.call("workspace.readContext", {})) as { workspaceId?: string } | null)?.workspaceId;
   if (!ws) {
-    notice("Open this file from a workspace to see its designs.");
+    notice(t("canvasNoticeNoWorkspace"));
     return;
   }
 
@@ -194,6 +192,7 @@ async function boot(): Promise<void> {
     theme: readTheme(),
     initialSlug: currentSlug,
     startKind: settings.startKind,
+    defaultAgent: settings.defaultAgent,
     pinColor: pinColor(settings.pinColor),
     onSlugChange(slug) {
       currentSlug = slug;
@@ -282,4 +281,4 @@ async function boot(): Promise<void> {
   void updateStatus();
 }
 
-void boot().catch((error: unknown) => notice(`fishbone Design could not start:${error instanceof Error ? error.message : String(error)}`));
+void boot().catch((error: unknown) => notice(t("canvasNoticeStartFailed", { error: error instanceof Error ? error.message : String(error) })));

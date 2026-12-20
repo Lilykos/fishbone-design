@@ -166,7 +166,7 @@ test('the composer explains wireframe and high fidelity, and starts on the setti
   const home = await panel()
   home.$('.new')!.click()
   const kinds = home.$$('.kind')
-  assert.deepEqual(kinds.map((k) => k.querySelector('b')!.textContent), ['Wireframe', 'High fidelity', 'Other'])
+  assert.deepEqual(kinds.map((k) => k.querySelector('b')!.textContent), ['Wireframe', 'High fidelity', 'Agent decides'])
   assert.equal(kinds[0]!.querySelector('span')!.textContent, 'Grey boxes, quick to change')
   assert.equal(kinds[1]!.querySelector('span')!.textContent, 'Real type, colour and copy')
   assert.deepEqual(home.$$('.kind input').filter((i) => (i as HTMLInputElement).checked).map((i) => (i as HTMLInputElement).value), ['prototype'])

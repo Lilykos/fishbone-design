@@ -1,6 +1,8 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
 import { type Anchor, type Comment, type CommentStatus, DESIGN_DIR, type DesignKind, isOpen, type MoveStyle, type Rect, type TextTarget } from "../shared/design";
 import { applyTweaksPrompt, commentsPrompt, fixDesignPrompt, tweaksPrompt } from "../shared/prompts";
+import { agentKindName } from "../shared/agent-name";
+import type { DefaultAgent } from "../shared/settings";
 import { holdModal } from "./modal";
 import { commentsSummary, pickedName, sheetModel } from "./send-sheet";
 import type { AgentRow, HomeDesign } from "../shared/protocol";
@@ -146,6 +148,8 @@ export interface CanvasOptions {
   pinColor?: string;
   /** The kind the new-design card begins on (the "Start new designs as" setting); high fidelity when not given. */
   startKind?: StartKind;
+  /** The agent a new one starts with (the "Default agent" setting); named on the Send button when none is running. */
+  defaultAgent?: DefaultAgent;
 }
 
 export interface CanvasHandle {
@@ -4919,9 +4923,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   // Orca pushes changes (refresh); the poll is only a safety net.
   const timer = setInterval(() => void tick(), options.pollMs ?? 5000);
 
-  /** The name on the Send button: the agent picked beside it, else the one last used, else Claude. */
+  /** The name on the Send button: the agent picked beside it, else the one last used, else the default agent from the settings. */
   function sendAgentName(): string {
-    const full = chosenName || agentTitle || t("sendAgentDefault");
+    const defaultAgent = options.defaultAgent ?? "claude";
+    const full = chosenName || agentTitle || (defaultAgent === "ask" ? t("agentFallback") : agentKindName(defaultAgent));
     return full.length > 20 ? `${full.slice(0, 19)}…` : full;
   }
 

@@ -115,7 +115,7 @@ export type RequestKind = "comments" | "tweaks" | "apply-tweaks" | "fix" | "new"
 
 declare module "orca" {
   interface PluginRequests {
-    /** Stops the turn of the agent drawing in this workspace (Ctrl+C); its session stays. Refused unless this plugin opened its terminal. */
+    /** Stops the turn of the agent drawing in this workspace (Orca's interrupt, or else Escape; see worker/stop.ts); its session stays. Refused unless this plugin opened its terminal. */
     "dc.stop": { input: WsInput; output: { stopped: boolean; /** The agent's workspace could not be brought to the front: the person has to open it. `workspace` is its name when known. */ blocked?: boolean; workspace?: string | null } };
     "dc.agents": { input: WsInput & { slug?: string }; output: { rows: AgentRow[]; preferred: string | null; workspaceName?: string | null; nativePicker?: boolean } };
     /** Opens the design's design.json in an editor tab of Orca. */

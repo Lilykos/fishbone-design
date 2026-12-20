@@ -1821,3 +1821,28 @@ test('T25: a second click on Ask the agent to fix it while the first is on its w
   await c.settle(20)
   assert.equal(c.fake.called('sendToAgent').length, 1)
 })
+
+test('T26: the Tweaks hint says what the Send tweaks button does', async () => {
+  const c = await mount({ comments: [], tweaks: TWEAKS })
+  click(c.byName('Tweaks'))
+  const toggle = c.$$('.dc-tweak')[2]!.querySelector('input[type="checkbox"]') as HTMLInputElement
+  toggle.checked = false
+  toggle.dispatchEvent(new c.dom.win.Event('change', { bubbles: true }) as unknown as Event)
+  const hint = c.$('.dc-tweak-foot .dc-hint')!.textContent!
+  assert.ok(hint.includes('Send tweaks asks the agent'), hint)
+  assert.ok(!hint.includes('Apply'), hint)
+})
+
+test('T26: with no agent running, the Send button names the default agent from the settings', async () => {
+  // Kept in `m`, so the afterEach unmounts it even when an assertion fails.
+  const c = (m = await mountFake(Window, { comments: [makeComment(1, 'pending', 'Bigger')] }, { defaultAgent: 'codex' }))
+  await c.settle(20)
+  assert.equal(sendButton(c).textContent!.trim(), 'Send 1 to Codex')
+})
+
+test('T26: the New design card names its kind "Agent decides", so the third choice says what it does', async () => {
+  const c = await mount()
+  c.handle.startNew()
+  await c.settle(20)
+  assert.deepEqual(c.$$('.dc-seg button').map((b) => b.textContent), ['Wireframe', 'High fidelity', 'Agent decides'])
+})

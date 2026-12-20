@@ -1,7 +1,7 @@
 // The fishbone Design agent CLI: what Paseo gave agents as tools (design_create, design_list,
 // design_read, design_resolve_comments, design_set_tweaks), as commands an agent runs from its
 // shell. Orca plugins cannot add agent tools yet. Bundled to assets/dc.mjs and copied to
-// design/.canvas/dc.mjs by the canvas. Prints JSON; exits 0 ok, 1 usage, 2 invalid.
+// fishbone-design/.canvas/dc.mjs by the canvas. Prints JSON; exits 0 ok, 1 usage, 2 invalid.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -36,7 +36,7 @@ const usage = (message: string) => new Exit(1, { ok: false, error: message, usag
 const invalid = (message: string, extra: Record<string, unknown> = {}) => new Exit(2, { ok: false, error: message, ...extra });
 
 /**
- * The workspace root. An installed CLI sits at <root>/design/.canvas/dc.mjs, so that is tried first:
+ * The workspace root. An installed CLI sits at <root>/fishbone-design/.canvas/dc.mjs (or a legacy folder's), so that is tried first:
  * an agent that cd'd into a sub-folder with its own design/ still acts on this workspace. Otherwise
  * the nearest folder upward from here that has design/ (else here).
  */
