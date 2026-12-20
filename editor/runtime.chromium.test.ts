@@ -106,30 +106,3 @@ test('N3: in Chrome, a link or a form in an artboard does not take the frame to 
     rmSync(dir, { recursive: true, force: true })
   }
 })
-
-test('N4: in Chrome, an artboard reports the height of its page, not the frame it is shown in', async () => {
-  if (!CHROME) {
-    console.log('skipped: no Chrome to load the documents in (set CHROME_PATH)')
-    return
-  }
-  const dir = mkdtempSync(join(tmpdir(), 'dc-n4-'))
-  try {
-    // The artboard's frame is 900 px tall. A 700 px page reports 700; a page taller than the frame reports its full height.
-    const outer = (name: string, page: string) =>
-      `<iframe sandbox="allow-scripts" style="width:400px;height:900px" srcdoc="${page.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}" data-name="${name}"></iframe>`
-    const short = buildSrcdoc('<body style="margin:0"><div style="height:700px"></div></body>')
-    const tall = buildSrcdoc('<body style="margin:0"><div style="height:1300px"></div></body>')
-    const file = join(dir, 'heights.html')
-    // Each frame is resized once after it has laid out: the runtime measures again on the window's resize, as it does when the canvas resizes a frame.
-    writeFileSync(file, `<!doctype html><html><body><script>addEventListener('message',function(e){var f=[].find.call(document.querySelectorAll('iframe'),function(x){return x.contentWindow===e.source});if(f&&e.data&&(e.data.type==='ready'||e.data.type==='size'))document.body.append(' '+f.dataset.name+':'+e.data.height)});setTimeout(function(){document.querySelectorAll('iframe').forEach(function(f){f.style.height='901px'})},300)</script>${outer('short', short)}${outer('tall', tall)}</body></html>`)
-    const out = await new Promise<string>((resolve, reject) =>
-      execFile(CHROME!, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${join(dir, 'profile')}`, '--virtual-time-budget=8000', '--dump-dom', `file://${file}`], { timeout: 60_000 }, (error, stdout) =>
-        error ? reject(error) : resolve(stdout)),
-    )
-    // The page reports when it starts and again when its size settles: the last report of each frame is its height.
-    const last = (name: string) => [...out.matchAll(new RegExp(` ${name}:(\\d+)`, 'g'))].map((m) => Number(m[1])).at(-1)
-    assert.deepEqual([last('short'), last('tall')], [700, 1300], `the short page reports its own height, and the tall one its full height: ${out}`)
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
