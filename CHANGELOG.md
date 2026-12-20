@@ -69,6 +69,14 @@ settings and panel preferences reset. It requires Orca 1.4.274 or newer (for the
   design still load. Declaring tweaks over an unreadable `tweaks.json` is refused.
 - **Export** takes every file its pages use, also when a page is too big to draw, and refuses (naming the page) when
   a page is too big to read, rather than leaving files out.
+- **Typing with an input method:** the Enter that confirms a Japanese or Chinese candidate no longer ends a text
+  edit, renames a design or starts one, on the canvas and in the panel.
+- **Keys:** Ctrl+Y redoes, Cmd/Ctrl+Enter sends from the send sheet, the tool keys (V, H, C, P) work on Greek and
+  Cyrillic layouts, a key pressed with Option or AltGr types its character and picks no tool, and one Ctrl+wheel
+  notch zooms by about 13 percent.
+- **Screen readers:** the design picker names the design it shows, the comment box is a labelled dialog, and
+  previews have titles.
+- **Closing the tab:** a move or tweak made just before the tab closes or is hidden is written at once.
 
 **Panel.**
 
@@ -144,6 +152,9 @@ settings and panel preferences reset. It requires Orca 1.4.274 or newer (for the
   so Stop isn't shown. A new design is recorded as an agent's only when that is certain, and otherwise its author is
   unknown and Stop isn't offered for it. When several agents work in one workspace, each new design is recorded as
   made by the agent whose request created it.
+- **One click, one request:** Send tweaks, Ask for tweaks and Ask the agent to fix each send once per click.
+- **The agent by name:** the send sheet and the canvas name the agent in use ("Starting Codex…", "Codex is busy"),
+  and the third way to start a design reads "Agent decides" where it read "Other".
 
 **The agent CLI** (`fishbone-design/.canvas/dc.mjs`, guide `fishbone-design/.canvas/GUIDE.md`).
 
@@ -157,6 +168,8 @@ settings and panel preferences reset. It requires Orca 1.4.274 or newer (for the
   page's size before reading it, sees web addresses in `srcset`, and no longer flags `tweaks.css` before the canvas
   writes it.
 - **`resolve`** marks the comments you name by id, one note each.
+- **File names that differ only by case** (`a.html` and `A.html`) are refused when a design is created and
+  reported by `validate`; a design already on disk still opens.
 
 **Files and safety.**
 

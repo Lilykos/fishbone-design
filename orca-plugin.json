@@ -131,7 +131,7 @@
       {
         "key": "startKind",
         "title": "Start new designs as",
-        "description": "Wireframe is grey boxes, quick to change. High fidelity is real type, colour and copy.",
+        "description": "Wireframe is grey boxes, quick to change. High fidelity is real type, colour and copy. Agent decides sets no style.",
         "type": "string",
         "default": "prototype",
         "enum": [
@@ -142,7 +142,7 @@
         "enumLabels": [
           "Wireframe",
           "High fidelity",
-          "Other"
+          "Agent decides"
         ]
       },
       {
