@@ -3,6 +3,7 @@
 // whole file (see test-home.ts), so these tests run in order.
 import { Window } from 'happy-dom'
 import { assert, test } from 'orca/testing'
+import type { Banner } from '../shared/protocol.ts'
 import { design, loadHome, statusFor, type Home } from './test-home.ts'
 
 let loaded: Promise<Home> | undefined
@@ -53,4 +54,18 @@ test('it goes when a design changes after the request, and also when the agent f
   const done = statusFor('w1', home.state.designs, { agentState: 'done' })
   await home.pushStatus({ ...done, agent: { ...done.agent, since: Date.now() + 1_000 } })
   assert.ok(!card(home), 'Orca says the agent finished after the request')
+})
+
+test('a question from the agent takes the place of the card, and the card does not come back once it is answered', async () => {
+  const home = await panel()
+  // The test before left the agent finished after its request; an idle agent is the start here.
+  await home.pushStatus(statusFor('w1', home.state.designs, { agentState: 'idle' }))
+  await send(home, 'a checkout page')
+  assert.ok(card(home))
+  const asking: Banner = { kind: 'needs-answer', tone: 'needs', text: 'Claude needs an answer', short: 'Claude needs an answer', slug: null, round: null }
+  await home.pushStatus(statusFor('w1', home.state.designs, { agentState: 'needs-answer', banner: asking }))
+  assert.ok(!card(home), 'the question is shown in place of the card')
+  assert.equal(home.$('.bannerhost .callout .say')!.textContent, 'Claude needs an answer')
+  await home.pushStatus(statusFor('w1', home.state.designs, { agentState: 'idle' }))
+  assert.ok(!card(home), 'the card does not come back')
 })

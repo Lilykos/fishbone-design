@@ -6,7 +6,7 @@ import type { HomeDesign, HomeWorkspace, WorkspaceStatus } from "../shared/proto
 import { describeFailure } from "../editor/errors";
 import { t } from "../editor/i18n";
 import { pinColor, readSettings, writeSetting, type SettingKey, type Settings } from "../shared/settings";
-import { bannerKey, renderBanner, runnerOf, titleRow, workingMark } from "./home-banner";
+import { asksAnswer, bannerKey, renderBanner, runnerOf, titleRow, workingMark } from "./home-banner";
 import { createComposer, type StartProblem } from "./home-composer";
 import { css } from "./home-css";
 import { agentLabel, ago, el, icon } from "./home-dom";
@@ -286,6 +286,11 @@ function stopAgent(ws: string): void {
  */
 function settleStarted(status: WorkspaceStatus | null): void {
   if (!started) return;
+  // A question from the agent is what the person must see now: it takes the card's place, and the card does not come back once it is answered.
+  if (status && asksAnswer(status)) {
+    hideStarted();
+    return;
+  }
   if (status?.agent.state === "working") started.sawWorking = true;
   else if (status && (started.sawWorking || (status.agent.state === "done" && status.agent.since !== null && status.agent.since >= started.at))) hideStarted();
   if (started && designs.some((design) => design.ws === started!.ws && design.updatedAt > started!.at)) hideStarted();
