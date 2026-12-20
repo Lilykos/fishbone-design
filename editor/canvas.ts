@@ -4930,6 +4930,16 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }, 60_000);
   doc.addEventListener("visibilitychange", syncHidden);
   syncHidden();
+  // A closing or hidden tab stops its timers, so a move or tweak still waiting for its quiet time would never be written: write them now.
+  const writeWaiting = () => {
+    void flushMoves();
+    flushTweaks();
+  };
+  const hiding = () => {
+    if (doc.visibilityState === "hidden") writeWaiting();
+  };
+  win?.addEventListener("pagehide", writeWaiting);
+  doc.addEventListener("visibilitychange", hiding);
 
   setMode("move");
   // Focus the canvas so its shortcuts work right away; the chat keeps its own focus when shown beside it.
@@ -5126,6 +5136,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       clearInterval(timer);
       stopGlide();
       doc.removeEventListener("visibilitychange", syncHidden);
+      doc.removeEventListener("visibilitychange", hiding);
+      win?.removeEventListener("pagehide", writeWaiting);
       if (toastTimer) clearTimeout(toastTimer);
       if (finishedTimer) clearTimeout(finishedTimer);
       if (finishTimer) clearTimeout(finishTimer);

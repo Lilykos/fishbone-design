@@ -1899,3 +1899,17 @@ test('T28: the tool keys follow the key in the same place on a Greek or Cyrillic
   press(c, c.root, 'μ', { code: 'KeyV' })
   assert.equal(c.root.dataset.mode, 'move', 'V on a Greek layout is mu, and V still picks Move')
 })
+
+test('T28: a move and a tweak made just before the tab closes are written at once, not after their quiet time', async () => {
+  const c = await mount({ comments: [], tweaks: TWEAKS })
+  await c.settle(100)
+  click(c.byName('Tweaks'))
+  const toggle = c.$$('.dc-tweak')[2]!.querySelector('input[type="checkbox"]') as HTMLInputElement
+  toggle.checked = false
+  toggle.dispatchEvent(new c.dom.win.Event('change', { bubbles: true }) as unknown as Event)
+  fromPage(c, 'home', { type: 'moved', dcId: 'title', before: { translate: '' }, after: { translate: '10px 20px' } })
+  c.dom.win.dispatchEvent(new c.dom.win.Event('pagehide'))
+  await c.settle(20)
+  assert.equal(c.fake.called('moveElement').length, 1, 'the move is written before its 250 ms quiet time ends')
+  assert.deepEqual(c.fake.called('saveTweaks').map((call) => call.args), [['landing', { badge: false }]], 'and the tweak before its 400 ms')
+})
