@@ -885,7 +885,7 @@ export async function importDesign(root: string, zip: Buffer, cli?: string): Pro
     const candidates: { rel: string[]; data: Buffer }[] = [];
     for (const file of shared) {
       const folder = file.rel[0]!;
-      if (folder === slug || designFolders.has(folder) || (await exists(path.join(base, folder, MANIFEST_FILE)))) continue;
+      if (folder.toLowerCase() === slug.toLowerCase() || designFolders.has(folder) || (await exists(path.join(base, folder, MANIFEST_FILE)))) continue;
       candidates.push(file);
     }
 

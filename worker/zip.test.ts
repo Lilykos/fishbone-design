@@ -120,3 +120,16 @@ test('import refuses a shared file a page uses when it sits in a design folder o
   assert.deepEqual(snapshot(victim), before)
   assert.ok(!existsSync(path.join(to, 'fishbone-design/systems')))
 })
+
+test('import leaves out shared files under the imported design\'s own name in another case (T03)', async () => {
+  const to = makeRoot([])
+  const design = Buffer.from(readFileSync('tests/fixtures/minimal/design.json'))
+  const zip = writeZip([
+    { name: 'evil/design.json', data: design, mtime: Date.now() },
+    { name: 'evil/a.html', data: Buffer.from('<!doctype html><link rel="stylesheet" href="../Evil/x.css">'), mtime: Date.now() },
+    { name: 'Evil/x.css', data: Buffer.from('p{}'), mtime: Date.now() }
+  ])
+  const result = await importDesign(to, zip)
+  assert.equal(result.slug, 'evil')
+  assert.deepEqual(readdirSync(path.join(to, 'fishbone-design')).filter((name) => !name.startsWith('.') && !name.endsWith('.md') && !name.endsWith('.json')).sort(), ['evil'])
+})
