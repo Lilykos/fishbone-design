@@ -2572,9 +2572,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
   }
 
-  /** Writes now the moves still waiting, each to its own design (before another design is shown, or the canvas closes). */
-  function flushMoves(): void {
-    for (const key of [...pendingMoves.keys()]) void flush(key);
+  /**
+   * Writes now the moves still waiting, each to its own design (before another design is shown, or the canvas closes),
+   * and waits until every write to a page has landed: Undo and Redo start from what is in the file.
+   */
+  async function flushMoves(): Promise<void> {
+    await Promise.all([...pendingMoves.keys()].map((key) => flush(key)));
+    await Promise.all([...boards.values()].map((board) => board.writing));
   }
 
   async function applyEntry(owner: string, entry: UndoEntry, side: "before" | "after"): Promise<boolean> {
@@ -2588,7 +2592,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (entry.kind === "text") {
       const [from, to] = side === "before" ? [entry.after, entry.before] : [entry.before, entry.after];
       post(board, { type: "set-text", target: entry.target, text: to });
-      return writeText(board, owner, entry.target, from, to);
+      const written = await writeText(board, owner, entry.target, from, to);
+      // A refused change leaves the page showing text the file does not have: the board is loaded again from the design.
+      if (!written && slug === owner) void reloadBoard(board);
+      return written;
     }
     const position = entry[side];
     try {
@@ -2604,6 +2611,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   async function undo(): Promise<void> {
     const owner = slug;
     if (!owner) return;
+    await flushMoves();
     const list = history(owner);
     const entry = list.undo.pop();
     if (!entry) return;
@@ -2613,6 +2621,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   async function redo(): Promise<void> {
     const owner = slug;
     if (!owner) return;
+    await flushMoves();
     const list = history(owner);
     const entry = list.redo.pop();
     if (!entry) return;
