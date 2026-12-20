@@ -1734,3 +1734,90 @@ test('S4 (c): an export refused for a page too big to list its files says so, an
   await c.settle(40)
   assert.equal(c.$('.dc-toast')!.textContent!.trim(), "Couldn't export. a.html is over 8 MB of HTML, so the files it uses can't be listed. Ask the agent to make it smaller, or split it into more artboards.")
 })
+
+// T25: an Enter or Escape that ends an IME composition belongs to the input method, and a request sent from
+// the canvas is not sent twice while the first one is still on its way.
+test('T25: the Enter that confirms an IME candidate does not rename the design', async () => {
+  const c = await mount()
+  click(c.byName('More'))
+  click(c.$$('.dc-popup .dc-menu-pick')[0]!)
+  await c.settle(20)
+  const field = c.$('.dc-menu-field') as HTMLInputElement
+  typeInto(c, field, 'Tea shop')
+  press(c, field, 'Enter', { isComposing: true })
+  assert.equal(c.fake.called('renameDesign').length, 0, 'the composing Enter renames nothing')
+  assert.ok(c.$('.dc-menu-field'), 'the field is still there to finish typing in')
+  press(c, c.$('.dc-menu-field')!, 'Enter')
+  await c.settle(20)
+  assert.deepEqual(c.fake.called('renameDesign')[0]?.args, ['landing', 'Tea shop'])
+})
+
+test('T25: the Escape that cancels an IME candidate does not start discarding a comment draft', async () => {
+  const c = await mount()
+  pick(c)
+  const area = popoverNode(c)!.querySelector('textarea')!
+  typeInto(c, area, 'half a thought')
+  press(c, area, 'Escape', { isComposing: true })
+  assert.ok(popoverNode(c), 'the composing Escape keeps the popover')
+  assert.notEqual(popoverNode(c)!.querySelector('.dc-hint')!.textContent, 'Press Esc again to discard', 'and does not count as the first press')
+  press(c, area, 'Escape')
+  assert.ok(popoverNode(c), 'the first real Escape only asks')
+  assert.equal(popoverNode(c)!.querySelector('.dc-hint')!.textContent, 'Press Esc again to discard')
+})
+
+test('T25: Cmd+Enter that ends an IME composition does not start a design', async () => {
+  const c = await mount()
+  c.handle.startNew()
+  await c.settle(20)
+  const area = c.$('[data-testid="design-canvas-new"] textarea') as HTMLTextAreaElement
+  typeInto(c, area, 'A tea shop')
+  press(c, area, 'Enter', { metaKey: true, isComposing: true })
+  await c.settle(20)
+  assert.equal(c.fake.called('startDesign').length, 0)
+  press(c, area, 'Enter', { metaKey: true })
+  await c.settle(20)
+  assert.equal(c.fake.called('startDesign').length, 1)
+})
+
+test('T25: a second click on Send tweaks while the first is on its way sends one request, even when the status redraws the footer', async () => {
+  const c = await mount({ comments: [], tweaks: TWEAKS })
+  click(c.byName('Tweaks'))
+  const toggle = c.$$('.dc-tweak')[2]!.querySelector('input[type="checkbox"]') as HTMLInputElement
+  toggle.checked = false
+  toggle.dispatchEvent(new c.dom.win.Event('change', { bubbles: true }) as unknown as Event)
+  const release = c.fake.hold('sendToAgent')
+  click(c.byName('Send tweaks…'))
+  await c.settle(20)
+  // The agent starting to work redraws the footer, which used to make Send tweaks clickable again.
+  c.handle.setAgentStatus('running', 'Claude')
+  click(c.byName('Send tweaks…'))
+  await c.settle(20)
+  release()
+  await c.settle(20)
+  assert.equal(c.fake.called('sendToAgent').length, 1)
+})
+
+test('T25: a second click on Ask the agent for tweaks while the first is on its way sends one request', async () => {
+  const c = await mount({ comments: [], tweaks: TWEAKS })
+  click(c.byName('Tweaks'))
+  const release = c.fake.hold('sendToAgent')
+  click(c.byName('Ask the agent for tweaks'))
+  await c.settle(20)
+  c.handle.setAgentStatus('running', 'Claude')
+  click(c.byName('Ask the agent for tweaks'))
+  await c.settle(20)
+  release()
+  await c.settle(20)
+  assert.equal(c.fake.called('sendToAgent').length, 1)
+})
+
+test('T25: a second click on Ask the agent to fix it while the first is on its way sends one request', async () => {
+  const c = await mount({ error: 'landing/design.json is not valid JSON: Expected property name' })
+  const release = c.fake.hold('sendToAgent')
+  click(c.byName('Ask the agent to fix it'))
+  click(c.byName('Ask the agent to fix it'))
+  await c.settle(20)
+  release()
+  await c.settle(20)
+  assert.equal(c.fake.called('sendToAgent').length, 1)
+})

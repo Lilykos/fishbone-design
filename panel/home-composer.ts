@@ -290,6 +290,8 @@ export function createComposer(deps: ComposerDeps): Composer {
   create.addEventListener("click", () => void startDesign());
   brief.addEventListener("input", syncActions);
   brief.addEventListener("keydown", (event) => {
+    // The Enter that picks an IME candidate is not a request to start the design.
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       void startDesign();

@@ -639,6 +639,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   let popover: { state: Popover; node: HTMLDivElement } | null = null;
   let agentStatus: AgentStatus = null;
   let sending = false;
+  /** Requests to the agent from the Tweaks footer and the unreadable card, while each is on its way: a second click sends nothing. */
+  let applyingTweaks = false;
+  let askingTweaks = false;
+  let askingFix = false;
   /** True once the person confirmed in the send sheet; before that the Send button keeps its label. */
   let sendConfirmed = false;
   let sentFlash = false;
@@ -2136,6 +2140,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
     area.addEventListener("keydown", (event) => {
       event.stopPropagation();
+      // The key that confirms or cancels an IME candidate is the input method's, not a request to send or discard.
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
         void go();
@@ -2984,11 +2990,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const empty = tweaks.length === 0;
     placeChildren(tweakActions, [changed || empty ? applyButton : suggestButton]);
     placeChildren(tweakQuiet, changed ? [resetButton, suggestButton] : empty ? [suggestButton] : []);
-    applyButton.disabled = !changed || Boolean(design?.tweaksError);
+    applyButton.disabled = applyingTweaks || !changed || Boolean(design?.tweaksError);
     resetButton.disabled = Boolean(design?.tweaksError);
     suggestButton.classList.toggle("dc-primary", !changed && !empty);
     suggestButton.classList.toggle("dc-ghost", changed || empty);
-    suggestButton.disabled = !slug || !design?.manifest;
+    suggestButton.disabled = askingTweaks || !slug || !design?.manifest;
     tweakHint.textContent = running ? t("agentBusyHint", { agent: agentName() }) : tweaks.length ? t("tweaksHint") : "";
     tweaksCount.textContent = tweaks.length ? String(tweaks.length) : "";
     tweaksTab.replaceChildren(t("tweaks"), tweaksCount);
@@ -3188,11 +3194,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** The page's CSS is the agent's, so writing values into the design is the agent's job. */
   async function applyTweaks(): Promise<void> {
-    if (!slug || !design?.manifest || !Object.keys(prune(declaredTweaks(), tweakValues)).length) return;
+    if (applyingTweaks || !slug || !design?.manifest || !Object.keys(prune(declaredTweaks(), tweakValues)).length) return;
     // The request is this design's even if another is opened while the values are saved.
     const owner = slug;
     const manifest = design.manifest;
     const values = { ...tweakValues };
+    // Set until the request is on its way: the footer is redrawn meanwhile (the agent's status, say), which would make the button clickable again.
+    applyingTweaks = true;
     applyButton.disabled = true;
     try {
       await persistTweaks();
@@ -3201,12 +3209,14 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     } catch (error) {
       fail(error);
     } finally {
+      applyingTweaks = false;
       renderTweakButtons();
     }
   }
 
   async function suggestTweaks(): Promise<void> {
-    if (!slug) return;
+    if (askingTweaks || !slug) return;
+    askingTweaks = true;
     suggestButton.disabled = true;
     try {
       await api.sendToAgent({ text: tweaksPrompt(slug, design?.manifest ?? null), kind: "tweaks", slug });
@@ -3214,6 +3224,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     } catch (error) {
       fail(error);
     } finally {
+      askingTweaks = false;
       renderTweakButtons();
     }
   }
@@ -3304,11 +3315,14 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   async function askToFix(reason: string): Promise<void> {
-    if (!slug) return;
+    if (askingFix || !slug) return;
+    askingFix = true;
     try {
       await api.sendToAgent({ text: fixDesignPrompt(slug, reason), kind: "fix", slug });
     } catch (error) {
       fail(error);
+    } finally {
+      askingFix = false;
     }
   }
 
@@ -3620,6 +3634,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       };
       field.addEventListener("keydown", (event) => {
         event.stopPropagation();
+        // Enter that picks a Japanese or Chinese candidate is not the rename's Enter.
+        if (event.isComposing || event.keyCode === 229) return;
         if (event.key === "Enter") {
           event.preventDefault();
           finish(true);
@@ -4296,6 +4312,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
     area.addEventListener("keydown", (event) => {
       event.stopPropagation();
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
         void go();

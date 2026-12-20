@@ -511,6 +511,7 @@ cancel.addEventListener("click", () => {
   newButton.focus();
 });
 composeScreen.addEventListener("keydown", (event) => {
+  if (event.isComposing || event.keyCode === 229) return;
   if (event.key !== "Escape") return;
   event.preventDefault();
   screen = "list";

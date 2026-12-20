@@ -216,6 +216,20 @@ test('Cmd+Enter in the brief creates too', async () => {
   assert.equal(home.requests.filter((r) => r.name === 'dc.start').length, before + 1)
 })
 
+test('T25: the Enter that picks an IME candidate in the brief creates nothing, and the Escape that cancels one keeps the composer', async () => {
+  const home = await panel()
+  home.$('.new')!.click()
+  const before = home.requests.filter((r) => r.name === 'dc.start').length
+  type(home, 'A settings screen')
+  const brief = home.$('textarea')!
+  brief.dispatchEvent(new home.dom.win.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, isComposing: true, bubbles: true }) as unknown as Event)
+  await home.dom.settle(20)
+  assert.equal(home.requests.filter((r) => r.name === 'dc.start').length, before)
+  brief.dispatchEvent(new home.dom.win.KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true }) as unknown as Event)
+  await home.dom.settle(20)
+  assert.equal(home.$('.composescreen')!.hidden, false, 'still on the composer')
+})
+
 test('with no designs the panel shows the first run: the explanation, three steps and the composer', async () => {
   const home = await panel()
   home.state.designs = []

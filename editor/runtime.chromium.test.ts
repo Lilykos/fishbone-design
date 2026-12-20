@@ -296,3 +296,72 @@ test('N6: in Chrome, a Space held in an artboard turns a drag on an element into
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   }
 })
+
+/** Opens one HTML file in headless Chrome for its virtual time to run out, and returns the DOM it dumps. */
+function dumpInChrome(file: string, profile: string): Promise<string> {
+  return new Promise<string>((resolve, reject) =>
+    execFile(CHROME!, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, '--virtual-time-budget=3000', '--dump-dom', `file://${file}`], { timeout: 60_000, maxBuffer: 32 << 20 }, (error, stdout) =>
+      error ? reject(error) : resolve(stdout)),
+  )
+}
+
+test('T25: in Chrome, the key that picks an IME candidate neither ends a text edit in an artboard nor cancels it', async () => {
+  if (!CHROME) {
+    console.log('skipped: no Chrome to load the documents in (set CHROME_PATH)')
+    return
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'dc-t25-'))
+  try {
+    // The page is the artboard as the canvas builds it, with a script after it that drives the runtime like a person would:
+    // it picks the title, starts the edit with Enter, then sends the keys an input method sends while composing.
+    const driver = `<script>
+      var posted = [];
+      window.addEventListener('message', function (e) {
+        if (e.source === window && e.data && e.data.mark === 'design-canvas/1') posted.push(e.data.type + (e.data.on === undefined ? '' : ':' + e.data.on));
+      });
+      function key(k, init) {
+        var target = document.querySelector('[data-dc-id=title], [data-dc-editing]') || document.body;
+        target.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ key: k, bubbles: true, cancelable: true }, init)));
+      }
+      function editing() { return !!document.querySelector('[data-dc-editing]'); }
+      setTimeout(function () {
+        window.dispatchEvent(new MessageEvent('message', { data: { mark: 'design-canvas/1', type: 'mode', mode: 'move' }, source: window }));
+        var title = document.querySelector('[data-dc-id=title]');
+        var at = function (type) { return new PointerEvent(type, { pointerId: 1, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: 30, clientY: 30, bubbles: true, cancelable: true }) };
+        title.dispatchEvent(at('pointerdown'));
+        title.dispatchEvent(at('pointerup'));
+        key('Enter');
+      }, 100);
+      setTimeout(function () {
+        var started = editing();
+        key('Enter', { isComposing: true });
+        var afterComposing = editing();
+        key('Enter', { keyCode: 229 });
+        var afterSafari = editing();
+        key('Escape', { isComposing: true });
+        var afterEscape = editing();
+        key('Enter');
+        var afterEnter = editing();
+        // A posted message arrives a turn later, so the list is written once the last one has come in.
+        setTimeout(function () {
+          document.body.insertAdjacentHTML('beforeend', '<pre id="result">' + JSON.stringify({ started: started, afterComposing: afterComposing, afterSafari: afterSafari, afterEscape: afterEscape, afterEnter: afterEnter, posted: posted }) + '</pre>');
+        }, 100);
+      }, 400);
+    </script>`
+    const file = join(dir, 'ime.html')
+    writeFileSync(file, buildSrcdoc('<h1 data-dc-id="title">Welcome</h1>', 'tok') + driver)
+    const dumped = await dumpInChrome(file, join(dir, 'profile'))
+    // The dump also holds the script that writes the result, so only a block that starts with its JSON is the result.
+    const hit = /<pre id="result">(\{[^<]*\})<\/pre>/.exec(dumped)
+    assert.ok(hit, 'the page reported its result')
+    const result = JSON.parse(hit[1]!) as { started: boolean; afterComposing: boolean; afterSafari: boolean; afterEscape: boolean; afterEnter: boolean; posted: string[] }
+    assert.equal(result.started, true, 'Enter starts the edit')
+    assert.equal(result.afterComposing, true, 'the Enter that picks an IME candidate keeps the edit open')
+    assert.equal(result.afterSafari, true, 'the keyCode 229 key of a composition keeps it open too')
+    assert.equal(result.afterEscape, true, 'the Escape that cancels a candidate keeps it open')
+    assert.equal(result.afterEnter, false, 'a real Enter ends the edit')
+    assert.ok(result.posted.includes('editing:false'), `and says so: ${result.posted.join(', ')}`)
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  }
+})

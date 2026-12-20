@@ -1155,15 +1155,18 @@ export const RUNTIME_SOURCE = String.raw`(function () {
   window.addEventListener("keydown", function (event) {
     var meta = event.metaKey || event.ctrlKey;
     var key = event.key;
+    // A key that ends an IME composition (Enter picks a candidate) is the input method's: it changes nothing here.
+    var composing = event.isComposing || event.keyCode === 229;
     // Editing text: Enter keeps it, Escape puts it back, everything else is typing.
     if (editing) {
       event.stopPropagation();
-      if (key === "Enter" || key === "Escape") {
+      if (!composing && (key === "Enter" || key === "Escape")) {
         event.preventDefault();
         endEdit(key === "Enter");
       }
       return;
     }
+    if (composing) return;
     // Space on a focused button or link activates it, and in a field it is typed; elsewhere it holds the pan.
     var control = event.target && event.target.closest ? event.target.closest("button, a, summary") : null;
     if (key === " " && !control && !editable(event.target)) {

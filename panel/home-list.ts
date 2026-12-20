@@ -112,6 +112,7 @@ export function createList(actions: ListActions, deps: { newButton: HTMLElement 
   filterInput.setAttribute("aria-label", t("filterDesigns"));
   filterInput.addEventListener("input", () => actions.filterChanged(filterInput.value));
   filterInput.addEventListener("keydown", (event) => {
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key !== "Escape" || !filterInput.value) return;
     event.preventDefault();
     filterInput.value = "";
