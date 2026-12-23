@@ -469,6 +469,10 @@ test('T05: in Chrome, a drag in Comment mode reports the box in page px at any z
       steps.push(function () { posted.push({ type: 'next' }); drag(mid(), [100, 50], [400, 250], function () { mid().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) }) });
       // And the tool still works afterwards.
       steps.push(function () { posted.push({ type: 'next' }); click(mid(), 150, 100) });
+      // A press let go outside the frame (no pointerup here): moving back in with no button down draws no box.
+      steps.push(function () { posted.push({ type: 'next' }); ptr(mid(), 'pointerdown', 100, 50); mid().dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, buttons: 0, clientX: 400, clientY: 250, bubbles: true })); mid().dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, buttons: 0, clientX: 400, clientY: 250, bubbles: true })) });
+      // The browser's own drag of an image or a link would cancel the box: in Comment mode it does not start.
+      steps.push(function () { posted.push({ type: 'next' }); var start = new Event('dragstart', { bubbles: true, cancelable: true }); mid().dispatchEvent(start); posted.push({ type: 'dragstart', key: String(start.defaultPrevented) }) });
       // Not in Move: the same drag picks nothing.
       steps.push(function () { posted.push({ type: 'next' }); tell({ type: 'mode', mode: 'move' }); drag(mid(), [100, 50], [400, 250]) });
       var at = 0;
@@ -501,7 +505,9 @@ test('T05: in Chrome, a drag in Comment mode reports the box in page px at any z
     assert.deepEqual(picks(steps[7]!), [], 'Escape cancels the drag: no pick, not even from the click that follows')
     assert.deepEqual(steps[7]!.filter((message) => message.type === 'key'), [], 'and the canvas does not hear the Escape')
     assert.equal(picks(steps[8]!).length, 1, 'the next click picks again')
-    assert.deepEqual(picks(steps[9]!), [], 'in the Move tool a drag draws no box')
+    assert.deepEqual(picks(steps[9]!).map((p) => p.region), [], 'a press let go outside the frame leaves no box behind for the next move')
+    assert.deepEqual(steps[10]!.filter((message) => message.type === 'dragstart').map((m) => m.key), ['true'], 'the browser drag of an image or link does not start in Comment mode')
+    assert.deepEqual(picks(steps[11]!), [], 'in the Move tool a drag draws no box')
   } finally {
     discard(dir)
   }

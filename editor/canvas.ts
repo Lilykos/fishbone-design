@@ -1789,6 +1789,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       if (event.key === "Enter") {
         event.preventDefault();
         void reopen();
+      } else if (event.key === "Escape") {
+        // Escape leaves the field as it leaves the comment box: the popover closes, and on a card the focus leaves the field. What was typed is kept.
+        event.preventDefault();
+        if (popover?.node.contains(field)) closePopover();
+        else field.blur();
       }
     });
     wrap.addEventListener("click", (event) => event.stopPropagation());

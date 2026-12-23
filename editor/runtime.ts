@@ -1069,6 +1069,13 @@ export const RUNTIME_SOURCE = String.raw`(function () {
 
   window.addEventListener("pointermove", function (event) {
     if (!areaDrag || event.pointerId !== areaDrag.id) return;
+    // The button was let go where the page could not hear it (outside the frame, before the box began): no box.
+    if (!(event.buttons & 1)) {
+      if (areaDrag.on) document.documentElement.style.userSelect = areaDrag.select;
+      areaDrag = null;
+      schedule();
+      return;
+    }
     if (!areaDrag.on) {
       if (Math.hypot(event.clientX - areaDrag.clientX, event.clientY - areaDrag.clientY) <= 6 * scale) return;
       areaDrag.on = true;
@@ -1112,6 +1119,10 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     postPick(centre, region);
   }, true);
   window.addEventListener("pointercancel", cancelArea, true);
+  // A press on an image or a link would start the browser's own drag, which cancels the pointer and so the box.
+  window.addEventListener("dragstart", function (event) {
+    if (mode === "comment" && !inEditor(event.target)) event.preventDefault();
+  }, true);
 
   // Move: press selects the named element under the pointer, dragging moves it.
   window.addEventListener("pointerdown", function (event) {

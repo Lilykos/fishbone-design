@@ -241,6 +241,19 @@ test('T07: a resolved comment’s popover and card have a labelled reply field a
   assert.equal(c.fake.state.comments.find((x) => x.id === 'c-test3')!.status, 'pending')
 })
 
+test('T07: Escape in a resolved comment’s reply field closes the popover without reopening, and keeps what was typed', async () => {
+  const c = await mount({ comments: [{ ...makeComment(1, 'resolved', 'Fix the typo'), resolution: 'Fixed it', resolvedAt: Date.now() }] })
+  fromPage(c, 'home', { type: 'pin', id: 'c-test1', viewport })
+  const field = popoverNode(c)!.querySelector<HTMLInputElement>('.dc-reply')!
+  typeInto(c, field, 'Half a reply')
+  press(c, field, 'Escape')
+  await c.settle()
+  assert.equal(popoverNode(c), null, 'the popover closed')
+  assert.equal(c.fake.called('reopenComment').length, 0, 'and nothing was reopened')
+  fromPage(c, 'home', { type: 'pin', id: 'c-test1', viewport })
+  assert.equal(popoverNode(c)!.querySelector<HTMLInputElement>('.dc-reply')!.value, 'Half a reply')
+})
+
 test('T07: a reopened comment shows the earlier exchange above the agent’s new note, in the popover and on its card, oldest first', async () => {
   const resolvedAgain: Comment = { ...makeComment(1, 'resolved', 'Bigger'), resolution: 'Second try', resolvedAt: Date.now(), thread: [{ by: 'agent', text: 'First try', at: 1 }, { by: 'you', text: 'Closer', at: 2 }] }
   const c = await mount({ comments: [resolvedAgain] })
