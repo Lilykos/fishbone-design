@@ -29,6 +29,7 @@ test('T28: two artboard files that differ only by case are a clash, and a design
   assert.deepEqual(caseClash(['a.html', 'b.html']), null)
   assert.deepEqual(caseClash(['a.html', 'B.html', 'A.html']), ['a.html', 'A.html'])
   assert.deepEqual(caseClash(['same.html', 'same.html']), null, 'the same name twice is the schema\'s duplicate, not a clash')
+  assert.deepEqual(caseClash(['caf\u00e9.html', 'cafe\u0301.html']), ['caf\u00e9.html', 'cafe\u0301.html'], 'one accent encoded two ways is one name on macOS')
   const pair = { version: 1, title: 'Two cases', kind: 'other', artboards: [board('a'), { ...board('b'), file: 'A.html' }] }
   assert.equal(manifestSchema.safeParse(pair).success, true, 'the schema does not refuse it: a design already on disk still opens')
 })

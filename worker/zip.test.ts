@@ -85,6 +85,13 @@ test('#92: import refuses two folders whose names differ only by case, and names
   assert.deepEqual(snapshot(to), before, 'nothing was written')
 })
 
+test('#92: import refuses a file and a folder whose names differ only by case, and says which is which', async () => {
+  const to = makeRoot([])
+  const before = snapshot(to)
+  await assert.rejects(importDesign(to, zipWith('x/notes', 'x/Notes/a.txt')), /a file and a folder whose names differ only by capital letters: x\/notes and x\/Notes/)
+  assert.deepEqual(snapshot(to), before, 'nothing was written')
+})
+
 test('#92: an ordinary archive, with similar names that are not a case pair, still imports', async () => {
   const to = makeRoot([])
   const result = await importDesign(to, zipWith('assets/logo.png', 'assets/logo2.png', 'other/Logo.png'))

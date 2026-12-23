@@ -857,8 +857,9 @@ export async function importDesign(root: string, zip: Buffer, cli?: string): Pro
   const clash = caseClash([...paths]);
   if (clash) {
     const isFile = (name: string) => parsed.some((item) => item.segments!.join("/") === name);
-    const kind = isFile(clash[0]) && isFile(clash[1]) ? "files" : "folders";
-    throw new Error(`That zip has two ${kind} whose names differ only by capital letters: ${clash[0]} and ${clash[1]}. They would be one on macOS and Windows. Rename one and zip it again.`);
+    const files = [isFile(clash[0]), isFile(clash[1])].filter(Boolean).length;
+    const kind = files === 2 ? "two files" : files === 1 ? "a file and a folder" : "two folders";
+    throw new Error(`That zip has ${kind} whose names differ only by capital letters: ${clash[0]} and ${clash[1]}. They would be one on macOS and Windows. Rename one and zip it again.`);
   }
   // The design is the folder with the shallowest design.json; anything above it is a wrapper.
   const manifests = parsed.filter((item) => item.segments!.at(-1) === MANIFEST_FILE && item.segments!.length >= 2);

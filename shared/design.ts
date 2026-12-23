@@ -82,13 +82,14 @@ export const manifestSchema = z
 export type Manifest = z.infer<typeof manifestSchema>;
 
 /**
- * Two artboard files whose names differ only by case: on macOS and Windows they are one file, so a design that lists both
+ * Two artboard files whose names differ only by case (or by how an accent is encoded): on macOS and Windows they are one file, so a design that lists both
  * cannot be drawn as it reads. Returns the first such pair, or null. A design already on disk is still read (the schema allows it).
  */
 export function caseClash(files: readonly string[]): [string, string] | null {
   const seen = new Map<string, string>();
   for (const file of files) {
-    const key = file.toLowerCase();
+    // macOS also treats a composed é and an e with a combining accent as one name.
+    const key = file.normalize("NFC").toLowerCase();
     const other = seen.get(key);
     if (other !== undefined && other !== file) return [other, file];
     seen.set(key, file);
