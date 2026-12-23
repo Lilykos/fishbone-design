@@ -119,6 +119,9 @@ fake.api.sendAgents = async () => ({
   preferred: "claude:s1", nativePicker: false,
 });
 
+// "checkfake" stands in for the pages' own answers to the checks: theirs are dropped so the made-up ones are the ones the tab shows.
+if (scene.includes("checkfake")) window.addEventListener("message", (event) => { if (event.data?.type === "checks" && !event.data.fake) event.stopImmediatePropagation(); }, true);
+
 const handle = mountCanvas({
   host: document.body, t, api: fake.api, theme: colors, initialSlug: "quiet-leaf", onSlugChange: () => {}, initialSide: !scene.includes("noside"), pollMs: 3_600_000,
 });
@@ -181,6 +184,27 @@ const byLabel = (label: string) => [...document.querySelectorAll("button")].find
       field.dispatchEvent(new Event("input", { bubbles: true }));
       field.dispatchEvent(new Event("blur"));
     }
+    // The Checks tab: "checks" opens it (the pages run their own checks), "checkadd" adds the first finding as a comment and "checkall" asks to add the rest.
+    else if (step === "checks") byLabel("Checks")?.click();
+    else if (step === "checkfake") {
+      // Findings as the pages would report them, for a list with something in it.
+      const at = (path: string, text: string, tag = "p") => ({ path, tag, text, html: `<${tag}>${text}</${tag}>`, rect: { x: 40, y: 300, width: 300, height: 24 } });
+      const send = (id: string, findings: unknown[], extra: Record<string, unknown> = {}) => {
+        const frame = document.querySelector(`[data-board="${id}"] iframe`) as HTMLIFrameElement | null;
+        const token = /var TOKEN = "([A-Za-z0-9]*)";/.exec(frame?.srcdoc ?? "")?.[1] ?? "";
+        window.dispatchEvent(new MessageEvent("message", { data: { mark: "design-canvas/1", token, type: "checks", findings, ...extra, fake: true }, source: frame?.contentWindow }));
+      };
+      send("home", [
+        { kind: "contrast", text: "Sign up", ratio: 2.93, needed: 4.5, picked: at("body > a:nth-of-type(1)", "Sign up", "a") },
+        { kind: "no-alt", what: "image", name: "hero-tea-cup.png", picked: at("body > img:nth-of-type(1)", "", "img") },
+        { kind: "clipped", text: "Small-batch loose leaf teas, blended by hand and posted fresh", cut: 38, axis: "x", picked: at("body > p:nth-of-type(2)", "Small-batch") },
+      ]);
+      send("mobile", [{ kind: "overflow-x", over: 156, page: 546, view: 390, label: "Choose Keeper", picked: at("body > button:nth-of-type(1)", "Choose Keeper", "button") }]);
+      send("pricing", []);
+      // One page whose check went wrong, to show an artboard that could not be checked.
+      send("tablet", [], { failed: true });
+    } else if (step === "checkadd") document.querySelector<HTMLElement>(".dc-check-actions .dc-btn")?.click();
+    else if (step === "checkall") byLabel("Add all as comments")?.click();
     else if (step === "sendmenu") click('[data-testid="design-canvas-send-menu"]');
     else if (step === "sheet") click('[data-testid="design-canvas-send"]');
     // The request itself, as the agent will read it, opened: the send sheet's exact text.

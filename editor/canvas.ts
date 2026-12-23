@@ -15,6 +15,7 @@ import { createKindControl, DEFAULT_KIND, KIND_PLACEHOLDER_KEY, promptKind, type
 import type { ArtboardView, DesignList, DesignSummary, DesignView } from "../shared/views";
 import {
   type CanvasMode,
+  type CheckFinding,
   type FromRuntime,
   fromRuntimeSchema,
   type Picked,
@@ -36,6 +37,7 @@ import {
 import { describeDesignError, describeExportFailure, describeFailure, describePageError } from "./errors";
 import { fileToBase64 } from "./files";
 import { safeFileName } from "../shared/file-names";
+import { checkSentence } from "./checks";
 import { claudeMark, icon, type IconName, PLUGIN_ICON_SVG } from "./icons";
 import {
   type BoardSize,
@@ -274,7 +276,19 @@ interface Board {
   resizeTimer: ReturnType<typeof setTimeout> | null;
   /** When the design was last loaded again because its page left, so a page that keeps leaving is not loaded forever. */
   leftAt: number;
+  /**
+   * What the Checks tab found on this page, and the version of the page it found it in. `failed`: the page did not
+   * answer or its checks went wrong, so nothing is known; `partial`: the page was too large to check all of.
+   */
+  checks: { version: string; findings: CheckFinding[]; failed?: boolean; partial?: boolean } | null;
+  /** The version the page was last asked to check, until it answers. */
+  checkAsked: string | null;
+  checkTimer: ReturnType<typeof setTimeout> | null;
+  /** A finding to outline once this page is running again. */
+  showFinding: { dcId?: string; path: string } | null;
 }
+
+type SideTab = "comments" | "tweaks" | "checks";
 
 type UndoEntry =
   | { kind: "element"; boardId: string; dcId: string; before: MoveStyle; after: MoveStyle }
@@ -553,6 +567,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   const sideHead = el("div", "dc-side-head");
   const commentsTab = button(t("review"), null, () => (seenReview(), setSide("comments")), "dc-tab");
   const tweaksTab = button(t("tweaks"), null, () => setSide("tweaks"), "dc-tab");
+  const checksTab = button(t("checks"), null, () => setSide("checks"), "dc-tab");
   const resolvedToggle = el("label", "dc-check");
   const resolvedBox = el("input");
   resolvedBox.type = "checkbox";
@@ -562,11 +577,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   // The W3C tab pattern: a tablist of two tabs, one tabpanel each, arrow keys (and Home, End) move between the tabs.
   const commentsCount = el("span", "dc-tab-n");
   const tweaksCount = el("span", "dc-tab-n");
+  const checksCount = el("span", "dc-tab-n");
   commentsTab.append(commentsCount);
   tweaksTab.append(tweaksCount);
+  checksTab.append(checksCount);
   sideHead.setAttribute("role", "tablist");
   sideHead.setAttribute("aria-label", t("sidePanel"));
-  for (const [tab, pane] of [[commentsTab, "dc-pane-review"], [tweaksTab, "dc-pane-tweaks"]] as const) {
+  for (const [tab, pane] of [[commentsTab, "dc-pane-review"], [tweaksTab, "dc-pane-tweaks"], [checksTab, "dc-pane-checks"]] as const) {
     tab.setAttribute("role", "tab");
     tab.id = `${pane}-tab`;
     tab.setAttribute("aria-controls", pane);
@@ -574,17 +591,19 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   commentsTab.setAttribute("aria-selected", "true");
   tweaksTab.setAttribute("aria-selected", "false");
   tweaksTab.tabIndex = -1;
+  checksTab.setAttribute("aria-selected", "false");
+  checksTab.tabIndex = -1;
   sideHead.addEventListener("keydown", (event) => {
-    const tabs = [commentsTab, tweaksTab];
+    const tabs = [commentsTab, tweaksTab, checksTab];
     const at = tabs.indexOf(doc.activeElement as HTMLButtonElement);
     if (at < 0 || event.altKey || event.ctrlKey || event.metaKey) return;
-    const next = event.key === "ArrowRight" ? (at + 1) % 2 : event.key === "ArrowLeft" ? (at + 1) % 2 : event.key === "Home" ? 0 : event.key === "End" ? 1 : -1;
+    const next = event.key === "ArrowRight" ? (at + 1) % tabs.length : event.key === "ArrowLeft" ? (at + tabs.length - 1) % tabs.length : event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : -1;
     if (next < 0) return;
     event.preventDefault();
     tabs[next]!.click();
     tabs[next]!.focus();
   });
-  sideHead.append(commentsTab, tweaksTab);
+  sideHead.append(commentsTab, tweaksTab, checksTab);
   const commentsPane = el("div", "dc-pane");
   commentsPane.id = "dc-pane-review";
   commentsPane.setAttribute("role", "tabpanel");
@@ -625,8 +644,22 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   const tweakHint = el("span", "dc-hint");
   tweakFoot.append(tweakActions, tweakQuiet, tweakHint);
   tweaksPane.append(tweakList, tweakFoot);
+  const checksPane = el("div", "dc-pane");
+  checksPane.dataset.testid = "design-canvas-checks";
+  checksPane.id = "dc-pane-checks";
+  checksPane.setAttribute("role", "tabpanel");
+  checksPane.setAttribute("aria-labelledby", checksTab.id);
+  checksPane.hidden = true;
+  const checksBar = el("div", "dc-pane-bar dc-checks-bar");
+  // Said politely, so a screen reader hears that the checks are running or what they found without being moved.
+  const checksStatus = el("div", "dc-checks-status");
+  checksStatus.setAttribute("role", "status");
+  const checksAsk = el("div", "dc-checks-ask");
+  checksBar.append(checksStatus);
+  const checksList = el("div", "dc-side-list dc-checks");
+  checksPane.append(checksBar, checksAsk, checksList);
   const sideInner = el("div", "dc-side-inner");
-  sideInner.append(sideHead, commentsPane, tweaksPane);
+  sideInner.append(sideHead, commentsPane, tweaksPane, checksPane);
   side.append(sideInner);
   body.append(stage, side);
   root.append(toolbar, body);
@@ -650,7 +683,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   let unmovableToastAt = 0;
   let guides = false;
   let showResolved = false;
-  let sideTab: "comments" | "tweaks" = "comments";
+  let sideTab: SideTab = "comments";
   let sideManual: boolean | null = options.initialSide ?? null;
   /** The pin colour of comments not sent yet. */
   let pinPaint = options.pinColor ?? "";
@@ -1401,6 +1434,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       board.stalled = true;
       markLoad(board);
       boardLabel(board);
+      renderChecks();
       return;
     }
     board.leftAt = now;
@@ -1438,6 +1472,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       board.stalled = true;
       markLoad(board);
       boardLabel(board);
+      renderChecks();
     }, STALL_MS);
   }
 
@@ -1503,6 +1538,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     board.left = false;
     board.loads = 0;
     board.pageLoaded = false;
+    // A page that is loaded again has not been asked for its checks, and whatever was asked of the old one is moot.
+    board.checkAsked = null;
+    if (board.checkTimer) clearTimeout(board.checkTimer);
+    board.checkTimer = null;
     board.token = crypto.randomUUID().replace(/-/g, "");
     // A picture asked of the page before this load will never come: the new page does not know the request.
     for (const [id, waiting] of captures) {
@@ -1580,7 +1619,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     for (const board of boards.values()) {
       if (board.view.html === null) continue;
       const near = !!board.placed && (!range || overlaps(board.placed, range));
-      if (near || inUse(board)) {
+      if (near || inUse(board) || checksWanted(board)) {
         board.offSince = null;
         if (!board.frame) {
           if (board.placed) waiting.push(board);
@@ -1685,6 +1724,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       handle,
       readout,
       resizeTimer: null,
+      checks: null,
+      checkAsked: null,
+      checkTimer: null,
+      showFinding: null,
     };
     wireResize(board);
     label.addEventListener("pointerdown", (event) => {
@@ -1735,6 +1778,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     for (const [id, board] of boards) {
       if (!wanted.has(id)) {
         stopStall(board);
+        if (board.checkTimer) clearTimeout(board.checkTimer);
         board.wrap.remove();
         boards.delete(id);
       }
@@ -1763,6 +1807,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       if (resized || reload) queueLayout();
     }
     queueLayout();
+    // A page that changed is checked again, quietly: its old findings stay up until the new ones arrive.
+    pumpChecks();
+    renderChecks();
   }
 
   /** Rings a board without moving the camera: what a single press on its label does. */
@@ -2152,6 +2199,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       items ? `${t("sidePanel")}, ${t("sidePanelCounts", { comments: countText("openComments", open), tweaks: countText("tweakCount", tweakTotal) })}` : t("sidePanel"),
     );
     renderTweakButtons();
+    renderChecks();
   }
 
   /** Reads whether the Send button must say it will ask for an agent; the label follows once it is known. */
@@ -2878,7 +2926,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     renderPill();
   }
 
-  function userSide(tab: "comments" | "tweaks" | null): void {
+  function userSide(tab: SideTab | null): void {
     if (tab === "comments") seenReview();
     sideManual = tab !== null;
     options.onSideChange?.(sideManual);
@@ -2886,7 +2934,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   /** The tab to open on: the wanted one, unless it is empty and the other has something in it. */
-  function tabWithItems(wanted: "comments" | "tweaks"): "comments" | "tweaks" {
+  function tabWithItems(wanted: SideTab): SideTab {
     const comments_ = comments.filter(isOpen).length;
     const tweaks_ = declaredTweaks().length;
     if (wanted === "comments" && comments_ === 0 && tweaks_ > 0) return "tweaks";
@@ -2923,7 +2971,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (target) zoomToBoard(target.view.id);
   }
 
-  function setSide(tab: "comments" | "tweaks" | null): void {
+  function setSide(tab: SideTab | null): void {
     // Leaving the Comments list counts as having looked at the new resolutions.
     if (sideOpen() && sideTab === "comments" && tab !== "comments" && unseen.size > 0) {
       unseen.clear();
@@ -2938,12 +2986,16 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (tab) sideTab = tab;
     commentsPane.hidden = sideTab !== "comments";
     tweaksPane.hidden = sideTab !== "tweaks";
+    checksPane.hidden = sideTab !== "checks";
     commentsTab.classList.toggle("dc-on", sideTab === "comments");
     tweaksTab.classList.toggle("dc-on", sideTab === "tweaks");
+    checksTab.classList.toggle("dc-on", sideTab === "checks");
     commentsTab.setAttribute("aria-selected", String(sideTab === "comments"));
     tweaksTab.setAttribute("aria-selected", String(sideTab === "tweaks"));
+    checksTab.setAttribute("aria-selected", String(sideTab === "checks"));
     commentsTab.tabIndex = sideTab === "comments" ? 0 : -1;
     tweaksTab.tabIndex = sideTab === "tweaks" ? 0 : -1;
+    checksTab.tabIndex = sideTab === "checks" ? 0 : -1;
     sideButton.classList.toggle("dc-on", tab !== null);
     sideButton.setAttribute("aria-expanded", String(tab !== null));
     placeDock();
@@ -2957,6 +3009,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       }
     }
     sendTweakScan();
+    // Opening Checks starts them; leaving it lets pages that were loaded only for the checks go again.
+    queueMounts();
+    pumpChecks();
+    renderChecks();
   }
 
   function handleKey(key: string, meta: boolean, shift: boolean): boolean {
@@ -5322,6 +5378,272 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     return popover?.state.kind === "new" || (popover?.state.kind === "existing" && popover.state.editing);
   }
 
+  // ---- Checks -------------------------------------------------------------------------------
+  // The Checks tab asks every page to look at itself (contrast, missing descriptions, overflow) and lists what the pages
+  // report. A page that is not running is loaded for the check, a few at a time, by the same rule as the pages on screen.
+
+  /** The pages are asked only while the tab is open. */
+  function checksOpen(): boolean {
+    return sideOpen() && sideTab === "checks" && !!design?.manifest;
+  }
+
+  /** The page has no findings for its current version yet (a page that never loaded, or never answered, is given up on). */
+  function checksWanted(board: Board): boolean {
+    if (!checksOpen() || board.view.html === null || board.stalled || board.left) return false;
+    return board.checks?.version !== board.view.version;
+  }
+
+  const CHECK_ANSWER_MS = 10_000;
+
+  /** Asks each running page that has no up-to-date findings; the answers come back as `checks` messages. */
+  function pumpChecks(): void {
+    if (!checksOpen()) return;
+    for (const board of boards.values()) {
+      if (!board.ready || !board.pageLoaded || !board.frame || !checksWanted(board) || board.checkAsked === board.view.version) continue;
+      const version = board.view.version;
+      board.checkAsked = version;
+      post(board, { type: "checks-run" });
+      if (board.checkTimer) clearTimeout(board.checkTimer);
+      // A page that does not answer is not waited for, and not counted as fine either: it could not be checked.
+      board.checkTimer = setTimeout(() => {
+        board.checkTimer = null;
+        if (board.checkAsked !== version) return;
+        board.checkAsked = null;
+        board.checks = { version, findings: [], failed: true };
+        queueMounts();
+        renderChecks();
+      }, CHECK_ANSWER_MS);
+    }
+    queueMounts();
+  }
+
+  /** Nothing is known about this page's current version: it did not answer, its checks broke, or it is not running. */
+  function checkFailed(board: Board): boolean {
+    const current = board.checks?.version === board.view.version;
+    if (current) return !!board.checks!.failed;
+    return board.view.html === null || board.stalled || board.left;
+  }
+
+  /** Check again loads the page afresh, which also helps one that stopped answering. */
+  function checkAgain(board: Board): void {
+    board.checks = null;
+    board.checkAsked = null;
+    if (board.checkTimer) clearTimeout(board.checkTimer);
+    board.checkTimer = null;
+    void reloadBoard(board);
+    queueMounts();
+    renderChecks();
+  }
+
+  /** The comment that already says this about this element, if the person added it. */
+  function checkComment(board: Board, finding: CheckFinding): Comment | undefined {
+    const sentence = checkSentence(t, finding);
+    return comments.find((comment) => comment.anchor.artboardId === board.view.id && comment.anchor.path === finding.picked.path && comment.body === sentence);
+  }
+
+  interface CheckRow {
+    board: Board;
+    finding: CheckFinding;
+    sentence: string;
+    key: string;
+  }
+
+  function checkRows(): CheckRow[] {
+    const rows: CheckRow[] = [];
+    for (const artboard of design?.artboards ?? []) {
+      const board = boards.get(artboard.id);
+      if (!board?.checks) continue;
+      board.checks.findings.forEach((finding, index) => {
+        const sentence = checkSentence(t, finding);
+        rows.push({ board, finding, sentence, key: `${artboard.id}:${index}:${finding.picked.path}` });
+      });
+    }
+    return rows;
+  }
+
+  /** Comments being added, by row key, so a second press on the same finding adds nothing. */
+  const checksAdding = new Set<string>();
+  let checksConfirming = false;
+  let checksRendered = "";
+
+  async function addCheckComment(row: CheckRow): Promise<boolean> {
+    const owner = slug;
+    if (!owner || checksAdding.has(row.key) || checkComment(row.board, row.finding)) return true;
+    checksAdding.add(row.key);
+    renderChecks();
+    try {
+      // The same call as a comment the person writes in Comment mode, so it gets a pin and goes out with the next Send.
+      const comment = await api.addComment(owner, row.sentence, { artboardId: row.board.view.id, ...row.finding.picked });
+      if (slug !== owner) return true;
+      comments = [...comments, comment];
+      refreshComments();
+      return true;
+    } catch (error) {
+      toast(t("checkAddFailed", { error: describeFailure(error) }), { error: true });
+      return false;
+    } finally {
+      checksAdding.delete(row.key);
+      renderChecks();
+    }
+  }
+
+  async function addAllChecks(): Promise<void> {
+    checksConfirming = false;
+    const owner = slug;
+    for (const row of checkRows()) {
+      // Another design opened meanwhile: the rest belong to the one that was open.
+      if (slug !== owner) break;
+      if (checkComment(row.board, row.finding)) continue;
+      // One that fails is said once and stops the rest: the same error would repeat for each.
+      if (!(await addCheckComment(row))) break;
+    }
+    renderChecks();
+  }
+
+  /** Glides to the artboard so the element is in view, then outlines it on the page. */
+  function showCheck(row: CheckRow): void {
+    const { board, finding } = row;
+    if (guardDraft()) return;
+    if (popover && !draftAtRisk()) closePopover();
+    const show = { path: finding.picked.path, ...(finding.picked.dcId ? { dcId: finding.picked.dcId } : {}) };
+    const outline = () => {
+      if (board.frame && board.ready) post(board, { type: "checks-show", ...show });
+      else board.showFinding = show;
+    };
+    if (!board.placed) return outline();
+    const { width, height } = visibleSize();
+    const rect = finding.picked.rect;
+    const target = { x: board.placed.x + rect.x, y: board.placed.y + rect.y, width: rect.width, height: rect.height };
+    const next = revealRect(view, target, width, height - DOCK_RESERVE, 48);
+    if (next.x === view.x && next.y === view.y) outline();
+    else glide(next, 240, outline, outline);
+  }
+
+  function renderChecks(): void {
+    const rows = checkRows();
+    const pages = [...boards.values()];
+    const open = checksOpen();
+    const failed = open ? pages.filter(checkFailed) : [];
+    const waiting = open ? pages.filter((board) => board.checks === null && !checkFailed(board)) : [];
+    const partial = pages.filter((board) => board.checks?.partial);
+    // The count is what is left to deal with: a finding added as a comment no longer counts, so it goes down as the person works.
+    const todo = new Set(rows.filter((row) => !checkComment(row.board, row.finding)));
+    checksCount.textContent = todo.size ? String(todo.size) : "";
+    checksTab.replaceChildren(t("checks"), checksCount);
+    if (!open && !rows.length) return;
+    if (!todo.size) checksConfirming = false;
+    const signature = JSON.stringify([
+      open,
+      waiting.length,
+      pages.length,
+      checksConfirming,
+      failed.map((board) => board.view.id),
+      partial.map((board) => board.view.id),
+      rows.map((row) => [row.key, row.sentence, checksAdding.has(row.key), !todo.has(row)]),
+    ]);
+    if (signature === checksRendered) return;
+    checksRendered = signature;
+    const focused = checksPane.contains(doc.activeElement) ? (doc.activeElement as HTMLElement) : null;
+    const focusKey = focused ? `${focused.dataset.checkKey ?? ""}|${focused.className}` : null;
+    const scrollTop = checksList.scrollTop;
+    // Where the pages are, in words; a page that has answered before is re-checked without a word.
+    const status: string[] = [];
+    if (waiting.length) status.push(t("checksRunning", { done: String(pages.length - waiting.length + 1), total: String(pages.length) }));
+    if (todo.size) status.push(t(todo.size === 1 ? "checksFound_one" : "checksFound_other", { count: String(todo.size) }));
+    else if (rows.length) status.push(t("checksAllAdded"));
+    // "Nothing found" only where every page was looked at in full.
+    else if (!waiting.length && !failed.length) status.push(t(!pages.length ? "checksNoPages" : partial.length ? "checksEmptyPartial" : "checksEmpty"));
+    if (failed.length) status.push(t(failed.length === 1 ? "checksFailed_one" : "checksFailed_other", { count: String(failed.length) }));
+    checksStatus.textContent = status.join(" · ");
+    checksBar.replaceChildren(checksStatus);
+    if (todo.size) {
+      const all = button(t("checkAddAll"), "comment", () => ((checksConfirming = true), renderChecks(), focusChecks("confirm")), "dc-btn dc-mini dc-ghost");
+      all.disabled = checksConfirming;
+      all.dataset.checkKey = "all";
+      checksBar.append(all);
+    }
+    checksAsk.replaceChildren();
+    checksAsk.hidden = !checksConfirming;
+    if (checksConfirming) {
+      const count = String(todo.size);
+      const one = todo.size === 1;
+      const asking = t(one ? "checkAddAllAsk_one" : "checkAddAllAsk_other", { count });
+      const sure = el("div", "dc-checks-sure");
+      sure.setAttribute("role", "group");
+      sure.setAttribute("aria-label", asking);
+      const yes = button(t(one ? "checkAddAllYes_one" : "checkAddAllYes_other", { count }), null, () => void addAllChecks(), "dc-btn dc-mini dc-primary");
+      yes.dataset.checkKey = "confirm";
+      const no = button(t("cancel"), null, () => ((checksConfirming = false), renderChecks(), focusChecks("all")), "dc-btn dc-mini dc-ghost");
+      no.dataset.checkKey = "cancel";
+      sure.append(el("span", "dc-checks-sure-text", asking), el("span", "dc-checks-sure-row"));
+      sure.lastElementChild!.append(yes, no);
+      checksAsk.append(sure);
+    }
+    checksList.replaceChildren();
+    for (const artboard of design?.artboards ?? []) {
+      const board = boards.get(artboard.id);
+      const mine = rows.filter((row) => row.board === board);
+      const unknown = !!board && failed.includes(board);
+      const cut = !!board?.checks?.partial;
+      if (!board || (!mine.length && !unknown && !cut)) continue;
+      const card = el("section", "dc-group dc-check-group");
+      const heading = el("div", "dc-side-section");
+      heading.append(artboard.title);
+      if (mine.length) heading.append(el("span", "dc-count-n", String(mine.length)));
+      card.append(heading);
+      if (unknown || cut) {
+        // Said, and never counted as fine: nobody looked at this page, or at all of it.
+        const note = el("div", "dc-item dc-check-item dc-check-unknown");
+        const again = button(t("checkAgain"), null, () => checkAgain(board), "dc-btn dc-mini");
+        again.dataset.checkKey = `again:${artboard.id}`;
+        again.setAttribute("aria-label", t("checkAgainLabel", { title: artboard.title }));
+        again.disabled = board.reloading;
+        const actions = el("div", "dc-check-actions");
+        actions.append(again);
+        note.append(el("span", "dc-check-unknown-text", t(unknown ? "checkFailedNote" : "checkPartialNote")), actions);
+        card.append(note);
+      }
+      for (const row of mine) card.append(checkItem(row, !todo.has(row)));
+      checksList.append(card);
+    }
+    checksList.scrollTop = scrollTop;
+    if (focusKey) {
+      const [key, className] = focusKey.split("|");
+      const same = [...checksPane.querySelectorAll<HTMLElement>("[data-check-key]")].find((node) => node.dataset.checkKey === key && node.className === className);
+      same?.focus({ preventScroll: true });
+    }
+  }
+
+  function focusChecks(key: string): void {
+    checksPane.querySelector<HTMLElement>(`[data-check-key="${key}"]`)?.focus({ preventScroll: true });
+  }
+
+  function checkItem(row: CheckRow, added: boolean): HTMLElement {
+    const item = el("div", "dc-item dc-check-item");
+    // The sentence is the control that shows the element; the page's words in it are put in as text.
+    const hit = el("button", "dc-item-hit");
+    hit.type = "button";
+    hit.dataset.checkKey = row.key;
+    hit.setAttribute("aria-label", t("checkShow", { sentence: row.sentence }));
+    hit.append(el("span", "dc-item-text", row.sentence));
+    hit.addEventListener("click", () => showCheck(row));
+    const actions = el("div", "dc-check-actions");
+    if (added) {
+      const done = el("span", "dc-check-added");
+      done.insertAdjacentHTML("beforeend", icon("check"));
+      done.append(t("checkAdded"));
+      actions.append(done);
+    } else {
+      const add = button(t("checkAdd"), null, () => void addCheckComment(row), "dc-btn dc-mini");
+      add.dataset.checkKey = `add:${row.key}`;
+      add.setAttribute("aria-label", t("checkAddLabel", { sentence: row.sentence }));
+      add.disabled = checksAdding.has(row.key);
+      actions.append(add);
+    }
+    item.append(hit, actions);
+    return item;
+  }
+
   // ---- Events ------------------------------------------------------------------------------
 
   function boardFor(source: unknown): Board | null {
@@ -5342,6 +5664,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     switch (message.type) {
       case "loaded":
         board.pageLoaded = true;
+        pumpChecks();
         break;
       case "ready":
         // A page reports ready once. A second one is the page loading itself again, which the canvas did not ask for.
@@ -5365,6 +5688,22 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         if (tweakShown) post(board, { type: "tweak-show", name: tweakShown });
         sendPins();
         resize(board, message.height);
+        if (board.showFinding) post(board, { type: "checks-show", ...board.showFinding });
+        board.showFinding = null;
+        break;
+      case "checks":
+        // Only an answer to a question the canvas asked counts.
+        if (board.checkAsked === null) break;
+        board.checks = message.failed
+          ? { version: board.checkAsked, findings: [], failed: true }
+          : { version: board.checkAsked, findings: message.findings, ...(message.partial ? { partial: true } : {}) };
+        board.checkAsked = null;
+        if (board.checkTimer) clearTimeout(board.checkTimer);
+        board.checkTimer = null;
+        // A page that changed while it was being checked is asked again; one that is done may go off screen.
+        pumpChecks();
+        queueMounts();
+        renderChecks();
         break;
       case "size":
         resize(board, message.height);

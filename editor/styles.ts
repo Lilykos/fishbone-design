@@ -566,6 +566,26 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-toast .dc-btn[data-tip]::after { display: none; }
 .dc-muted { color: var(--dc-muted); }
 .dc-side-empty { padding: 10px; color: var(--dc-muted); }
+/* Checks tab: a status line, the add-all button, and findings grouped by artboard. */
+.dc-checks-bar { align-items: center; padding-bottom: 2px; }
+.dc-checks-status { flex: 1 1 140px; min-width: 0; font-size: 12px; line-height: 16px; color: var(--dc-muted); }
+.dc-checks-bar .dc-btn { flex: none; }
+.dc-checks-ask { margin: 8px 12px 0; }
+.dc-checks-ask[hidden] { display: none; }
+.dc-checks-sure { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 6px; font-size: 12px; line-height: 16px; color: var(--dc-fg);
+  background: color-mix(in srgb, var(--dc-accent) 8%, var(--dc-bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dc-accent) 30%, transparent); }
+.dc-checks-sure-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.dc-check-item { cursor: default; display: flex; flex-direction: column; gap: 6px; }
+.dc-check-item .dc-item-hit { cursor: pointer; font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
+.dc-check-item .dc-item-text { display: block; }
+.dc-check-actions { display: flex; align-items: center; min-height: 24px; margin-left: -8px; }
+.dc-check-actions .dc-check-added { margin-left: 8px; }
+/* .dc-mini sets its own ink, which would sit dark on the primary fill. */
+.dc-checks-sure .dc-btn.dc-mini.dc-primary { color: var(--dc-accent-fg); }
+.dc-check-added { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: color-mix(in srgb, var(--dc-success) 50%, var(--dc-fg)); }
+.dc-check-added svg { width: 13px; height: 13px; color: var(--dc-success); }
+.dc-check-group .dc-side-section { padding-right: 10px; }
+.dc-check-unknown-text { font-size: 12px; line-height: 17px; color: var(--dc-muted); }
 
 /* Orca additions */
 /* Only an icon is a 22px square. A small button with a word (Cancel, Delete, Retry, Show more) is as wide as its word:
