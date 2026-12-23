@@ -91,6 +91,18 @@ test('removing an image deletes its file; deleting the comment deletes the rest'
   assert.deepEqual(readdirSync(folder(root)), [])
 })
 
+test('deleting a comment whose comments.json was edited to list another comment\'s picture leaves that picture alone', async () => {
+  const root = makeRoot(['minimal'])
+  const owner = await addComment(root, 'minimal', 'x', ANCHOR, 1, [png])
+  const borrower = await addComment(root, 'minimal', 'y', ANCHOR, 2)
+  const file = path.join(root, 'fishbone-design/minimal/comments.json')
+  const data = JSON.parse(readFileSync(file, 'utf8'))
+  data.comments = data.comments.map((c: { id: string }) => (c.id === borrower.id ? { ...c, images: owner.images } : c))
+  writeFileSync(file, JSON.stringify(data))
+  await deleteComment(root, 'minimal', borrower.id)
+  assert.deepEqual(readdirSync(folder(root)), owner.images, 'the owner keeps its picture')
+})
+
 test('a new image never takes the name of one still there', async () => {
   const root = makeRoot(['minimal'])
   const comment = await addComment(root, 'minimal', 'x', ANCHOR, 1, [png, png])

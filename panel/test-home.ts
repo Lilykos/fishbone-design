@@ -63,6 +63,8 @@ export interface HomeState {
   stopped: boolean
   /** dc.stop: Orca would not bring the agent's workspace to the front; the name to show, or '' when unknown. */
   blocked?: string
+  /** What dc.import.commit answers, when a test wants a design to come back from an import. */
+  imported?: { slug: string; title: string; kept: string[]; droppedImages?: number }
   /** Which worker run answers dc.home and dc.ping; change it to look like a restart. */
   worker?: string
 }
@@ -135,6 +137,7 @@ export async function loadHome(WindowCtor: WindowClass, initial: Partial<HomeSta
         // A picture goes in parts and comes back as the name the worker chose.
         if (name === 'dc.image.begin') return { id: 'up-1' }
         if (name === 'dc.image.commit') return { image: '1766484000000-0123456789ab.png', bytes: 1 }
+        if (name === 'dc.import.commit' && state.imported) return state.imported
         if (name === 'dc.stop') return state.blocked === undefined ? { stopped: state.stopped } : { stopped: false, blocked: true, workspace: state.blocked || null }
         return {}
       },

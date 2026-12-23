@@ -254,3 +254,29 @@ test('a comment that is not sent keeps working with a region and a thread, with 
   assert.equal(popoverNode(c).querySelectorAll('.dc-pic-open').length, 1)
   assert.ok(popoverNode(c).querySelector('.dc-exchange'))
 })
+
+test('Undo after deleting a comment puts its pictures back with it', async () => {
+  const c = await mount(withImages())
+  fromPage(c, 'home', { type: 'pin', id: 'c-test1', viewport })
+  await c.settle(30)
+  click(popoverNode(c).querySelector('[aria-label="Delete"]')!)
+  await c.settle(30)
+  assert.equal(c.fake.called('deleteComment').length, 1)
+  click([...c.root.querySelectorAll('.dc-toast button')].find((b) => b.textContent!.trim() === 'Undo')!)
+  await c.settle(30)
+  const [, body, , images] = c.fake.called('addComment')[0]!.args as [string, string, unknown, File[]]
+  assert.equal(body, 'Make the title bigger')
+  assert.deepEqual(images.map((f) => [f.name, f.type]), [['c-test1-1.png', 'image/png'], ['c-test1-2.jpg', 'image/png']])
+  assert.ok(images.every((f) => f.size > 0), 'the bytes the worker gave are sent again')
+  assert.equal(c.$$('.dc-item').find((item) => item.textContent!.includes('Make the title bigger'))!.querySelectorAll('.dc-pic-open').length, 2)
+})
+
+test('an import that left comment images out says how many, after the usual words', async () => {
+  const c = await mount()
+  c.fake.api.pickZip = async () => new c.dom.win.Blob(['zip']) as unknown as Blob
+  c.fake.api.importDesign = async () => ({ slug: 'landing', title: 'Landing', kept: [], droppedImages: 2 })
+  click(c.byName('More'))
+  click(c.$$('.dc-popup .dc-menu-pick').find((b) => b.textContent!.trim() === 'Import design…')!)
+  await c.settle(60)
+  assert.equal(c.$('.dc-toast')!.textContent!.trim().startsWith('Imported “Landing”. 2 comment images were left out'), true, c.$('.dc-toast')!.textContent!)
+})

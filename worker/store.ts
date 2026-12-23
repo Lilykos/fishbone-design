@@ -515,10 +515,19 @@ async function changeImages(
     }
   }
   const images = [...kept, ...written.map((file) => path.basename(file))];
-  const after = async () => {
-    for (const name of gone) await rm(await inDesign(root, slug, path.join(COMMENTS_DIR, name)), { force: true });
-  };
+  const after = () => removeImages(root, slug, comment.id, gone);
   return { images, undo, after };
+}
+
+/**
+ * Removes a comment's picture files. Only names of the comment's own (<comment id>-<n>.<ext>) are touched: a comments.json
+ * edited by hand that lists another comment's picture does not take that picture away when this comment goes.
+ */
+async function removeImages(root: string, slug: string, id: string, names: Iterable<string>): Promise<void> {
+  for (const name of names) {
+    if (COMMENT_IMAGE_NAME.exec(name)?.[1] !== id) continue;
+    await rm(await inDesign(root, slug, path.join(COMMENTS_DIR, name)), { force: true });
+  }
 }
 
 export function addComment(root: string, slug: string, body: string, anchor: Anchor, now: number, images: readonly NewImage[] = []): Promise<Comment> {
@@ -628,9 +637,7 @@ export function deleteComment(root: string, slug: string, id: string): Promise<v
       file: { ...file, comments: file.comments.filter((comment) => comment.id !== id) },
       result: undefined,
       // Its pictures go with it.
-      after: async () => {
-        for (const name of found.images ?? []) await rm(await inDesign(root, slug, path.join(COMMENTS_DIR, name)), { force: true });
-      },
+      after: () => removeImages(root, slug, found.id, found.images ?? []),
     };
   });
 }

@@ -343,7 +343,8 @@ export function createComposer(deps: ComposerDeps): Composer {
       await deps.request("dc.open", { ws, slug: result.slug });
       const dropped = result.droppedImages ?? 0;
       const note = dropped ? t(dropped === 1 ? "importedImages_one" : "importedImages_other", { count: String(dropped) }) : "";
-      say((result.kept?.length ? t("designImportedKept", { title: result.title, files: result.kept.join(", ") }) : t("designImported", { title: result.title })) + note);
+      const said = result.kept?.length ? t("designImportedKept", { title: result.title, files: result.kept.join(", ") }) : t("designImported", { title: result.title });
+      say(note ? `${said}${said.endsWith(".") ? "" : "."} ${note}` : said);
       await deps.imported();
     } catch (error) {
       message.textContent = describeFailure(error);

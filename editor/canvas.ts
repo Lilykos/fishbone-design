@@ -2258,6 +2258,16 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     return found;
   }
 
+  /** A comment's picture, read as a data: URL, as a file again: what Undo of a delete sends back to the worker. */
+  function dataUrlFile(url: string, name: string): File | null {
+    const found = /^data:([^;,]+);base64,(.*)$/.exec(url);
+    if (!found) return null;
+    const binary = atob(found[2]!);
+    const bytes = new Uint8Array(binary.length);
+    for (let at = 0; at < binary.length; at++) bytes[at] = binary.charCodeAt(at);
+    return new win!.File([bytes], name, { type: found[1]! });
+  }
+
   let lightbox: HTMLDivElement | null = null;
   let releaseLightbox = () => {};
 
@@ -2618,7 +2628,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
           button(t("delete"), "trash", () => {
             if (!slug) return;
             const deleted = slug;
-            api.deleteComment(deleted, comment.id).then(() => {
+            // The worker removes a deleted comment's pictures, so they are read first (the thumbnails usually have them
+            // already) and held for Undo, which sends them again with the comment it puts back.
+            const held = Promise.all((comment.images ?? []).map((name) => commentImageSrc(deleted, name).then((url) => dataUrlFile(url, name), () => null)));
+            held.then(() => api.deleteComment(deleted, comment.id)).then(() => {
               if (slug !== deleted) return;
               comments = comments.filter((candidate) => candidate.id !== comment.id);
               closePopover();
@@ -2628,7 +2641,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
                 run: () => {
                   if (slug !== deleted) return;
                   // The API takes a status but not a resolution note: a resolved comment comes back resolved, without its note.
-                  api.addComment(deleted, comment.body, comment.anchor).then(async (back) => {
+                  held.then((files) => api.addComment(deleted, comment.body, comment.anchor, files.filter((file): file is File => file !== null))).then(async (back) => {
                     if (comment.status !== "pending") back = await api.updateComment(deleted, back.id, { status: comment.status });
                     if (slug !== deleted) return;
                     comments = [...comments, back];
@@ -4468,7 +4481,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     try {
       const { slug: imported, title, kept, droppedImages = 0 } = await api.importDesign(await fileToBase64(file));
       const note = droppedImages ? t(droppedImages === 1 ? "importedImages_one" : "importedImages_other", { count: String(droppedImages) }) : "";
-      toast((kept.length ? t("designImportedKept", { title, files: kept.join(", ") }) : t("designImported", { title })) + note);
+      const said = kept.length ? t("designImportedKept", { title, files: kept.join(", ") }) : t("designImported", { title });
+      // The note is a sentence of its own: "Imported “X”" has no full stop of its own, the kept-files line has.
+      toast(note ? `${said}${said.endsWith(".") ? "" : "."} ${note}` : said);
       await loadList();
       hideEmpty();
       await selectDesign(imported);
