@@ -223,6 +223,7 @@ test('T13: Restore these pages in the bar asks the same question, and a restore 
   ;(c.byName(t('lookRestore'))).click()
   await c.settle()
   assert.equal(bar(c).querySelector('.dc-snap-ask')!.textContent, t('restoreAsk', { n: '1' }))
+  assert.equal(c.$$('.dc-snap-ask').length, 1, 'asked once, in the bar, not again in the round')
   assert.equal(c.fake.called('restoreSnapshot').length, 0)
   ;(bar(c).querySelector('[data-testid="design-canvas-restore-confirm"]') as HTMLButtonElement).click()
   await c.settle(40)

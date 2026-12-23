@@ -6,7 +6,7 @@ import path from 'node:path'
 import { makeRoot, workspaces } from '../tests/helpers.ts'
 import * as main from './index.ts'
 import { listSnapshots, restoreSnapshot, SNAPSHOT_KEEP, SNAPSHOT_MAX_BYTES, snapshotBefore, snapshotPage, snapshotView, takeSnapshot } from './snapshots.ts'
-import { designUpdatedAt, designVersion, exportDesign, importDesign, initCanvas } from './store.ts'
+import { designUpdatedAt, designVersion, exportDesign, exportDesignHtml, importDesign, initCanvas, viewArtboard } from './store.ts'
 import { listFacts, forgetFacts } from './facts.ts'
 import { closeAll, watchRoot } from './watch.ts'
 import { resetWorkspaceCache } from './workspace.ts'
@@ -345,4 +345,27 @@ test('after a restore the listing reads the restored design, not what it kept (T
   assert.equal((await listFacts(root, ['minimal']))[0]!.summary.title, 'Old title')
   assert.equal((await worker.request('dc.list', { ws: 'w1' })).designs[0]!.title, 'Old title')
   await worker.deactivate()
+})
+
+test('a page that has not changed since the snapshot has the same source as the live page, so the look does not mark it (T13 review)', async () => {
+  const root = makeRoot(['minimal'])
+  writeFileSync(design(root, 'a.html'), '<h1 data-dc-id="t">Same</h1>')
+  const kept = (await takeSnapshot(root, 'minimal', 'comments', 'Before 1 comment', T0)) as { id: string }
+  const live = await viewArtboard(root, 'minimal', 'a')
+  assert.equal((await snapshotView(root, 'minimal', kept.id)).artboards[0]!.source, live.source)
+  assert.equal((await snapshotPage(root, 'minimal', kept.id, 'a')).source, live.source)
+  writeFileSync(design(root, 'a.html'), '<h1 data-dc-id="t">Changed</h1>')
+  assert.notEqual((await snapshotView(root, 'minimal', kept.id)).artboards[0]!.source, (await viewArtboard(root, 'minimal', 'a')).source)
+})
+
+test('the HTML export reads nothing from .snapshots, even for a page that links into it (T13 review)', async () => {
+  const root = makeRoot(['minimal'])
+  writeFileSync(design(root, 'a.html'), '<h1 data-dc-id="t">Kept then</h1>')
+  const kept = (await takeSnapshot(root, 'minimal', 'comments', 'Before 1 comment', T0)) as { id: string }
+  writeFileSync(design(root, '.snapshots', kept.id, 'old.css'), 'h1 { color: SNAPSHOT_SECRET }')
+  writeFileSync(design(root, 'a.html'), `<link rel="stylesheet" href=".snapshots/${kept.id}/old.css"><h1 data-dc-id="t">Now</h1>`)
+  const { html } = await exportDesignHtml(root, 'minimal')
+  assert.ok(html.includes('Now'))
+  assert.ok(!html.includes('SNAPSHOT_SECRET'))
+  assert.ok(!html.includes('Kept then'))
 })

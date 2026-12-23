@@ -71,7 +71,7 @@ const revising = scene.includes("revising");
 // "snaprounds": History offers See before and Restore on round 1; "seebefore" opens the read-only look at the pages before it
 // (the pricing page was different then and the mobile page is gone), "restoreask" asks the Restore question in the round and
 // "lookrestoreask" asks it in the look's bar.
-const snaps = /snaprounds|seebefore|restoreask/.test(scene);
+const snaps = /snaprounds|seebefore|restoreask|restoredrow/.test(scene);
 const oldPricing = pricing.replace("Choose your ritual", "Pick a plan");
 const beforeView = {
   id: "20260101-120000-000", at: at(34), label: "Before 1 comment",
@@ -98,7 +98,8 @@ const fake = makeFake({
       ? [{ n: 1, sentAt: at(34), request: null, comments: [sent] }, { n: 2, sentAt: at(5), request: null, comments: [inflight] }]
       : [{ n: 1, sentAt: at(34), request: snaps ? "r1.md" : null, comments: [sent] }],
   },
-  ...(snaps ? { snapshots: [{ id: "20260101-120000-000", at: at(34), kind: "comments", label: "Before 1 comment", requests: ["r1.md"], pages: 4 }], before: beforeView } : {}),
+  // "restoredrow": a restore was made since, so the pages it replaced have their own History row.
+  ...(snaps ? { snapshots: [...(scene.includes("restoredrow") ? [{ id: "20260101-123000-000", at: at(4), kind: "restore", label: "Before restoring", requests: [], pages: 4 }] : []), { id: "20260101-120000-000", at: at(34), kind: "comments", label: "Before 1 comment", requests: ["r1.md"], pages: 4 }], before: beforeView } : {}),
   openedState: { unsent: 0, resolved: 0, changedArtboards: scene.includes("changed") ? ["home", "mobile"] : [], isNew: false },
 });
 

@@ -4336,7 +4336,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     row.setAttribute("role", "group");
     row.setAttribute("aria-label", words.title);
     row.addEventListener("click", (event) => event.stopPropagation());
-    if (restoreAsk === info.id) {
+    // While these pages are on the canvas the question is asked in the bar across the top, once.
+    if (restoreAsk === info.id && looking?.id !== info.id) {
       row.classList.add("dc-asking");
       row.append(...restoreQuestion(n, info));
       return row;

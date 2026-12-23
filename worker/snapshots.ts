@@ -371,8 +371,9 @@ export function restoreSnapshot(
         const info = await lstat(target).catch(() => null);
         const replacing = files.has(name);
         if (info) {
-          // A hard link keeps the original in place until the new file replaces it in one rename; a link or anything else moves aside.
-          if (replacing && info.isFile()) await link(target, old);
+          // A hard link keeps the original in place until the new file replaces it in one rename; a link or anything else moves aside,
+          // as does a file on a disk that has no hard links (FAT, exFAT): put back from there if what follows fails.
+          if (replacing && info.isFile()) await link(target, old).catch(() => rename(target, old));
           else await rename(target, old);
         }
         done.push({ name, hadOld: info !== null });
