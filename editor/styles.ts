@@ -428,6 +428,7 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-side-head .dc-tab { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 8px; border: 0; border-radius: 0; background: transparent; cursor: pointer;
   font-size: 13px; font-weight: 500; color: var(--dc-muted); white-space: nowrap; }
 .dc-side-head .dc-tab:hover { color: var(--dc-fg); }
+.dc-side-head .dc-tab:disabled, .dc-side-head .dc-tab:disabled:hover { opacity: .45; cursor: default; color: var(--dc-muted); }
 .dc-side-head .dc-tab.dc-on { color: var(--dc-fg); font-weight: 600; box-shadow: inset 0 -2px 0 var(--dc-accent); background: transparent; }
 .dc-tab-n { font-size: 10px; line-height: 14px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .dc-tab-n:empty { display: none; }
