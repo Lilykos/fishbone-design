@@ -111,6 +111,11 @@ test('T13: See before shows the bar, marks the pages that differ, and turns off 
   assert.equal((c.$('[data-tool="comment"]') as HTMLButtonElement).disabled, true)
   assert.equal(c.$('[data-testid="design-canvas-send"]')!.closest('[inert]') !== null, true)
   assert.equal(c.$('[data-testid="design-canvas-tweaks"]')!.hasAttribute('inert'), true)
+  // The Checks tab reads the pages as they are now and adds comments to them: it is off too, and comes back after.
+  const checksTab = [...c.$$('.dc-tab')].find((n) => n.textContent!.startsWith(t('checks'))) as HTMLButtonElement
+  assert.equal(checksTab.disabled, true)
+  checksTab.click()
+  assert.notEqual(checksTab.getAttribute('aria-selected'), 'true')
   assert.equal((c.$('[data-testid="design-canvas-send"]') as HTMLButtonElement).disabled, true)
   // The comments in the thread cannot be changed; History's own buttons stay live.
   assert.ok(c.$$('.dc-item').every((n) => n.hasAttribute('inert')))
@@ -141,6 +146,7 @@ test('T13: Back to now, Escape and switching design leave the look, and the page
   assert.equal(bar(c).hidden, true)
   assert.equal(c.root.classList.contains('dc-looking'), false)
   assert.equal((c.$('[data-tool="move"]') as HTMLButtonElement).disabled, false)
+  assert.equal(([...c.$$('.dc-tab')].find((n) => n.textContent!.startsWith(t('checks'))) as HTMLButtonElement).disabled, false, 'the Checks tab is back')
   assert.deepEqual(c.$$('.dc-board').map((b) => b.dataset.board).sort(), ['home', 'pricing'])
   assert.equal(c.$$('.dc-board.dc-differs').length, 0)
   assert.ok(c.$$('.dc-board-label .dc-changed').every((n) => n.hidden || n.textContent === t('changedTag')))

@@ -2253,6 +2253,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const frozen = !!looking;
     sideFoot.toggleAttribute("inert", frozen);
     tweaksPane.toggleAttribute("inert", frozen);
+    // The checks read the pages as they are now and add comments to them; the look shows other pages.
+    checksPane.toggleAttribute("inert", frozen);
+    checksTab.disabled = frozen;
     for (const item of sideList.querySelectorAll(".dc-item")) item.toggleAttribute("inert", frozen);
     const open = comments.filter(isOpen).length;
     const items = open + declaredTweaks().length;
@@ -3041,6 +3044,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   function setSide(tab: SideTab | null): void {
+    if (tab === "checks" && looking) return;
     // Leaving the Comments list counts as having looked at the new resolutions.
     if (sideOpen() && sideTab === "comments" && tab !== "comments" && unseen.size > 0) {
       unseen.clear();
@@ -5769,7 +5773,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** The pages are asked only while the tab is open. */
   function checksOpen(): boolean {
-    return sideOpen() && sideTab === "checks" && !!design?.manifest;
+    return sideOpen() && sideTab === "checks" && !!design?.manifest && !looking;
   }
 
   /** The page has no findings for its current version yet (a page that never loaded, or never answered, is given up on). */
@@ -5853,6 +5857,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   async function addCheckComment(row: CheckRow): Promise<boolean> {
     const owner = slug;
+    // A finding is about a page as it is now; the look at earlier pages adds nothing.
+    if (looking) return true;
     if (!owner || checksAdding.has(row.key) || checkComment(row.board, row.finding)) return true;
     checksAdding.add(row.key);
     renderChecks();
