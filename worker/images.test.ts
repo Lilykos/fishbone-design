@@ -190,12 +190,31 @@ test('Create with only a screenshot: the request names its path, says to look fi
   await worker.deactivate()
 })
 
-test('a start that fails removes the image it had been given', async () => {
+test('a start that fails keeps the image for another try, and the frame removes it when the person gives up', async () => {
   const root = makeBareRoot()
-  const { worker } = await boot(root, { 'agents.list': { agents: [] }, 'agent.launch': () => { throw new Error('no agent') } })
+  let tries = 0
+  let launched = false
+  const { worker } = await boot(root, {
+    'agents.list': () => ({ agents: launched ? [row] : [] }),
+    'agent.launch': () => {
+      if (++tries === 1) throw new Error('no agent')
+      launched = true
+      return { terminalId: 'new-t' }
+    },
+    'workspace.readContext': { workspaceId: 'w1', branch: 'main', displayName: 'x', terminals: [{ id: 'new-t' }] },
+    'terminal.sendText': { accepted: true },
+  })
   const { image } = await upload(worker, PNG)
   await assert.rejects(worker.request('dc.start', { ws: 'w1', brief: 'A page', image, agent: 'claude' }))
-  assert.equal(existsSync(path.join(root, 'fishbone-design/.briefs', image)), false)
+  assert.ok(existsSync(path.join(root, 'fishbone-design/.briefs', image)), 'the send sheet can try again with the same picture')
+  // The second try from the same sheet goes out with the picture it names.
+  const out = await worker.request('dc.start', { ws: 'w1', brief: 'A page', image, agent: 'claude' })
+  assert.ok(!out.cancelled)
+  assert.ok(existsSync(path.join(root, 'fishbone-design/.briefs', image)))
+  // A failed start the person gives up on: the frame asks, and an image no request used is removed.
+  const left = await upload(worker, PNG)
+  await worker.request('dc.image.discard', { ws: 'w1', image: left.image })
+  assert.equal(existsSync(path.join(root, 'fishbone-design/.briefs', left.image)), false)
   await worker.deactivate()
 })
 
@@ -230,7 +249,7 @@ test('an address goes into the request with what the agent should do when it can
   await worker.deactivate()
 })
 
-test('dc.send with a new design\'s image keeps it once the request is delivered, and removes it when nothing went out', async () => {
+test('dc.send with a new design\'s image keeps it once the request is delivered, and keeps it for another try when nothing went out', async () => {
   const root = makeBareRoot()
   const sent = await boot(root, { 'agents.list': { agents: [row] }, 'workspace.readContext': { workspaceId: 'w1', branch: 'main', displayName: 'x', terminals: [{ id: 'new-t' }] }, 'terminal.sendText': { accepted: true } })
   const kept = await upload(sent.worker, PNG)
@@ -241,6 +260,8 @@ test('dc.send with a new design\'s image keeps it once the request is delivered,
   const none = await boot(root, { 'agents.list': { agents: [] } })
   const gone = await upload(none.worker, PNG)
   await assert.rejects(none.worker.request('dc.send', { ws: 'w1', kind: 'new', text: 'x', image: gone.image }))
+  assert.ok(existsSync(path.join(root, 'fishbone-design/.briefs', gone.image)), 'the sheet stays open for another try')
+  await none.worker.request('dc.image.discard', { ws: 'w1', image: gone.image })
   assert.equal(existsSync(path.join(root, 'fishbone-design/.briefs', gone.image)), false)
   await none.worker.deactivate()
 })

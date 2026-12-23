@@ -353,15 +353,11 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
     }),
     async ({ ws: workspaceId, slug, kind, text, terminalId, image }, root) => {
       if (image) await requireImage(root, image);
-      try {
-        const sent = await agents.send(host, { workspaceId, root, cwd: (await resolveWorkspace(host, workspaceId)).cwd, slug: slug ?? null, kind, text, terminalId }, deps.now());
-        if (image) await claimImage(root, image);
-        return sent;
-      } catch (error) {
-        // Nothing went out, so the picture is not wanted by anyone.
-        if (image) await discardImage(root, image).catch(() => {});
-        throw error;
-      }
+      // A send that fails keeps the picture: the send sheet stays open for another try with the same request. The frame
+      // removes it when the person gives up (dc.image.discard), and one nobody removed is swept after a day.
+      const sent = await agents.send(host, { workspaceId, root, cwd: (await resolveWorkspace(host, workspaceId)).cwd, slug: slug ?? null, kind, text, terminalId }, deps.now());
+      if (image) await claimImage(root, image);
+      return sent;
     },
   );
 
@@ -385,17 +381,12 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
       .refine((input) => input.brief !== "" || input.image !== undefined || input.url !== undefined, { message: "brief: Say what the design should be, or add a screenshot or an address", path: ["brief"] }),
     async ({ ws: workspaceId, brief, kind, image, url, ...choice }, root, signal) => {
       if (image) await requireImage(root, image);
-      let result;
-      try {
-        result = await agents.start(
-          host,
-          { ...choice, workspaceId, root, cwd: (await resolveWorkspace(host, workspaceId)).cwd, text: newDesignPrompt(brief, kind, { image, url }), signal, cli: deps.cli },
-          deps.now(),
-        );
-      } catch (error) {
-        if (image) await discardImage(root, image).catch(() => {});
-        throw error;
-      }
+      // A start that fails keeps the picture for another try from the send sheet, as dc.send does.
+      const result = await agents.start(
+        host,
+        { ...choice, workspaceId, root, cwd: (await resolveWorkspace(host, workspaceId)).cwd, text: newDesignPrompt(brief, kind, { image, url }), signal, cli: deps.cli },
+        deps.now(),
+      );
       if (image) await (result.cancelled ? discardImage(root, image) : claimImage(root, image)).catch(() => {});
       return result;
     },
