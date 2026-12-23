@@ -9,6 +9,7 @@ import {
   CANVAS_FILE,
   CLI_FILE,
   canvasFileSchema,
+  caseClash,
   COMMENTS_FILE,
   type Anchor,
   type Artboard,
@@ -841,6 +842,16 @@ export async function importDesign(root: string, zip: Buffer, cli?: string): Pro
   const parsed = entries.map((entry) => ({ entry, segments: safeSegments(entry.name) }));
   const unsafe = parsed.find((item) => item.segments === null);
   if (unsafe) throw new Error(`That zip has a file outside its own folder: ${unsafe.entry.name}`);
+  // Two paths that differ only by case are one file on macOS and Windows, so one would silently overwrite the other. Every
+  // path counts, folders too (Assets/x.png and assets/y.png share a folder), and nothing is written before this is settled.
+  const paths = new Set<string>();
+  for (const item of parsed) item.segments!.forEach((_, at) => paths.add(item.segments!.slice(0, at + 1).join("/")));
+  const clash = caseClash([...paths]);
+  if (clash) {
+    const isFile = (name: string) => parsed.some((item) => item.segments!.join("/") === name);
+    const kind = isFile(clash[0]) && isFile(clash[1]) ? "files" : "folders";
+    throw new Error(`That zip has two ${kind} whose names differ only by capital letters: ${clash[0]} and ${clash[1]}. They would be one on macOS and Windows. Rename one and zip it again.`);
+  }
   // The design is the folder with the shallowest design.json; anything above it is a wrapper.
   const manifests = parsed.filter((item) => item.segments!.at(-1) === MANIFEST_FILE && item.segments!.length >= 2);
   if (manifests.length === 0) throw new Error("That zip has no design in it. It needs a folder with a design.json.");
