@@ -60,6 +60,44 @@ test('import refuses an entry that leaves the folder', async () => {
   await assert.rejects(importDesign(to, zip))
 })
 
+/** A zip of the minimal design plus the extra entries. */
+function zipWith(...extra: string[]): Buffer {
+  return writeZip([
+    { name: 'x/design.json', data: Buffer.from(readFileSync('tests/fixtures/minimal/design.json')), mtime: Date.now() },
+    { name: 'x/a.html', data: Buffer.from('<p data-dc-id="p">a</p>'), mtime: Date.now() },
+    ...extra.map((name) => ({ name, data: Buffer.from('x'), mtime: Date.now() }))
+  ])
+}
+
+test('#92: import refuses two files whose names differ only by case, names them, and writes nothing', async () => {
+  const to = makeRoot([])
+  const before = snapshot(to)
+  for (const [one, two] of [['x/b.html', 'x/B.html'], ['assets/Logo.png', 'assets/logo.png']]) {
+    await assert.rejects(importDesign(to, zipWith(one!, two!)), (error: any) => error.message.includes(one!) && error.message.includes(two!) && /capital letters/.test(error.message))
+  }
+  assert.deepEqual(snapshot(to), before, 'nothing was written')
+})
+
+test('#92: import refuses two folders whose names differ only by case, and names the folders', async () => {
+  const to = makeRoot([])
+  const before = snapshot(to)
+  await assert.rejects(importDesign(to, zipWith('Assets/x.png', 'assets/y.png')), (error: any) => error.message.includes('Assets') && error.message.includes('assets') && error.message.includes('folders'))
+  assert.deepEqual(snapshot(to), before, 'nothing was written')
+})
+
+test('#92: import refuses a file and a folder whose names differ only by case, and says which is which', async () => {
+  const to = makeRoot([])
+  const before = snapshot(to)
+  await assert.rejects(importDesign(to, zipWith('x/notes', 'x/Notes/a.txt')), /a file and a folder whose names differ only by capital letters: x\/notes and x\/Notes/)
+  assert.deepEqual(snapshot(to), before, 'nothing was written')
+})
+
+test('#92: an ordinary archive, with similar names that are not a case pair, still imports', async () => {
+  const to = makeRoot([])
+  const result = await importDesign(to, zipWith('assets/logo.png', 'assets/logo2.png', 'other/Logo.png'))
+  assert.equal(result.slug, 'x')
+})
+
 /** Every file under dir with its bytes, so a test can show a folder was left byte-for-byte alone. */
 function snapshot(dir: string): Record<string, string> {
   const out: Record<string, string> = {}
@@ -121,15 +159,15 @@ test('import refuses a shared file a page uses when it sits in a design folder o
   assert.ok(!existsSync(path.join(to, 'fishbone-design/systems')))
 })
 
-test('import leaves out shared files under the imported design\'s own name in another case (T03)', async () => {
+test('a shared folder named like the imported design in another case is refused now, not left out (T03, #92)', async () => {
   const to = makeRoot([])
+  const before = snapshot(to)
   const design = Buffer.from(readFileSync('tests/fixtures/minimal/design.json'))
   const zip = writeZip([
     { name: 'evil/design.json', data: design, mtime: Date.now() },
     { name: 'evil/a.html', data: Buffer.from('<!doctype html><link rel="stylesheet" href="../Evil/x.css">'), mtime: Date.now() },
     { name: 'Evil/x.css', data: Buffer.from('p{}'), mtime: Date.now() }
   ])
-  const result = await importDesign(to, zip)
-  assert.equal(result.slug, 'evil')
-  assert.deepEqual(readdirSync(path.join(to, 'fishbone-design')).filter((name) => !name.startsWith('.') && !name.endsWith('.md') && !name.endsWith('.json')).sort(), ['evil'])
+  await assert.rejects(importDesign(to, zip), /evil and Evil|Evil and evil/)
+  assert.deepEqual(snapshot(to), before)
 })

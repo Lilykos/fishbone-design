@@ -36,8 +36,11 @@ export function fitPreview(board: Pick<DrawingBoard, "width" | "height">): { sca
 const PAGES_CAP = 60;
 const pages = new PageCache<string>({ maxEntries: PAGES_CAP, maxChars: MAX_PAGE_CHARS, sizeOf: (html) => html.length });
 
-function pageOf(ws: string, slug: string, artboardId: string, updatedAt: number): Promise<string | null> {
-  return pages.get(`${ws}|${slug}|${artboardId}|${updatedAt}`, () =>
+/** What a preview is keyed by: the page's own version, or the design's time when an older worker sends none. */
+const stampOf = (board: Pick<DrawingBoard, "version">, updatedAt: number): string => board.version ?? String(updatedAt);
+
+function pageOf(ws: string, slug: string, artboardId: string, stamp: string): Promise<string | null> {
+  return pages.get(`${ws}|${slug}|${artboardId}|${stamp}`, () =>
     readChunks((offset, transfer) => request("dc.artboard", { ws, slug, artboardId, offset, ...(transfer ? { transfer } : {}) })).then(({ text, last }) => (last.error || !text ? null : text)),
   );
 }
@@ -60,7 +63,8 @@ export function previewSlot(board: Pick<DrawingBoard, "width" | "height">): HTML
  * kept: when the artboard is written again, the same frame gets the new page, so the preview doesn't blink.
  */
 export function setPreview(slot: HTMLElement, ws: string, slug: string, updatedAt: number, board: DrawingBoard): void {
-  const key = `${ws}|${slug}|${board.id}|${updatedAt}`;
+  const stamp = stampOf(board, updatedAt);
+  const key = `${ws}|${slug}|${board.id}|${stamp}`;
   if (slot.dataset.key === key) return;
   slot.dataset.key = key;
   if (board.state !== "done") {
@@ -68,7 +72,7 @@ export function setPreview(slot: HTMLElement, ws: string, slug: string, updatedA
     slot.classList.add("empty");
     return;
   }
-  pageOf(ws, slug, board.id, updatedAt)
+  pageOf(ws, slug, board.id, stamp)
     .then((html) => {
       // Gone, or changed again while it loaded: the newer request paints instead.
       if (html === null || !slot.isConnected || slot.dataset.key !== key) return;
