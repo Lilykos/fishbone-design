@@ -2,7 +2,7 @@ import { assert, test } from 'orca/testing'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { makeBareRoot, makeRoot } from '../tests/helpers.ts'
-import { addComment, ConflictError, deleteComment, editText, initCanvas, moveElement, readComments, rememberDesignAgent, trashDesign, viewArtboard } from './store.ts'
+import { addComment, ConflictError, deleteComment, reopenComment, resolveComments, markSent, editText, initCanvas, moveElement, readComments, rememberDesignAgent, trashDesign, viewArtboard } from './store.ts'
 import { CLI_ASSET } from './cli-asset.ts'
 import { splitDeclarations } from './html-patch.ts'
 
@@ -138,3 +138,61 @@ for (const style of ['font-family: &quot;Inter&quot;, sans-serif; color: red', '
     assert.equal(readFileSync(page(root), 'utf8'), html.replace(`style="${style}"`, `style="${style}; translate: 10px 0px; width: 200px; height: 120px"`))
   })
 }
+
+test('T07: reopening a resolved comment sends it back as not sent, keeps its number and anchor, and moves the history into the thread', async () => {
+  const root = makeRoot(['minimal'])
+  const added = await addComment(root, 'minimal', 'Bigger', anchor, 1)
+  await markSent(root, 'minimal', [added.id], 2)
+  await resolveComments(root, 'minimal', [{ comment: added.id, note: 'Made it 20px' }], 3)
+  const reopened = await reopenComment(root, 'minimal', added.id, 'Still too small', 4)
+  assert.equal(reopened.status, 'pending')
+  assert.equal(reopened.number, added.number)
+  assert.deepEqual(reopened.anchor, anchor)
+  assert.deepEqual(reopened.thread, [{ by: 'agent', text: 'Made it 20px', at: 3 }, { by: 'you', text: 'Still too small', at: 4 }])
+  for (const gone of ['resolution', 'resolvedAt', 'sentAt'] as const) assert.equal(gone in reopened, false, gone)
+  assert.deepEqual((await readComments(root, 'minimal')).comments[0], reopened, 'and it is what the file holds')
+})
+
+test('T07: reopening without a reply adds only the agent’s note, and a second resolution keeps the earlier exchange', async () => {
+  const root = makeRoot(['minimal'])
+  const added = await addComment(root, 'minimal', 'Bigger', anchor, 1)
+  await resolveComments(root, 'minimal', [{ comment: added.id, note: 'First try' }], 2)
+  assert.deepEqual((await reopenComment(root, 'minimal', added.id, undefined, 3)).thread, [{ by: 'agent', text: 'First try', at: 2 }])
+  await resolveComments(root, 'minimal', [{ comment: added.id, note: 'Second try' }], 4)
+  const [again] = (await readComments(root, 'minimal')).comments
+  assert.equal(again!.resolution, 'Second try', 'the new note is the resolution')
+  assert.deepEqual(again!.thread, [{ by: 'agent', text: 'First try', at: 2 }], 'the earlier exchange stays')
+  const third = await reopenComment(root, 'minimal', added.id, 'Closer', 5)
+  assert.deepEqual(third.thread!.map((entry) => `${entry.by}: ${entry.text}`), ['agent: First try', 'agent: Second try', 'you: Closer'], 'oldest first')
+})
+
+test('T07: a thread keeps the newest 20 entries', async () => {
+  const root = makeRoot(['minimal'])
+  const added = await addComment(root, 'minimal', 'Bigger', anchor, 1)
+  let last = added
+  for (let round = 1; round <= 14; round++) {
+    await resolveComments(root, 'minimal', [{ comment: added.id, note: `note ${round}` }], round * 10)
+    last = await reopenComment(root, 'minimal', added.id, `reply ${round}`, round * 10 + 1)
+  }
+  assert.equal(last.thread!.length, 20)
+  assert.deepEqual([last.thread![0]!.text, last.thread![19]!.text], ['note 5', 'reply 14'], 'the oldest were dropped')
+})
+
+test('T07: a comment that is not resolved cannot be reopened, and one that is gone says so', async () => {
+  const root = makeRoot(['minimal'])
+  const added = await addComment(root, 'minimal', 'Bigger', anchor, 1)
+  await assert.rejects(reopenComment(root, 'minimal', added.id, 'x', 2), /resolved/)
+  await markSent(root, 'minimal', [added.id], 2)
+  await assert.rejects(reopenComment(root, 'minimal', added.id, undefined, 3), /resolved/)
+  await assert.rejects(reopenComment(root, 'minimal', 'c-nope0000', undefined, 3), /no longer exists/)
+  assert.equal((await readComments(root, 'minimal')).comments[0]!.thread, undefined)
+})
+
+test('T07: a comments.json from 1.0.0 (no thread) is read, and a resolved comment with no note reopens with an empty thread', async () => {
+  const root = makeRoot(['minimal'])
+  const added = await addComment(root, 'minimal', 'Bigger', anchor, 1)
+  await resolveComments(root, 'minimal', [{ comment: added.id, note: '' }], 2)
+  const reopened = await reopenComment(root, 'minimal', added.id, undefined, 3)
+  assert.equal(reopened.status, 'pending')
+  assert.equal('thread' in reopened, false)
+})

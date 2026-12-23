@@ -68,6 +68,8 @@ declare module "orca" {
       input: DesignInput & { id: string; body?: string; status?: CommentStatus };
       output: { comment: Comment };
     };
+    /** A resolved comment goes back to not sent, with an optional reply to the agent's note. */
+    "dc.comment.reopen": { input: DesignInput & { id: string; reply?: string }; output: { comment: Comment } };
     "dc.comment.delete": { input: DesignInput & { id: string }; output: Record<string, never> };
     "dc.comment.markSent": { input: DesignInput & { ids: string[] }; output: Record<string, never> };
     "dc.moveElement": {

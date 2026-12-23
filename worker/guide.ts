@@ -120,6 +120,9 @@ Each one drives a CSS custom property that the pages read. Declare them in desig
 Comments arrive as a message listing each comment's number, artboard, the element it points at
 (its data-dc-id or CSS path, and a text excerpt) and what the user wants. Make the change, then
 mark the comments resolved with \`${CLI} resolve\`, with one line per comment on what you changed
-for it. Don't edit comments.json by hand.
+for it. A comment marked "Area" is on a box the user drew, which may hold several elements or none: it gives the
+box's left, top, width and height in px from the page's top-left, and the element under the box's centre. Change what
+is inside that box. A comment that lists an "Earlier exchange" was reopened by the user after you resolved it: the lines are
+what you said and what they answered, oldest first, so fix what is still wrong rather than starting over. Don't edit comments.json by hand.
 `;
 }

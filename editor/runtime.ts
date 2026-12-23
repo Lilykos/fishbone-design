@@ -35,6 +35,11 @@ export const RUNTIME_SOURCE = String.raw`(function () {
   var layer = null;
   var hoverBox = null;
   var pickBox = null;
+  // Comment mode: a press that may become a dragged box, and the box a pick came with (page px)
+  var areaDrag = null;
+  var pickRegion = null;
+  // The click that ends a drag, or follows an Escape that cancelled one, picks nothing
+  var clickSuppressed = false;
   var grid = null;
   var selBox = null;
   var selChip = null;
@@ -433,10 +438,19 @@ export const RUNTIME_SOURCE = String.raw`(function () {
   /** The picked element's children the person stepped up from, so ↓ can go back down. */
   var pickTrail = [];
 
-  function postPick(el) {
+  function postPick(el, region) {
     picked = el;
+    pickRegion = region || null;
     schedule();
-    post({ type: "pick", picked: describe(el), viewport: viewRect(el), crumbs: crumbsOf(el) });
+    var info = describe(el);
+    if (region) {
+      info.region = region;
+      // The popover opens beside the box the person drew, not beside the element under its centre
+      var view = { x: region.x - window.scrollX, y: region.y - window.scrollY, width: region.width, height: region.height };
+      post({ type: "pick", picked: info, viewport: view, crumbs: crumbsOf(el) });
+      return;
+    }
+    post({ type: "pick", picked: info, viewport: viewRect(el), crumbs: crumbsOf(el) });
   }
 
   function describe(el) {
@@ -751,6 +765,11 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     }
     var list = pins.slice().sort(function (a, b) { return a.number - b.number; });
     var spots = list.map(function (pin) {
+      // An area comment's pin sits on its box's top-left corner, wherever the page's elements are
+      if (pin.region) {
+        var half = 10 * scale;
+        return { x: Math.min(Math.max(pin.region.x, half), Math.max(maxX - half, half)), y: Math.max(pin.region.y, half) };
+      }
       var el = find(pin);
       return pinPosition(el ? pageRect(el) : pin.rect, maxX, scale);
     });
@@ -836,10 +855,19 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     // Under 50% zoom an 8px grid turns to moire
     grid.style.display = guides ? "block" : "none";
     if (guides) drawGrid();
-    var hovering = (mode === "comment" || mode === "move") && hovered && hovered.isConnected && hovered !== selected && !drag && !editing;
+    var areaOn = !!(areaDrag && areaDrag.on);
+    var hovering = (mode === "comment" || mode === "move") && hovered && hovered.isConnected && hovered !== selected && !drag && !editing && !areaOn;
     hoverBox.className = "box hover" + (mode === "move" ? " move" : "");
     place(hoverBox, hovering ? pageRect(hovered) : null, 1.5);
-    place(pickBox, picked && picked.isConnected ? pageRect(picked) : null, 2);
+    // The box being dragged, then the box of the area picked, then the picked element, then the selected comment's area
+    var outline = null;
+    if (areaOn) outline = areaDrag.rect;
+    else if (picked && pickRegion) outline = pickRegion;
+    else if (picked && picked.isConnected) outline = pageRect(picked);
+    else if (mode !== "preview" && selectedId) {
+      for (var p = 0; p < pins.length; p++) if (pins[p].id === selectedId && pins[p].region) outline = pins[p].region;
+    }
+    place(pickBox, outline, 2);
     var boxed = editing ? editing.span : mode === "move" && selected && selected.isConnected ? selected : null;
     var selRect = boxed ? pageRect(boxed) : null;
     var maxX = document.documentElement.clientWidth || window.innerWidth;
@@ -932,6 +960,7 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     if (data.type === "mode") {
       mode = ["move", "hand", "comment", "preview"].indexOf(data.mode) >= 0 ? data.mode : "preview";
       hovered = null;
+      areaDrag = null;
       if (mode !== "move") { selected = null; drag = null; endEdit(true); }
       showToolCursor();
     } else if (data.type === "set-style") {
@@ -960,7 +989,7 @@ export const RUNTIME_SOURCE = String.raw`(function () {
       wholeBoard = !!data.whole;
       openBoard = !!data.open;
     } else if (data.type === "pick-step") {
-      if (!picked || !picked.isConnected) return;
+      if (!picked || !picked.isConnected || pickRegion) return;
       if (data.dir === "parent") {
         var up = picked.parentElement;
         if (!up || up === document.documentElement || isOurs(up)) return;
@@ -972,6 +1001,7 @@ export const RUNTIME_SOURCE = String.raw`(function () {
       }
     } else if (data.type === "clear-selection") {
       picked = null;
+      pickRegion = null;
       selected = null;
       hovered = null;
       endEdit(true);
@@ -1016,6 +1046,83 @@ export const RUNTIME_SOURCE = String.raw`(function () {
       event.stopPropagation();
     }, true);
   });
+
+  // Comment: a press that moves more than 6 screen px draws a box, which is the comment's area. A press that does not is a click.
+  function cancelArea() {
+    if (!areaDrag) return;
+    if (areaDrag.on) document.documentElement.style.userSelect = areaDrag.select;
+    areaDrag = null;
+    clickSuppressed = true;
+    schedule();
+  }
+
+  window.addEventListener("pointerdown", function (event) {
+    if (mode !== "comment" || event.button !== 0 || spaceHeld || isOurs(event.target) || inEditor(event.target)) return;
+    clickSuppressed = false;
+    try { window.focus(); } catch (e) {}
+    areaDrag = {
+      id: event.pointerId, clientX: event.clientX, clientY: event.clientY,
+      x: event.clientX + window.scrollX, y: event.clientY + window.scrollY,
+      el: event.target, alt: event.altKey, on: false, rect: null, select: ""
+    };
+  }, true);
+
+  window.addEventListener("pointermove", function (event) {
+    if (!areaDrag || event.pointerId !== areaDrag.id) return;
+    // The button was let go where the page could not hear it (outside the frame, before the box began): no box.
+    if (!(event.buttons & 1)) {
+      if (areaDrag.on) document.documentElement.style.userSelect = areaDrag.select;
+      areaDrag = null;
+      schedule();
+      return;
+    }
+    if (!areaDrag.on) {
+      if (Math.hypot(event.clientX - areaDrag.clientX, event.clientY - areaDrag.clientY) <= 6 * scale) return;
+      areaDrag.on = true;
+      hovered = null;
+      areaDrag.select = document.documentElement.style.userSelect;
+      document.documentElement.style.userSelect = "none";
+      // Keeps the drag while the pointer leaves the page: the box ends at the page's edge
+      try { document.documentElement.setPointerCapture(event.pointerId); } catch (e) {}
+    }
+    var maxX = document.documentElement.clientWidth || window.innerWidth;
+    var x1 = Math.min(Math.max(event.clientX + window.scrollX, 0), maxX);
+    var y1 = Math.min(Math.max(event.clientY + window.scrollY, 0), pageHeight());
+    var x0 = Math.min(Math.max(areaDrag.x, 0), maxX);
+    var y0 = Math.min(Math.max(areaDrag.y, 0), pageHeight());
+    areaDrag.rect = { x: Math.min(x0, x1), y: Math.min(y0, y1), width: Math.abs(x1 - x0), height: Math.abs(y1 - y0) };
+    schedule();
+  }, true);
+
+  window.addEventListener("pointerup", function (event) {
+    var done = areaDrag;
+    if (!done || event.pointerId !== done.id) return;
+    areaDrag = null;
+    if (!done.on) return;
+    document.documentElement.style.userSelect = done.select;
+    // The click that follows the release must not pick as well
+    clickSuppressed = true;
+    schedule();
+    var box = done.rect;
+    // Under 8 x 8 page px the person meant a click
+    if (box.width < 8 && box.height < 8) {
+      var small = target(done.el, done.alt);
+      if (small) { pickTrail = []; postPick(small); }
+      return;
+    }
+    var region = { x: Math.round(box.x), y: Math.round(box.y), width: Math.max(1, Math.round(box.width)), height: Math.max(1, Math.round(box.height)) };
+    // The smallest element that contains the box's centre stands for the area wherever an element is read
+    var centre = document.elementFromPoint(region.x + region.width / 2 - window.scrollX, region.y + region.height / 2 - window.scrollY);
+    if (!centre || isOurs(centre) || centre === document.documentElement) centre = document.body;
+    if (!centre) return;
+    pickTrail = [];
+    postPick(centre, region);
+  }, true);
+  window.addEventListener("pointercancel", cancelArea, true);
+  // A press on an image or a link would start the browser's own drag, which cancels the pointer and so the box.
+  window.addEventListener("dragstart", function (event) {
+    if (mode === "comment" && !inEditor(event.target)) event.preventDefault();
+  }, true);
 
   // Move: press selects the named element under the pointer, dragging moves it.
   window.addEventListener("pointerdown", function (event) {
@@ -1110,6 +1217,7 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     if (mode === "comment") {
       event.preventDefault();
       event.stopPropagation();
+      if (clickSuppressed) { clickSuppressed = false; return; }
       var el = target(event.target, event.altKey);
       if (!el) return;
       pickTrail = [];
@@ -1170,6 +1278,12 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     var key = layoutKey(event);
     // A key that ends an IME composition (Enter picks a candidate) is the input method's: it changes nothing here.
     var composing = event.isComposing || event.keyCode === 229;
+    // Escape during a box drag drops the box and nothing else: the canvas does not hear it.
+    if (areaDrag && key === "Escape") {
+      event.preventDefault();
+      cancelArea();
+      return;
+    }
     // Editing text: Enter keeps it, Escape puts it back, everything else is typing.
     if (editing) {
       event.stopPropagation();

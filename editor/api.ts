@@ -196,6 +196,7 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = {}, 
     addComment: async (slug, body, anchor: Anchor) => (await call("dc.comment.add", { slug, body, anchor })).comment,
     updateComment: async (slug, id, patch: { body?: string; status?: CommentStatus }) =>
       (await call("dc.comment.update", { slug, id, ...patch })).comment,
+    reopenComment: async (slug, id, reply) => (await call("dc.comment.reopen", { slug, id, ...(reply ? { reply } : {}) })).comment,
     deleteComment: async (slug, id) => {
       await call("dc.comment.delete", { slug, id });
     },

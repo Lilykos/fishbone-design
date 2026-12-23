@@ -26,6 +26,7 @@ import {
   REQUESTS_DIR,
   slugSchema,
   type TextTarget,
+  THREAD_LIMIT,
   TRASH_DIR,
 } from "../shared/design";
 import {
@@ -481,6 +482,25 @@ export function editComment(
         if (edit.status === "pending") delete next.sentAt;
       }
       return next;
+    }),
+  );
+}
+
+/**
+ * Sends a resolved comment back to the agent: it is not sent again, keeps its number, pin and anchor, and what was said
+ * so far moves into `thread` (the agent's note, then the person's reply). Only the newest THREAD_LIMIT entries are kept.
+ */
+export function reopenComment(root: string, slug: string, id: string, reply: string | undefined, now: number): Promise<Comment> {
+  return updateComments(root, slug, (file) =>
+    replaceComment(file, id, (comment) => {
+      if (comment.status !== "resolved") throw new Error("Only a resolved comment can be reopened.");
+      const thread = [
+        ...(comment.thread ?? []),
+        ...(comment.resolution ? [{ by: "agent" as const, text: comment.resolution, at: comment.resolvedAt ?? now }] : []),
+        ...(reply ? [{ by: "you" as const, text: reply, at: now }] : []),
+      ].slice(-THREAD_LIMIT);
+      const { resolution: _resolution, resolvedAt: _resolvedAt, sentAt: _sentAt, ...rest } = comment;
+      return { ...rest, status: "pending", ...(thread.length ? { thread } : {}) };
     }),
   );
 }

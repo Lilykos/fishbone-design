@@ -352,6 +352,14 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-popover-head > .dc-mini { flex: none; margin: -4px 0; }
 .dc-popover-head > .dc-mini:first-of-type { margin-left: auto; }
 .dc-popover-body { white-space: pre-wrap; margin: 4px 0 8px; }
+/* A reopened comment: the earlier exchange above the agent's latest note, and the reply field with Reopen under a resolved one. */
+.dc-exchange { color: var(--dc-muted); }
+.dc-exchange-line { overflow-wrap: anywhere; }
+.dc-exchange-line + .dc-exchange-line { margin-top: 4px; }
+.dc-reopen-row { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; }
+.dc-item > .dc-reopen-row { margin: 0; padding: 0 10px 8px 28px; }
+.dc-input.dc-reply { font-family: inherit; }
+.dc-reopen-row .dc-btn { flex: none; }
 .dc-resolution { margin: 0 0 8px; padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--dc-fg) 6%, var(--dc-bg));
   font-size: 12px; }
 /* Closing slides the width to 0 (the canvas re-centres as it goes); the inner wrapper keeps its own width, so nothing reflows. */

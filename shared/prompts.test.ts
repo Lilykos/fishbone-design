@@ -85,3 +85,23 @@ test('a tweak default with a line break other than \\n cannot add a line to the 
   assert.ok(!/[\u2028\u2029\u0085]/.test(text), text)
   assert.equal(text.split('\n').length, applyTweaksPrompt('demo', manifest, { accent: '#333' }).split('\n').length)
 })
+
+test('T05: the request for an area comment says it is an area, in plain numbers, with the artboard and the element under its centre', () => {
+  const area = { ...comment(1), anchor: { ...comment(1).anchor, region: { x: 320, y: 100.4, width: 320, height: 180 } } }
+  const text = formatComment(area, manifest)
+  assert.match(text, /^#1 on A \(a\.html\)\n/)
+  assert.match(text, /Area: a box the person drew.*Left 320px, top 100px, width 320px, height 180px, from the page's top-left corner/)
+  assert.match(text, /Element under its centre: <h1> \[data-dc-id="title"\]/)
+  assert.ok(!/\n  Element: /.test(text), 'it is not described as one element')
+  assert.match(formatComment(comment(1), manifest), /\n  Element: <h1>/, 'a comment on an element reads as before')
+  assert.ok(!/Area/.test(formatComment(comment(1), manifest)))
+})
+
+test('T07: the request for a reopened comment carries the exchange so far, oldest first, one line each, after the comment', () => {
+  const reopened = { ...comment(1), thread: [{ by: 'agent' as const, text: 'Made it 20px', at: 1 }, { by: 'you' as const, text: 'Still\ntoo small', at: 2 }] }
+  const lines = formatComment(reopened, manifest).split('\n')
+  const at = lines.findIndex((line) => line.startsWith('  Comment:'))
+  assert.deepEqual(lines.slice(at + 1), ['  Earlier exchange on this comment, oldest first:', '    Agent: Made it 20px', '    Person: Still too small'])
+  assert.ok(!/Earlier exchange/.test(formatComment(comment(1), manifest)), 'a comment never reopened reads as before')
+  assert.match(commentsPrompt('demo', manifest, [reopened]), /Person: Still too small/)
+})

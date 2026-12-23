@@ -207,6 +207,12 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
     },
   );
 
+  handle(
+    "dc.comment.reopen",
+    design.extend({ id: z.string(), reply: z.string().trim().max(1000).optional() }),
+    async ({ slug, id, reply }, root) => ({ comment: await store.reopenComment(root, slug, id, reply || undefined, deps.now()) }),
+  );
+
   handle("dc.comment.delete", design.extend({ id: z.string() }), async ({ slug, id }, root) => {
     await store.deleteComment(root, slug, id);
     return {};
