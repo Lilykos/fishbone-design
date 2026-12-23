@@ -122,7 +122,7 @@ async function boot(): Promise<void> {
       // With no such agent there is still a decision to make, so the sheet opens.
       const preferences = await readSettings(orca);
       // A variants request needs its choices (how many, what to explore), which only the sheet asks for.
-      if (!preferences.showRequestBeforeSending && !req.variants) {
+      if (!preferences.showRequestBeforeSending && !req.variants && !req.review) {
         // An agent the person picked beside the Send button is the one they chose.
         const chosen = req.terminalId ?? sheetModel(rows, preferred).selected;
         if (chosen) {
@@ -147,7 +147,9 @@ async function boot(): Promise<void> {
         host: document.querySelector(".dc-root") ?? document.body,
         text,
         kind: req.kind,
-        ...(req.variants ? { variants: req.variants, onText: (next: string) => void (text = next), showRequest: true } : {}),
+        ...(req.variants ? { variants: req.variants, onText: (next: string) => void (text = next) } : {}),
+        ...(req.variants || req.review ? { showRequest: true } : {}),
+        ...(req.note ? { note: req.note } : {}),
         ...(onConfirm ? { onConfirm } : {}),
         ...(req.summary ? { summary: req.summary } : {}),
         ...(req.facts ? { facts: req.facts } : {}),

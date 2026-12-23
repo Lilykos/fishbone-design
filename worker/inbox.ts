@@ -312,7 +312,10 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
 
   /** The agent, and the design it is drawing (null unless it is working); `listed` is every design with its summary. */
   /** Any working agent counts, even when another agent of the workspace waits for an answer and leads the summary. */
-  async function drawingOf(root: string, listed: readonly Listed[], seen: Seen, rows: readonly AgentRow[], now: number): Promise<DrawingProgress | null> {
+  async function drawingOf(ws: string, root: string, listed: readonly Listed[], seen: Seen, rows: readonly AgentRow[], now: number): Promise<DrawingProgress | null> {
+    // A build request changes nothing under the design folder: while its turn lasts, no design is being drawn, whatever an older file's time says.
+    const run = followRows(await lastRequestRun(ws), rows, now);
+    if (run?.kind === "build" && rows.some((row) => row.terminalId === run.terminalId && agentStateOf(row, now) === "working")) return null;
     const busy = summarizeAgents(rows.filter((row) => agentStateOf(row, now) === "working"), now);
     return busy.state === "working" ? findDrawing(root, listed, seen, busy.since ?? now - UNKNOWN_START_MS) : null;
   }
@@ -333,7 +336,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     const slugs = await listedSlugs(root);
     await adoptBriefed(ws, root, slugs, now);
     const listed = (await listFacts(root, slugs)).map((facts, at) => ({ slug: slugs[at]!, summary: facts.summary, updatedAt: facts.updatedAt }));
-    const found = await drawingOf(root, listed, seen, rows, now);
+    const found = await drawingOf(ws, root, listed, seen, rows, now);
     if (found?.mode === "creating") await noteCreated(ws, found.slug, now);
     return found;
   }
@@ -372,7 +375,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
       return { slug, summary: mine.summary, updatedAt: mine.updatedAt };
     });
     await adoptBriefed(ws, root, slugs, now);
-    const found = await drawingOf(root, listed, seen, rows, now);
+    const found = await drawingOf(ws, root, listed, seen, rows, now);
     // A design the agent made in this run is drawn until the run ends, even when every board exists already.
     if (found?.mode === "creating") await noteCreated(ws, found.slug, now);
     const drawing = found && found.mode === "revising" && (await createdIn(ws, now)).includes(found.slug) ? { ...found, mode: "creating" as const, position: found.total } : found;
@@ -392,9 +395,10 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     if (drawing) noteWork(ws, drawing.slug, now);
     const focus = drawing?.slug ?? (await workedOn(ws))?.slug ?? null;
     // Stop is for the agent on this design, never the workspace's most urgent agent.
-    const target = stopTarget(rows, now, drawing, await followedRun(ws, rows, now), recorded);
+    const followed = await followedRun(ws, rows, now);
+    const target = stopTarget(rows, now, drawing, followed, recorded);
     const run = target ? summarizeAgents([target], now) : drawing ? summarizeAgents(rows.filter((row) => agentStateOf(row, now) === "working"), now) : null;
-    const banner = bannerFor({ agent, run, fallbackName: agentDisplayName(drew?.agent), drawing, focus, created: await createdIn(ws, now), designs: designs.map((design) => ({ slug: design.slug, title: design.summary.title, state: design.state, updatedAt: design.updatedAt })) }, t);
+    const banner = bannerFor({ agent, run, fallbackName: agentDisplayName(drew?.agent), drawing, focus, building: target && followed?.kind === "build" ? { slug: followed.slug } : null, created: await createdIn(ws, now), designs: designs.map((design) => ({ slug: design.slug, title: design.summary.title, state: design.state, updatedAt: design.updatedAt })) }, t);
     // The round is incidental here: a comments.json that can't be read leaves it unknown, and the design shows its own
     // storage error, rather than failing the status and the home list of every workspace with it (RR2-1).
     if (banner.slug) banner.round = (await rounds(root, banner.slug).catch(() => null))?.rounds.length || null;

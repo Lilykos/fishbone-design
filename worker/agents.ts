@@ -395,7 +395,7 @@ export async function send(host: HostCaller, input: SendInput, now = Date.now())
     cancelTracking?.();
     throw error;
   }
-  noteRun(input.workspaceId, terminalId!, input.slug, now);
+  noteRun(input.workspaceId, terminalId!, input.slug, now, input.kind === "build" ? "build" : undefined);
   return { terminalId: terminalId!, request: pointer.request };
 }
 
@@ -414,7 +414,7 @@ export async function launch(
     prepare({ root: input.root, cwd: input.cwd ?? input.root }, input.slug, input.kind, input.text, now),
   );
   if (!result.cancelled) {
-    noteRun(input.workspaceId, result.terminalId, input.slug, now);
+    noteRun(input.workspaceId, result.terminalId, input.slug, now, input.kind === "build" ? "build" : undefined);
     noteWork(input.workspaceId, input.slug, now);
     await dropCreated(input.workspaceId, input.slug);
   }

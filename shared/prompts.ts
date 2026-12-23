@@ -200,6 +200,47 @@ export function variantsPrompt(slug: string, manifest: Manifest, artboardId: str
   ].join("\n");
 }
 
+/** The most resolved comments a build request lists. */
+export const BUILD_NOTES_MAX = 30;
+
+/** The comments the agent resolved, newest first, as the decisions of the review: one line each, with the agent's own note and nothing else. */
+export function decidedInReview(manifest: Manifest, comments: readonly Comment[], artboardId: string | null): string[] {
+  return comments
+    .filter((comment) => comment.status === "resolved" && comment.resolution?.trim() && (artboardId === null || comment.anchor.artboardId === artboardId))
+    .sort((a, b) => (b.resolvedAt ?? 0) - (a.resolvedAt ?? 0) || b.number - a.number)
+    .slice(0, BUILD_NOTES_MAX)
+    .map((comment) => {
+      const board = manifest.artboards.find((candidate) => candidate.id === comment.anchor.artboardId);
+      return `- #${comment.number} on ${oneLine(board?.title ?? comment.anchor.artboardId, 80)}: ${oneLine(comment.resolution!, 300)}`;
+    });
+}
+
+/**
+ * Asks the agent to build an approved design (one artboard, or all) in the project's own code. It reads the pages and
+ * tweaks.css but never changes anything under the design folder.
+ */
+export function buildPrompt(slug: string, manifest: Manifest, tweakValues: TweakValues, comments: readonly Comment[], artboardId: string | null): string {
+  const boards = artboardId === null ? manifest.artboards : manifest.artboards.filter((artboard) => artboard.id === artboardId);
+  const design = `"${oneLine(manifest.title, 200)}"`;
+  const pages = boards.map((artboard) => `- ${DESIGN_DIR}/${slug}/${oneLine(artboard.file, 200)}: "${oneLine(artboard.title, 120)}", ${artboard.width}${artboard.height ? ` × ${artboard.height}` : " wide, as tall as its content"} px`);
+  const decided = decidedInReview(manifest, comments, artboardId);
+  const only = boards.length === 1 && manifest.artboards.length > 1;
+  return [
+    `Please build ${only ? `the artboard "${oneLine(boards[0]!.title, 120)}" of the design ${design}` : `the design ${design}`} in this project's code. It was approved on fishbone Design.`,
+    "",
+    `Pages to build (each is a complete HTML page to read for the layout, content and behaviour):`,
+    ...pages,
+    "",
+    `Tweak values in effect (${TWEAKS_CSS} in ${DESIGN_DIR}/${slug}/ holds them as CSS variables):`,
+    formatTweaks(manifest, tweakValues),
+    "",
+    `Decided in review${decided.length ? ` (what was changed after the comments, newest first${comments.filter((c) => c.status === "resolved").length > BUILD_NOTES_MAX ? `, the latest ${BUILD_NOTES_MAX}` : ""})` : ""}:`,
+    ...(decided.length ? decided : ["Nothing was resolved in review."]),
+    "",
+    `Follow this project's own framework, components, design tokens and conventions, and reuse what already exists rather than pasting the artboard's HTML. Where a value in the design has a counterpart in the project (a color, a spacing step, a type size), use that one. Do not change anything under ${DESIGN_DIR}/. When you are done, say what you built, where, and what you could not match.`,
+  ].join("\n");
+}
+
 /** Asks the agent to repair a design.json the canvas can't read; `reason` is the plain-words cause. */
 export function fixDesignPrompt(slug: string, reason: string): string {
   return [

@@ -1,6 +1,6 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
 import { type Anchor, type Comment, type CommentStatus, DESIGN_DIR, type DesignKind, isOpen, type MoveStyle, type Rect, SIZE_PRESETS, type TextTarget, type ThreadEntry } from "../shared/design";
-import { applyTweaksPrompt, commentsPrompt, fixDesignPrompt, tweaksPrompt, variantsPrompt } from "../shared/prompts";
+import { applyTweaksPrompt, buildPrompt, commentsPrompt, fixDesignPrompt, tweaksPrompt, variantsPrompt } from "../shared/prompts";
 import { agentKindName } from "../shared/agent-name";
 import type { DefaultAgent } from "../shared/settings";
 import { holdModal } from "./modal";
@@ -3195,6 +3195,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
     entries.push(null, { label: t("variantsAsk"), icon: "sparkles", onPick: () => void askVariants(board) });
     if (groupOf(board.view)) entries.push({ label: t("variantKeep"), icon: "check", onPick: () => keepThisOne(board) });
+    entries.push(null, { label: t("buildArtboard"), icon: "terminal", onPick: () => void askBuild(board.view.id, board.view.title) });
     entries.push(null, { label: t("exportPng"), icon: "download", onPick: () => void exportPng(board) });
     return entries;
   }
@@ -3229,6 +3230,36 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       fail(error);
     } finally {
       askingVariants = false;
+    }
+  }
+
+  let askingBuild = false;
+
+  /** Opens the send sheet for building the design (or one artboard of it) in the project; it warns, without blocking, of comments still open. */
+  async function askBuild(artboardId: string | null, artboardTitle?: string): Promise<void> {
+    const owner = slug;
+    const manifest = design?.manifest ?? null;
+    if (!owner || !manifest || askingBuild) return;
+    askingBuild = true;
+    const open = comments.filter((comment) => comment.status !== "resolved").length;
+    try {
+      await api.sendToAgent({
+        text: buildPrompt(owner, manifest, { ...tweakValues }, comments, artboardId),
+        kind: "build",
+        slug: owner,
+        ...(chosenAgent ? { terminalId: chosenAgent } : {}),
+        facts: [
+          [t("factDesign"), manifest.title],
+          ...(artboardId ? [[t("factArtboard"), artboardTitle ?? artboardId] as [string, string]] : []),
+        ],
+        ...(open > 0 ? { note: t(open === 1 ? "buildOpen_one" : "buildOpen_other", { count: String(open) }) } : {}),
+        review: true,
+      });
+      toast(t("buildAsked", { what: artboardId ? (artboardTitle ?? artboardId) : manifest.title }), { ok: true });
+    } catch (error) {
+      fail(error);
+    } finally {
+      askingBuild = false;
     }
   }
 
@@ -4314,6 +4345,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       entry(t("renameDesign"), "edit", () => startRename(summary.slug)),
       entry(t("exportDesign"), "download", () => void exportFromMenu(summary)),
       entry(t("exportDesignHtml"), "download", () => void exportHtmlFromMenu(summary.slug)),
+      // The request is made from the open design's pages, comments and tweaks, so only that design's row offers it.
+      ...(summary.slug === slug && !summary.error ? [entry(t("buildDesign"), "terminal", () => void askBuild(null))] : []),
       el("div", "dc-menu-sep"),
       entry(t("deleteConfirm"), "trash", () => {
         menuAsking = summary.slug;
@@ -4468,6 +4501,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
           { label: t("renameDesign"), icon: "edit", onPick: () => { openMenu(); startRename(current.slug); } },
           { label: t("exportDesign"), icon: "download", onPick: () => void exportFromMenu(current) },
           { label: t("exportDesignHtml"), icon: "download", onPick: () => void exportHtmlFromMenu(current.slug) },
+          { label: t("buildDesign"), icon: "terminal", onPick: () => void askBuild(null) },
         ]
       : [];
     openPopup(

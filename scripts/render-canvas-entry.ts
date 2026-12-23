@@ -71,7 +71,7 @@ const fake = makeFake({
 fake.api.sendToAgent = async (request, onConfirm) => {
   const { text, kind, summary, facts, variants } = request;
   const done = await openSendSheet({
-    host: document.querySelector(".dc-root") as HTMLElement, text, kind, ...(variants ? { variants, showRequest: true } : {}), ...(onConfirm ? { onConfirm } : {}), ...(summary ? { summary } : {}), ...(facts ? { facts } : {}),
+    host: document.querySelector(".dc-root") as HTMLElement, text, kind, ...(request.note ? { note: request.note } : {}), ...(request.review ? { showRequest: true } : {}), ...(variants ? { variants, showRequest: true } : {}), ...(onConfirm ? { onConfirm } : {}), ...(summary ? { summary } : {}), ...(facts ? { facts } : {}),
     rows: [{ terminalId: "t0330", title: "Claude", agent: "claude", state: "waiting", sessionId: "s1" }], preferred: "claude:s1", onSend: async () => {}, onLaunch: async () => {},
   });
   // Cancel or Escape sends nothing, as in the real send.
@@ -172,7 +172,11 @@ const byLabel = (label: string) => [...document.querySelectorAll("button")].find
       const field = document.querySelector<HTMLInputElement>(".dc-variants-explore")!;
       field.value = "A denser plan table, and a calmer palette";
       field.dispatchEvent(new Event("input", { bubbles: true }));
-    } else if (step === "keepask") [...document.querySelectorAll<HTMLElement>(".dc-popup .dc-menu-pick")].find((item) => item.textContent?.trim() === "Keep this one")?.click();
+    }
+    // T12: Build this design… from the More menu (open it first with "more"), or Build this artboard… from the artboard's menu.
+    else if (step === "builddesign") [...document.querySelectorAll<HTMLElement>(".dc-popup .dc-menu-pick")].find((item) => item.textContent?.trim() === "Build this design…")?.click();
+    else if (step === "buildboard") [...document.querySelectorAll<HTMLElement>(".dc-popup .dc-menu-pick")].find((item) => item.textContent?.trim() === "Build this artboard…")?.click();
+    else if (step === "keepask") [...document.querySelectorAll<HTMLElement>(".dc-popup .dc-menu-pick")].find((item) => item.textContent?.trim() === "Keep this one")?.click();
     else if (step === "keepyes") [...document.querySelectorAll<HTMLElement>(".dc-keep button")].find((item) => item.textContent?.trim() === "Keep this one")?.click();
     // T08: the size menu of the Mobile artboard; the width handle focused; the home artboard's edge held and dragged to near Tablet.
     else if (step === "sizemenu") (document.querySelector('[data-board="mobile"] .dc-board-resize') as HTMLElement).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));

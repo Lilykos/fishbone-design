@@ -33,6 +33,10 @@ export interface SendRequest {
   facts?: Array<[string, string]>;
   /** Variants: the sheet lets the person choose how many and what to explore, and `compose` writes the request from that. */
   variants?: { count: number; explore: string; compose(count: number, explore: string): string };
+  /** One line the sheet shows without blocking the send (a build's open comments). */
+  note?: string;
+  /** The sheet opens whatever "Show the request before sending" says, and shows the exact request open: the request needs a decision first. */
+  review?: boolean;
 }
 
 /** The person closed the send sheet: nothing was sent, and nothing should be marked sent. */

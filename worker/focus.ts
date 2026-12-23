@@ -127,11 +127,13 @@ export interface Run {
   at: number;
   /** The last look at the turn the request started (stop.ts followRun); absent until it is seen. */
   seen?: { state: string; since: number } | null;
+  /** "build" when the request was to build the design in the project: the agent is then building, not drawing. */
+  kind?: "build";
 }
 const runMemory = new Map<string, Run | null>();
 
-export function noteRun(ws: string, terminalId: string, slug: string | null, now = Date.now()): void {
-  const run = { terminalId, slug, at: now };
+export function noteRun(ws: string, terminalId: string, slug: string | null, now = Date.now(), kind?: "build"): void {
+  const run: Run = { terminalId, slug, at: now, ...(kind ? { kind } : {}) };
   runMemory.set(ws, run);
   void store?.set(`run:${ws}`, run as never).catch(() => {});
 }
@@ -148,7 +150,7 @@ export async function lastRun(ws: string): Promise<Run | null> {
   if (run === undefined) {
     const stored = (await store?.get(`run:${ws}`).catch(() => null)) as Partial<Run> | null | undefined;
     run = stored && typeof stored.terminalId === "string" && typeof stored.at === "number" && (stored.slug === null || typeof stored.slug === "string")
-      ? { terminalId: stored.terminalId, slug: stored.slug, at: stored.at, seen: seenOf(stored.seen) }
+      ? { terminalId: stored.terminalId, slug: stored.slug, at: stored.at, seen: seenOf(stored.seen), ...(stored.kind === "build" ? { kind: "build" as const } : {}) }
       : null;
     runMemory.set(ws, run);
   }
