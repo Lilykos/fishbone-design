@@ -24,7 +24,7 @@ import { designKindSchema } from "../shared/design";
 import { assertInsideDesign, designDir, PathError } from "./paths";
 import { migrateOnOpen } from "./migrate";
 import * as store from "./store";
-import { summarizePaths, watchRoot } from "./watch";
+import { recheckRoot, summarizePaths, watchRoot } from "./watch";
 import { designHome, HostCodeError, isLocalRow, listWorkspaceRows, resolveRoot, resolveWorkspace, workspaceDisplayName, type HostCaller } from "./workspace";
 
 const ws = z.object({ ws: z.string().min(1).max(500) });
@@ -109,7 +109,10 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
     orca.panels.handle(name as never, (async (raw: unknown, context?: { signal: AbortSignal }) => {
       try {
         const input = schema.parse(raw) as z.infer<S> & { ws: string };
-        return await fn(input, await resolveRoot(host, input.ws), context?.signal);
+        const root = await resolveRoot(host, input.ws);
+        // Any request for the workspace is a chance to see that designRoot now names another folder.
+        recheckRoot(root);
+        return await fn(input, root, context?.signal);
       } catch (error) {
         const failure = translate(error) as { code?: string; message?: string };
         orca.log(`${name} failed: ${failure.code ?? "error"} ${failure.message ?? String(failure)}`);
