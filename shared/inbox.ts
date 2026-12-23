@@ -85,6 +85,11 @@ export interface DrawingBoard {
   state: ArtboardProgressState;
   width: number;
   height: number | null;
+  /**
+   * The page's own version (its file's size and time, and its design's stylesheets'), which changes when this page or a
+   * stylesheet is written and not when another file of the design is. The panel fetches the preview again only when it changes; absent on older workers, which key it by the design's time.
+   */
+  version?: string;
 }
 
 export interface DrawingProgress {
@@ -106,7 +111,7 @@ export interface DrawingProgress {
 export function progressOf(
   slug: string,
   title: string,
-  boards: readonly { id: string; title: string; width: number; height: number | null; placeholder: boolean; changed: boolean }[],
+  boards: readonly { id: string; title: string; width: number; height: number | null; placeholder: boolean; changed: boolean; version?: string }[],
 ): DrawingProgress {
   const creating = boards.some((board) => board.placeholder);
   let active = -1;
@@ -116,6 +121,7 @@ export function progressOf(
     title: board.title,
     width: board.width,
     height: board.height,
+    ...(board.version ? { version: board.version } : {}),
     state: (creating ? (at === active ? "active" : board.placeholder ? "pending" : "done") : board.changed ? "done" : "pending") as ArtboardProgressState,
   }));
   const done = artboards.filter((board) => board.state === "done").length;
