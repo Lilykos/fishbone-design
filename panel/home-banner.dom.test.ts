@@ -223,6 +223,39 @@ test('a redraw keeps each frame, and a page written again loads into the same fr
   home.state.statuses = {}
 })
 
+test('#91: a status in which one of three artboards has a new version fetches one page, whatever else in the design changed', async () => {
+  const home = await panel()
+  const live: Banner = { kind: 'drawing', tone: 'live', text: 'Claude is drawing Checkout flow · 3 of 3', short: 'Claude drawing 3/3', slug: 'checkout', round: null }
+  const boards = (versions: string[]): DrawingProgress['artboards'] =>
+    ['a', 'b', 'c'].map((id, at) => ({ id, title: `Page ${id}`, state: 'done' as const, width: 1440, height: 900, version: versions[at]! }))
+  const asked = () => home.requests.filter((r) => r.name === 'dc.artboard').length
+  const push = () => home.pushStatus(statusFor('w1', home.state.designs, { agent: agent('working', Date.now() - 90_000), drawing: drawing({ artboards: boards(versions), position: 3, total: 3 }), banner: live }))
+  let versions = ['v1', 'v1', 'v1']
+  home.state.designs = home.state.designs.map((d) => (d.slug === 'checkout' ? { ...d, updatedAt: 1_000 } : d))
+  await home.changed()
+  const before = asked()
+  await push()
+  await home.dom.settle(100)
+  assert.equal(asked() - before, 3, 'the first look at the checklist fetches each page')
+  // Another file of the design changed (the design's time moves) and one page has a new version.
+  home.state.designs = home.state.designs.map((d) => (d.slug === 'checkout' ? { ...d, updatedAt: 2_000 } : d))
+  await home.changed()
+  versions = ['v1', 'v2', 'v1']
+  const second = asked()
+  await push()
+  await home.dom.settle(100)
+  const fetched = home.requests.filter((r) => r.name === 'dc.artboard').slice(second)
+  assert.deepEqual(fetched.map((r) => r.input.artboardId), ['b'], 'only the page whose version changed is fetched')
+  // The design's time moves again and no version does: nothing is fetched.
+  home.state.designs = home.state.designs.map((d) => (d.slug === 'checkout' ? { ...d, updatedAt: 3_000 } : d))
+  await home.changed()
+  const third = asked()
+  await push()
+  await home.dom.settle(100)
+  assert.equal(asked(), third)
+  home.state.statuses = {}
+})
+
 test('a page that can\'t be read leaves its box empty, and the rest of the checklist still draws', async () => {
   const home = await panel()
   home.state.failing.push('dc.artboard')

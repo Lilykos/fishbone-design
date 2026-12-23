@@ -9,6 +9,7 @@ import {
   CANVAS_FILE,
   CLI_FILE,
   canvasFileSchema,
+  caseClash,
   COMMENTS_FILE,
   type Anchor,
   type Artboard,
@@ -54,7 +55,7 @@ import { checkImageBytes, ImageProblem, sniffImage, type ImageType } from "./sni
 import { readZip, writeZip, type ZipEntry } from "./zip";
 
 /** A design folder holds a few dozen files; this bounds a runaway one. */
-const MAX_VERSIONED_FILES = 2000;
+export const MAX_VERSIONED_FILES = 2000;
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -356,10 +357,15 @@ export async function refreshGuide(root: string, cli?: string): Promise<void> {
 
 export type ManifestRead = { manifest: Manifest; error: null } | { manifest: null; error: string };
 
-export async function readManifest(root: string, slug: string): Promise<ManifestRead> {
+export function readManifest(root: string, slug: string): Promise<ManifestRead> {
+  return manifestOf(slug, async () => readFile(await inDesign(root, slug, MANIFEST_FILE), "utf8"));
+}
+
+/** design.json as `load` gives it: its manifest, or what is wrong with it. */
+export async function manifestOf(slug: string, load: () => Promise<string>): Promise<ManifestRead> {
   let text: string;
   try {
-    text = await readFile(await inDesign(root, slug, MANIFEST_FILE), "utf8");
+    text = await load();
   } catch (error) {
     return { manifest: null, error: isMissing(error) ? `${slug}/${MANIFEST_FILE} is missing` : describe(error) };
   }
@@ -404,11 +410,14 @@ export async function listSlugs(root: string): Promise<string[]> {
   return slugs.sort();
 }
 
-export async function readComments(root: string, slug: string): Promise<CommentsFile> {
-  const file = await inDesign(root, slug, COMMENTS_FILE);
+export function readComments(root: string, slug: string): Promise<CommentsFile> {
+  return commentsOf(slug, async () => readFile(await inDesign(root, slug, COMMENTS_FILE), "utf8"));
+}
+
+export async function commentsOf(slug: string, load: () => Promise<string>): Promise<CommentsFile> {
   let text: string;
   try {
-    text = await readFile(file, "utf8");
+    text = await load();
   } catch (error) {
     if (isMissing(error)) return EMPTY_COMMENTS;
     throw error;
@@ -978,6 +987,17 @@ export async function importDesign(root: string, zip: Buffer, cli?: string): Pro
   const parsed = entries.map((entry) => ({ entry, segments: safeSegments(entry.name) }));
   const unsafe = parsed.find((item) => item.segments === null);
   if (unsafe) throw new Error(`That zip has a file outside its own folder: ${unsafe.entry.name}`);
+  // Two paths that differ only by case are one file on macOS and Windows, so one would silently overwrite the other. Every
+  // path counts, folders too (Assets/x.png and assets/y.png share a folder), and nothing is written before this is settled.
+  const paths = new Set<string>();
+  for (const item of parsed) item.segments!.forEach((_, at) => paths.add(item.segments!.slice(0, at + 1).join("/")));
+  const clash = caseClash([...paths]);
+  if (clash) {
+    const isFile = (name: string) => parsed.some((item) => item.segments!.join("/") === name);
+    const files = [isFile(clash[0]), isFile(clash[1])].filter(Boolean).length;
+    const kind = files === 2 ? "two files" : files === 1 ? "a file and a folder" : "two folders";
+    throw new Error(`That zip has ${kind} whose names differ only by capital letters: ${clash[0]} and ${clash[1]}. They would be one on macOS and Windows. Rename one and zip it again.`);
+  }
   // The design is the folder with the shallowest design.json; anything above it is a wrapper.
   const manifests = parsed.filter((item) => item.segments!.at(-1) === MANIFEST_FILE && item.segments!.length >= 2);
   if (manifests.length === 0) throw new Error("That zip has no design in it. It needs a folder with a design.json.");
@@ -1178,6 +1198,11 @@ function storageErrorOf(storage: { commentsError: string | null; tweaksError: st
 /** A design for the lists. With a storage file that can't be read, `storageError` says which, and `openComments` is not to be trusted. */
 export async function summarize(root: string, slug: string): Promise<DesignSummary> {
   const [read, storage] = await Promise.all([readManifest(root, slug), readStorage(root, slug)]);
+  return summaryOf(slug, read, storage);
+}
+
+/** The summary of a design from what was read of it (shared with the cached listing in facts.ts). */
+export function summaryOf(slug: string, read: ManifestRead, storage: { comments: Comment[]; commentsError: string | null; tweaksError: string | null }): DesignSummary {
   const openComments = storage.comments.filter(isOpen).length;
   const storageError = storageErrorOf(storage);
   if (!read.manifest) return { slug, title: slug, kind: null, artboards: 0, openComments, error: read.error, storageError };
@@ -1366,10 +1391,14 @@ export function moveArtboard(
 
 // ---- Tweaks ------------------------------------------------------------------------------
 
-export async function readTweakValues(root: string, slug: string): Promise<TweakValues> {
+export function readTweakValues(root: string, slug: string): Promise<TweakValues> {
+  return tweakValuesOf(slug, async () => readFile(await inDesign(root, slug, TWEAKS_FILE), "utf8"));
+}
+
+export async function tweakValuesOf(slug: string, load: () => Promise<string>): Promise<TweakValues> {
   let text: string;
   try {
-    text = await readFile(await inDesign(root, slug, TWEAKS_FILE), "utf8");
+    text = await load();
   } catch (error) {
     if (isMissing(error)) return {};
     throw error;
