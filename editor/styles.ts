@@ -548,7 +548,6 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-check-added svg { width: 13px; height: 13px; color: var(--dc-success); }
 .dc-check-group .dc-side-section { padding-right: 10px; }
 .dc-check-unknown-text { font-size: 12px; line-height: 17px; color: var(--dc-muted); }
-.dc-check-note { padding: 2px 10px 6px; font-size: 12px; line-height: 16px; color: var(--dc-muted); }
 
 /* Orca additions */
 /* Only an icon is a 22px square. A small button with a word (Cancel, Delete, Retry, Show more) is as wide as its word:

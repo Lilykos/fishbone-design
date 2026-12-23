@@ -4993,8 +4993,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       heading.append(artboard.title);
       if (mine.length) heading.append(el("span", "dc-count-n", String(mine.length)));
       card.append(heading);
-      if (unknown) {
-        // Said, and never counted as fine: nobody looked at this page.
+      if (unknown || cut) {
+        // Said, and never counted as fine: nobody looked at this page, or at all of it.
         const note = el("div", "dc-item dc-check-item dc-check-unknown");
         const again = button(t("checkAgain"), null, () => checkAgain(board), "dc-btn dc-mini");
         again.dataset.checkKey = `again:${artboard.id}`;
@@ -5002,10 +5002,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         again.disabled = board.reloading;
         const actions = el("div", "dc-check-actions");
         actions.append(again);
-        note.append(el("span", "dc-check-unknown-text", t("checkFailedNote")), actions);
+        note.append(el("span", "dc-check-unknown-text", t(unknown ? "checkFailedNote" : "checkPartialNote")), actions);
         card.append(note);
-      } else if (cut) {
-        card.append(el("div", "dc-check-note", t("checkPartialNote")));
       }
       for (const row of mine) card.append(checkItem(row, !todo.has(row)));
       checksList.append(card);

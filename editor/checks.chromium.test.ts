@@ -47,11 +47,18 @@ async function checkReports(pages: Array<{ html: string; width?: number }>): Pro
   const port = (server.address() as AddressInfo).port
   const outer = `<!doctype html><html><body><script>
     var docs = ${JSON.stringify(docs).replace(/</g, '\\u003c')}, widths = ${JSON.stringify(pages.map((page) => page.width ?? 800))};
-    var frames = [], answers = docs.map(function () { return null });
+    var frames = [], answers = docs.map(function () { return null }), asked = [];
     addEventListener('message', function (e) {
       var i = frames.findIndex(function (f) { return f.contentWindow === e.source });
       if (i < 0 || !e.data || e.data.mark !== 'design-canvas/1') return;
-      if (e.data.type === 'ready') frames[i].contentWindow.postMessage({ mark: 'design-canvas/1', type: 'checks-run' }, '*');
+      // As the canvas does: a page is asked once it has loaded, not at ready, when its body may not be all there yet.
+      if (e.data.type === 'loaded') frames[i].contentWindow.postMessage({ mark: 'design-canvas/1', type: 'checks-run' }, '*');
+      // Headless Chrome can load a frame before it has a width, and the page then says it was checked in part: asked
+      // again a moment later, a few times, as the person's Check again would. A page too large to check stays partial.
+      if (e.data.type === 'checks' && e.data.partial && (asked[i] = (asked[i] || 0) + 1) < 6) {
+        setTimeout(function () { frames[i].contentWindow.postMessage({ mark: 'design-canvas/1', type: 'checks-run' }, '*') }, 200);
+        return;
+      }
       if (e.data.type === 'checks') {
         answers[i] = e.data;
         fetch('http://127.0.0.1:${port}/', { method: 'POST', mode: 'no-cors', body: JSON.stringify(answers) });

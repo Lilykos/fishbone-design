@@ -282,7 +282,7 @@ test('T14: a page whose checks went wrong is unchecked, and one too large to che
   fromPage(c, 'pricing', { type: 'checks', findings: [], partial: true })
   assert.deepEqual(rows(c), [], 'what a broken check sent is not listed')
   assert.equal(status(c), '1 page could not be checked')
-  assert.ok(c.$('.dc-check-note')!.textContent!.includes('too large to check in full'))
+  assert.ok(c.$$('.dc-check-unknown-text').map((node) => node.textContent).join(' ').includes('Only part of this page could be checked'))
   click(c.byName('Check Home again'))
   await c.settle(60)
   const frame = c.$('[data-board="home"] iframe') as HTMLIFrameElement

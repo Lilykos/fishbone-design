@@ -304,7 +304,9 @@ export const CHECKS_SRC = String.raw`function runChecks() {
     var de = document.documentElement;
     var view = de.clientWidth || window.innerWidth;
     var wide = Math.max(de.scrollWidth, document.body ? document.body.scrollWidth : 0);
-    if (!view || wide <= view + 1) return;
+    // A frame not laid out yet has no width to run past: that is not knowing, not a page that fits.
+    if (!view) { partial = true; return; }
+    if (wide <= view + 1) return;
     var all = (document.body || de).getElementsByTagName("*");
     var found = [];
     if (all.length > 6000) partial = true;
