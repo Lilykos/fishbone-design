@@ -275,6 +275,10 @@ export function makeFake(overrides: Partial<FakeState> = {}): Fake {
       return { values, versions: {} }
     },
     moveArtboard: async (...args) => record('moveArtboard', ...args),
+    resizeArtboard: async (slug, artboardId, width) => {
+      await record('resizeArtboard', slug, artboardId, width)
+      state.artboards = state.artboards.map((a) => (a.id === artboardId ? { ...a, width } : a))
+    },
     sendToAgent: async ({ text, kind, summary, terminalId, slug }, onConfirm) => (onConfirm?.(), record('sendToAgent', text, kind, summary, terminalId, slug)),
     sendAgents: async () => ({
       rows: [

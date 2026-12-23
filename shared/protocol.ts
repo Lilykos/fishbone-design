@@ -82,6 +82,7 @@ declare module "orca" {
       input: DesignInput & { artboardId: string; position: { x: number; y: number } | null };
       output: Record<string, never>;
     };
+    "dc.resizeArtboard": { input: DesignInput & { artboardId: string; width: number }; output: Record<string, never> };
     "dc.saveTweaks": {
       input: DesignInput & { values: TweakValues };
       output: { values: TweakValues; versions: Record<string, string> };

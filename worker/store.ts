@@ -20,6 +20,7 @@ import {
   isOpen,
   MANIFEST_FILE,
   type Manifest,
+  artboardSchema,
   manifestSchema,
   type MoveStyle,
   README_FILE,
@@ -1173,6 +1174,19 @@ export function moveArtboard(
       const { x: _x, y: _y, ...rest } = artboard;
       return position ? { ...rest, x: Math.round(position.x), y: Math.round(position.y) } : rest;
     });
+    await writeManifest(root, slug, { ...read.manifest, artboards });
+  });
+}
+
+/** Sets one artboard's width (the person dragged its edge, or picked a device size). Nothing else of the artboard or the design changes. */
+export function resizeArtboard(root: string, slug: string, artboardId: string, width: number): Promise<void> {
+  const checked = artboardSchema.shape.width.safeParse(width);
+  if (!checked.success) return Promise.reject(new Error(`A width of 160 to 4096 px, not ${String(width)}`));
+  return withFileLock(root, path.join(designDir(root, slug), MANIFEST_FILE), async () => {
+    const read = await readManifest(root, slug);
+    if (!read.manifest) throw new Error(read.error);
+    if (!read.manifest.artboards.some((artboard) => artboard.id === artboardId)) throw new Error(`No artboard ${artboardId}`);
+    const artboards = read.manifest.artboards.map((artboard) => (artboard.id === artboardId ? { ...artboard, width: checked.data } : artboard));
     await writeManifest(root, slug, { ...read.manifest, artboards });
   });
 }

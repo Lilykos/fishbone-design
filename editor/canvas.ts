@@ -1,5 +1,5 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
-import { type Anchor, type Comment, type CommentStatus, DESIGN_DIR, type DesignKind, isOpen, type MoveStyle, type Rect, type TextTarget } from "../shared/design";
+import { type Anchor, type Comment, type CommentStatus, DESIGN_DIR, type DesignKind, isOpen, type MoveStyle, type Rect, SIZE_PRESETS, type TextTarget } from "../shared/design";
 import { applyTweaksPrompt, commentsPrompt, fixDesignPrompt, tweaksPrompt } from "../shared/prompts";
 import { agentKindName } from "../shared/agent-name";
 import type { DefaultAgent } from "../shared/settings";
@@ -104,6 +104,8 @@ export interface CanvasApi {
   saveTweaks(slug: string, values: TweakValues): Promise<{ values: TweakValues; versions: Record<string, string> }>;
   /** Pins an artboard on the canvas, or with null returns it to the automatic layout. */
   moveArtboard(slug: string, artboardId: string, position: { x: number; y: number } | null): Promise<void>;
+  /** Saves an artboard's width; its height and the rest of the design stay as they were. */
+  resizeArtboard(slug: string, artboardId: string, width: number): Promise<void>;
   /**
    * Sends a message to the agent of the design the request names (Orca: a request file and one line in
    * its terminal). The request carries its design, agent and facts, captured before anything is awaited.
@@ -187,7 +189,8 @@ interface LabelNodes {
   reloadText: HTMLSpanElement;
   /** On the label: how many elements of this page the hovered tweak drives. */
   badge: HTMLSpanElement;
-  size: HTMLSpanElement;
+  /** The size ("834 × 1194"): a button that opens the artboard's menu. */
+  size: HTMLButtonElement;
   /** "Changed": the agent changed this page since the person last looked. */
   changed: HTMLSpanElement;
 }
@@ -248,6 +251,15 @@ interface Board {
   pageLoaded: boolean;
   /** The frame no longer shows the design's page (it navigated by itself): nothing is sent to it, and the design is loaded again. */
   left: boolean;
+  /** The width the artboard had when the design was opened: what "Back to" in its menu returns to. */
+  openedWidth: number;
+  /** The width shown while its edge is dragged or keyed, before it is saved; null otherwise. */
+  liveWidth: number | null;
+  /** The edge's handle, and the readout beside it. */
+  handle: HTMLDivElement;
+  readout: HTMLDivElement;
+  /** A keyed width is saved this long after the last key. */
+  resizeTimer: ReturnType<typeof setTimeout> | null;
   /** When the design was last loaded again because its page left, so a page that keeps leaving is not loaded forever. */
   leftAt: number;
 }
@@ -255,7 +267,8 @@ interface Board {
 type UndoEntry =
   | { kind: "element"; boardId: string; dcId: string; before: MoveStyle; after: MoveStyle }
   | { kind: "text"; boardId: string; target: TextTarget; before: string; after: string }
-  | { kind: "artboard"; boardId: string; before: { x: number; y: number } | null; after: { x: number; y: number } | null };
+  | { kind: "artboard"; boardId: string; before: { x: number; y: number } | null; after: { x: number; y: number } | null }
+  | { kind: "width"; boardId: string; before: number; after: number };
 
 type Popover =
   | {
@@ -1124,7 +1137,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       Object.assign(board.wrap.style, {
         left: `${rect.x}px`,
         top: `${rect.y}px`,
-        width: `${rect.width}px`,
+        width: `${board.liveWidth ?? rect.width}px`,
         height: `${rect.height}px`,
       });
       if (board.frame) board.frame.style.height = `${rect.height}px`;
@@ -1175,7 +1188,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const badge = el("span", "dc-count");
     const changed = el("span", "dc-changed", t("changedTag"));
     changed.hidden = true;
-    return { name, status, statusText, reload, reloadIcon, reloadText, badge, size: el("span", ""), changed };
+    const size = el("button", "dc-board-size");
+    size.type = "button";
+    size.setAttribute("aria-haspopup", "menu");
+    size.setAttribute("aria-expanded", "false");
+    return { name, status, statusText, reload, reloadIcon, reloadText, badge, size, changed };
   }
 
   function placedNow(): Placed[] {
@@ -1210,18 +1227,19 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   /** What a label's width depends on besides its text, in one string. */
   function labelSpaceKey(board: Board): string {
     const reserved = (board.tweakCounts ? BADGE_SPACE : 0) + (mode === "move" ? GRIP_SPACE : 0) + (changedBoards.has(board.view.id) ? CHANGED_SPACE : 0);
-    return `${reserved}|${labelRoom(board.view.width * view.zoom, nextLabelPx(placedNow(), board.view.id, view.zoom))}`;
+    return `${reserved}|${labelRoom((board.liveWidth ?? board.view.width) * view.zoom, nextLabelPx(placedNow(), board.view.id, view.zoom))}`;
   }
 
   function boardLabel(board: Board, measure = labelMeasurer()): void {
     const { view: artboard, nodes } = board;
     const group = artboard.group || undefined;
+    const width = board.liveWidth ?? artboard.width;
     const size = artboard.height
-      ? `${artboard.width} × ${artboard.height}`
+      ? `${width} × ${artboard.height}`
       : board.cropped
-        ? `${artboard.width} × ${t("heightCapped")} · ${t("cropped")}`
-        : `${artboard.width}`;
-    const onScreen = artboard.width * view.zoom;
+        ? `${width} × ${t("heightCapped")} · ${t("cropped")}`
+        : `${width}`;
+    const onScreen = width * view.zoom;
     const numberOnly = onScreen < NUMBER_ONLY_PX;
     // Orca: the tooltip always names every part, group included (the group is drawn as a heading above its row).
     board.label.title = [artboard.title, size, group].filter(Boolean).join(" · ");
@@ -1286,6 +1304,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     nodes.changed.hidden = !tagged || hideName || statusShape === "icon";
     nodes.size.hidden = !showSize;
     nodes.size.textContent = size;
+    nodes.size.setAttribute("aria-label", t("sizeMenuTip", { title: artboard.title, size }));
+    nodes.size.title = t("sizeMenuTip", { title: artboard.title, size });
     board.labelZoom = view.zoom;
     board.labelSpace = labelSpaceKey(board);
   }
@@ -1581,7 +1601,20 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     label.append(nodes.name, nodes.status, nodes.reload, nodes.badge, nodes.size, nodes.changed);
     const loading = el("div", "dc-board-loading");
     loading.setAttribute("aria-hidden", "true");
-    wrap.append(label, loading);
+    // The edge's handle: a strip along the right edge, drawn at a constant size on screen (see styles.ts).
+    const handle = el("div", "dc-board-resize");
+    handle.setAttribute("role", "slider");
+    handle.tabIndex = 0;
+    handle.hidden = mode === "preview";
+    handle.setAttribute("aria-label", t("resizeHandle", { title: artboard.title }));
+    handle.title = t("resizeHandleHint");
+    handle.setAttribute("aria-valuemin", "160");
+    handle.setAttribute("aria-valuemax", "4096");
+    handle.setAttribute("aria-orientation", "horizontal");
+    const readout = el("div", "dc-board-readout");
+    readout.setAttribute("aria-hidden", "true");
+    readout.hidden = true;
+    wrap.append(label, loading, handle, readout);
     world.append(wrap);
     const board: Board = {
       view: artboard,
@@ -1614,7 +1647,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       pageLoaded: false,
       left: false,
       leftAt: 0,
+      openedWidth: artboard.width,
+      liveWidth: null,
+      handle,
+      readout,
+      resizeTimer: null,
     };
+    wireResize(board);
     label.addEventListener("pointerdown", (event) => {
       clearChanged(artboard.id);
       startBoardDrag(board, event);
@@ -1625,7 +1664,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     });
     // Orca: double-click the label, or Enter on it, goes to that board at 100% (or fitted to it when it is bigger).
     label.addEventListener("dblclick", (event) => {
-      if ((event.target as HTMLElement).closest("button.dc-board-reload")) return;
+      if ((event.target as HTMLElement).closest("button.dc-board-reload, button.dc-board-size")) return;
       openBoard(artboard.id);
     });
     nodes.name.addEventListener("keydown", (event) => {
@@ -1637,6 +1676,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     // The Reload button is not the drag handle, so its press does not start a drag.
     nodes.reload.addEventListener("pointerdown", (event) => event.stopPropagation());
     nodes.reload.addEventListener("click", () => void reloadBoard(board));
+    nodes.size.addEventListener("pointerdown", (event) => event.stopPropagation());
+    nodes.size.addEventListener("click", (event) => {
+      event.stopPropagation();
+      toggleBoardMenu(board, nodes.size);
+    });
     loadFrame(board);
     boardLabel(board);
     queueMounts();
@@ -1662,8 +1706,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       const reload = !ours && (existing.view.version !== artboard.version || existing.view.html !== artboard.html);
       const resized = existing.view.width !== artboard.width || existing.view.height !== artboard.height;
       existing.view = artboard;
-      if (existing.frame) existing.frame.style.width = `${artboard.width}px`;
-      if (existing.idle) existing.idle.style.width = `${artboard.width}px`;
+      // A width being dragged or keyed stays on screen until it is saved.
+      const shownWidth = existing.liveWidth ?? artboard.width;
+      if (existing.frame) existing.frame.style.width = `${shownWidth}px`;
+      if (existing.idle) existing.idle.style.width = `${shownWidth}px`;
       if (artboard.height) existing.height = artboard.height;
       // Every reload waits for the typing in this page: a reload would lose what is being typed.
       if (reload) {
@@ -2438,6 +2484,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
     mode = next;
     root.dataset.mode = mode;
+    for (const board of boards.values()) board.handle.hidden = mode === "preview";
+    if (mode === "preview") closePopup();
     // The move grip takes room in each label, so the labels are fitted again.
     if (wasMove !== (mode === "move")) {
       for (const board of boards.values()) board.labelZoom = NaN;
@@ -2725,6 +2773,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
    */
   async function flushMoves(): Promise<void> {
     await Promise.all([...pendingMoves.keys()].map((key) => flush(key)));
+    await Promise.all([...boards.values()].map((board) => commitWidth(board)));
     await Promise.all([...boards.values()].map((board) => board.writing));
   }
 
@@ -2743,6 +2792,17 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       // A refused change leaves the page showing text the file does not have: the board is loaded again from the design.
       if (!written && slug === owner) void reloadBoard(board);
       return written;
+    }
+    if (entry.kind === "width") {
+      const width = entry[side];
+      try {
+        await api.resizeArtboard(owner, entry.boardId, width);
+        if (slug === owner) setBoardWidth(board, width);
+        return true;
+      } catch (error) {
+        toast(t("resizeFailed", { error: describeFailure(error) }), { error: true });
+        return false;
+      }
     }
     const position = entry[side];
     try {
@@ -2808,7 +2868,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const last = lastPress;
     lastPress = { id: board.view.id, at: event.timeStamp, x: event.clientX, y: event.clientY };
     const again = !!last && last.id === board.view.id && event.timeStamp - last.at <= DOUBLE_PRESS_MS && Math.hypot(event.clientX - last.x, event.clientY - last.y) <= 4;
-    if (again && board.placed && !(event.target as HTMLElement).closest("button.dc-board-reload")) {
+    if (again && board.placed && !(event.target as HTMLElement).closest("button.dc-board-reload, button.dc-board-size")) {
       lastPress = null;
       event.preventDefault();
       openBoard(board.view.id);
@@ -2863,6 +2923,151 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     board.label.addEventListener("pointermove", move);
     board.label.addEventListener("pointerup", up);
     board.label.addEventListener("pointercancel", up);
+  }
+
+  // ---- Artboard width ----------------------------------------------------------------------
+  // The strip on an artboard's right edge changes its width live (the page reflows as in a narrower or wider browser);
+  // the width is saved once, on release, a menu choice, or a moment after the last key.
+
+  const MIN_WIDTH = 160;
+  const MAX_WIDTH = 4096;
+  /** A drag snaps to a device width when it is this close on screen. */
+  const SNAP_PX = 8;
+  const KEY_SAVE_MS = 500;
+  const DEVICES = [
+    { name: "sizeMobile", width: SIZE_PRESETS.mobile.width },
+    { name: "sizeTablet", width: SIZE_PRESETS.tablet.width },
+    { name: "sizeDesktop", width: SIZE_PRESETS.desktop.width },
+  ] as const;
+
+  function deviceName(width: number): string | null {
+    const found = DEVICES.find((device) => device.width === width);
+    return found ? t(found.name) : null;
+  }
+
+  /** Shows a width that is not saved yet: the frame, the readout, the label and the handle's value. */
+  function showLiveWidth(board: Board, width: number): void {
+    board.liveWidth = width;
+    board.wrap.style.width = `${width}px`;
+    if (board.frame) board.frame.style.width = `${width}px`;
+    if (board.idle) board.idle.style.width = `${width}px`;
+    const device = deviceName(width);
+    board.readout.textContent = device ? t("widthReadoutDevice", { width: String(width), device }) : t("widthReadout", { width: String(width) });
+    board.readout.hidden = false;
+    board.handle.setAttribute("aria-valuenow", String(width));
+    board.handle.setAttribute("aria-valuetext", board.readout.textContent);
+    boardLabel(board);
+    positionPopover();
+  }
+
+  /** Makes a width the artboard's own, in memory: the neighbours are laid out again around it. */
+  function setBoardWidth(board: Board, width: number): void {
+    board.view = { ...board.view, width };
+    board.liveWidth = null;
+    board.readout.hidden = true;
+    board.handle.setAttribute("aria-valuenow", String(width));
+    board.handle.removeAttribute("aria-valuetext");
+    board.wrap.style.width = `${width}px`;
+    if (board.frame) board.frame.style.width = `${width}px`;
+    if (board.idle) board.idle.style.width = `${width}px`;
+    userMoved = true;
+    boardLabel(board);
+    queueLayout();
+  }
+
+  /** Saves the width on show (or `to`, a menu choice) and remembers it for Undo. A width equal to the saved one writes nothing. */
+  async function commitWidth(board: Board, to = board.liveWidth): Promise<void> {
+    if (board.resizeTimer) clearTimeout(board.resizeTimer);
+    board.resizeTimer = null;
+    const owner = slug;
+    if (to === null || !owner) return;
+    const from = board.view.width;
+    setBoardWidth(board, to);
+    if (to === from) return;
+    try {
+      await api.resizeArtboard(owner, board.view.id, to);
+      remember(owner, { kind: "width", boardId: board.view.id, before: from, after: to });
+    } catch (error) {
+      if (slug === owner) setBoardWidth(board, from);
+      toast(t("resizeFailed", { error: describeFailure(error) }), { error: true });
+    }
+  }
+
+  function wireResize(board: Board): void {
+    const { handle } = board;
+    handle.setAttribute("aria-valuenow", String(board.view.width));
+    let drag: { x: number; width: number; zoom: number } | null = null;
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      event.stopPropagation();
+      event.preventDefault();
+      if (board.resizeTimer) clearTimeout(board.resizeTimer);
+      closePopup();
+      drag = { x: event.clientX, width: board.liveWidth ?? board.view.width, zoom: view.zoom };
+      handle.setPointerCapture?.(event.pointerId);
+      // The pages stop taking the pointer, so the drag goes on over them.
+      world.classList.add("dc-panning");
+      board.wrap.classList.add("dc-resizing");
+    });
+    handle.addEventListener("pointermove", (event) => {
+      if (!drag) return;
+      let width = Math.round(drag.width + (event.clientX - drag.x) / drag.zoom);
+      width = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, width));
+      const near = DEVICES.filter((device) => Math.abs(device.width - width) * drag!.zoom <= SNAP_PX).sort((a, b) => Math.abs(a.width - width) - Math.abs(b.width - width))[0];
+      showLiveWidth(board, near ? near.width : width);
+    });
+    const end = (save: boolean) => {
+      if (!drag) return;
+      drag = null;
+      board.wrap.classList.remove("dc-resizing");
+      if (mode !== "hand" && !spaceHeld) world.classList.remove("dc-panning");
+      if (save) void commitWidth(board);
+      else setBoardWidth(board, board.view.width);
+    };
+    handle.addEventListener("pointerup", () => end(true));
+    handle.addEventListener("pointercancel", () => end(false));
+    handle.addEventListener("keydown", (event) => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === "Enter" || event.key === "ContextMenu") {
+        event.preventDefault();
+        event.stopPropagation();
+        // The menu hangs from the label, where a pointer would have found it: the handle is as tall as the page.
+        toggleBoardMenu(board, board.nodes.size.hidden ? board.nodes.name : board.nodes.size);
+        return;
+      }
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const step = (event.shiftKey ? 1 : 10) * (event.key === "ArrowRight" ? 1 : -1);
+      showLiveWidth(board, Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, (board.liveWidth ?? board.view.width) + step)));
+      if (board.resizeTimer) clearTimeout(board.resizeTimer);
+      board.resizeTimer = setTimeout(() => void commitWidth(board), KEY_SAVE_MS);
+    });
+    // Leaving the handle saves what was keyed: nothing waits on a timer once the focus is elsewhere.
+    handle.addEventListener("blur", () => {
+      if (board.resizeTimer) void commitWidth(board);
+    });
+  }
+
+  /** What an artboard's menu offers. Entries for more actions are added here. */
+  function boardMenuEntries(board: Board): PopupItem[] {
+    const current = board.view.width;
+    const entries: PopupItem[] = DEVICES.map((device) => ({
+      label: t(device.name),
+      meta: String(device.width),
+      checked: current === device.width,
+      onPick: () => void commitWidth(board, device.width),
+    }));
+    if (board.openedWidth !== current) {
+      entries.push(null, { label: t("sizeBack", { width: String(board.openedWidth) }), onPick: () => void commitWidth(board, board.openedWidth) });
+    }
+    return entries;
+  }
+
+  function toggleBoardMenu(board: Board, anchor: HTMLElement): void {
+    if (popup?.anchor === anchor) return closePopup();
+    openPopup(anchor, boardMenuEntries(board), false);
   }
 
   // ---- Tweaks ------------------------------------------------------------------------------

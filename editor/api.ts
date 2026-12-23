@@ -212,6 +212,9 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = {}, 
     moveArtboard: async (slug, artboardId, position) => {
       await call("dc.moveArtboard", { slug, artboardId, position });
     },
+    resizeArtboard: async (slug, artboardId, width) => {
+      await call("dc.resizeArtboard", { slug, artboardId, width });
+    },
     sendToAgent,
     sendAgents: (slug) => (hooks.agents ? hooks.agents(slug) : Promise.resolve(null)),
     sendTarget: () => (hooks.target ? hooks.target() : Promise.resolve(null)),
