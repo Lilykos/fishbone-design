@@ -187,6 +187,23 @@ export const threadEntrySchema = z.object({
 });
 export type ThreadEntry = z.infer<typeof threadEntrySchema>;
 
+/** Where a design's comment images live: <slug>/.comments/<comment id>-<n>.<ext>, named by the worker (worker/images.ts). */
+export const COMMENTS_DIR = ".comments";
+/** The most images a comment carries, the largest each may be, and the types the worker accepts (checked on the bytes, never SVG). */
+export const COMMENT_IMAGE_LIMIT = 3;
+export const COMMENT_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+export const COMMENT_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
+/** The only form of a comment image's file name. */
+export const COMMENT_IMAGE_NAME = /^(c-[a-z0-9]{4,32})-([1-9]\d?)\.(png|jpg|webp|gif)$/;
+/** Why a picked, pasted or dropped file can't go on a comment, or null when it can (the worker checks the bytes again). */
+export function commentImageProblem(file: { type: string; size: number }): "type" | "size" | "empty" | null {
+  if (!(COMMENT_IMAGE_TYPES as readonly string[]).includes(file.type)) return "type";
+  if (file.size === 0) return "empty";
+  if (file.size > COMMENT_IMAGE_MAX_BYTES) return "size";
+  return null;
+}
+export const commentImageSchema = z.string().max(64).regex(COMMENT_IMAGE_NAME, "A comment image's file name");
+
 export const commentSchema = z.object({
   id: z.string().regex(/^c-[a-z0-9]{4,32}$/),
   /** Shown on the pin; never reused within a design. */
@@ -201,6 +218,8 @@ export const commentSchema = z.object({
   resolution: z.string().max(2000).optional(),
   /** The exchange before the latest round, oldest first: set when a resolved comment is reopened. */
   thread: z.array(threadEntrySchema).max(THREAD_LIMIT).optional(),
+  /** The pictures the person attached: file names in the design's .comments/ folder, at most COMMENT_IMAGE_LIMIT. */
+  images: z.array(commentImageSchema).max(COMMENT_IMAGE_LIMIT).optional(),
 });
 export type Comment = z.infer<typeof commentSchema>;
 

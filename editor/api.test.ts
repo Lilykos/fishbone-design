@@ -134,3 +134,42 @@ test('S4: the pages the editor keeps between loads stay within their budget', as
   await api.getDesign('a')
   assert.deepEqual(fetched, ['a', 'b', 'c', 'a'], 'the oldest was let go to stay within 100 characters')
 })
+
+test('a comment\'s images go up in parts first, and the comment names their upload ids', async () => {
+  const seen: Array<[string, any]> = []
+  let n = 0
+  const request: Requester = async (name, input) => {
+    seen.push([name, input])
+    if (name === 'dc.image.begin') return { id: `u${++n}` }
+    if (name === 'dc.comment.add' || name === 'dc.comment.update') return { comment: { id: 'c-1' } }
+    return {}
+  }
+  const api = createApi('w1', request)
+  const big = new File([new Uint8Array(CHUNK)], 'a.png', { type: 'image/png' })
+  const small = new File([new Uint8Array(5)], 'b.png', { type: 'image/png' })
+  await api.addComment('x', 'hi', {} as any, [big, small])
+  const parts = seen.filter(([name]) => name === 'dc.image.part')
+  assert.ok(parts.length >= 3, 'the big one needed more than one part')
+  assert.ok(parts.every(([, input]) => input.part.length <= CHUNK))
+  assert.deepEqual(seen.find(([name]) => name === 'dc.comment.add')![1].uploads.sort(), ['u1', 'u2'])
+  assert.ok(!seen.some(([name]) => name === 'dc.image.commit'), 'the comment, not a commit, stores them')
+  seen.length = 0
+  await api.updateComment('x', 'c-1', { body: 'b', addImages: [small], removeImages: ['c-1-1.png'] })
+  const update = seen.find(([name]) => name === 'dc.comment.update')![1]
+  assert.deepEqual([update.uploads, update.removeImages], [['u3'], ['c-1-1.png']])
+  seen.length = 0
+  await api.updateComment('x', 'c-1', { body: 'b' })
+  assert.deepEqual(seen[0]![1], { ws: 'w1', slug: 'x', id: 'c-1', body: 'b' }, 'no images, no extra fields')
+})
+
+test('a comment image is read in chunks of one transfer and comes back as base64 with its type', async () => {
+  const data = 'QUJD'.repeat(CHUNK / 2)
+  const request: Requester = async (name, input: any) => {
+    assert.equal(name, 'dc.comment.image')
+    const end = Math.min(data.length, input.offset + CHUNK)
+    return { chunk: data.slice(input.offset, end), offset: end, total: data.length, done: end >= data.length, transfer: 't1', type: 'image/png' }
+  }
+  const got = await createApi('w1', request).commentImage!('x', 'c-ab12-1.png')
+  assert.equal(got.type, 'image/png')
+  assert.equal(got.base64, data)
+})

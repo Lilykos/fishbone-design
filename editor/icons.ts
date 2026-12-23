@@ -3,6 +3,7 @@
 const PATHS = {
   pointer: '<path d="M4.04 4.04 10.4 20l2.32-6.94L19.66 10.4z"/><path d="m13 13 6 6"/>',
   comment: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22z"/>',
+  image: '<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
   plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
   minus: '<path d="M5 12h14"/>',
   fit: '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>',
