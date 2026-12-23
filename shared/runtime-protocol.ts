@@ -61,7 +61,11 @@ export type ToRuntime =
   /** CSS custom properties on the page's root; "" removes one so the page's own value applies. */
   | { mark: typeof PROTOCOL_MARK; type: "tweaks"; vars: Record<string, string> }
   /** The pointer is over the canvas, not this page; iframes do not always hear it leave. */
-  | { mark: typeof PROTOCOL_MARK; type: "clear-hover" };
+  | { mark: typeof PROTOCOL_MARK; type: "clear-hover" }
+  /** Run the Checks tab's checks on this page; it answers with a `checks` message. */
+  | { mark: typeof PROTOCOL_MARK; type: "checks-run" }
+  /** Outline the element a Checks finding is about, for a moment. */
+  | { mark: typeof PROTOCOL_MARK; type: "checks-show"; dcId?: string; path: string };
 
 /** A message to the runtime before the marker is added. */
 export type RuntimeCommand = ToRuntime extends infer Message
@@ -69,6 +73,26 @@ export type RuntimeCommand = ToRuntime extends infer Message
     ? Omit<Message, "mark">
     : never
   : never;
+
+/**
+ * One thing the Checks tab found. The page reports facts (numbers and the words of an element); the canvas writes the
+ * sentence, so nothing a page says is shown as anything but text. Counts and lengths are capped as for a pick.
+ */
+const factCount = z.number().int().min(0).max(100000);
+const checkFinding = <K extends string, S extends z.ZodRawShape>(kind: K, shape: S) => z.object({ kind: z.literal(kind), picked: pickedSchema, ...shape });
+export const checkFindingSchema = z.discriminatedUnion("kind", [
+  /** Text under WCAG AA: `ratio` is what it has, `needed` what text of its size must have. */
+  checkFinding("contrast", { text: pickedLine(120), ratio: z.number().finite().min(1).max(21), needed: z.union([z.literal(3), z.literal(4.5)]) }),
+  /** An image, image button or role=img with no name; `name` is the file name when the page gives one. */
+  checkFinding("no-alt", { what: z.enum(["image", "input", "role"]), name: pickedLine(120) }),
+  /** The page is wider than its artboard (`page` against `view`); the element sticks out `over` px. `label` is empty when none is found. */
+  checkFinding("overflow-x", { over: factCount, page: factCount, view: factCount, label: pickedLine(120) }),
+  /** Text cut off by its own box, `cut` px of it along `axis`. */
+  checkFinding("clipped", { text: pickedLine(120), cut: factCount, axis: z.enum(["x", "y"]) }),
+]);
+export type CheckFinding = z.infer<typeof checkFindingSchema>;
+/** At most this many findings per artboard. */
+export const MAX_CHECK_FINDINGS = 50;
 
 const base = { mark: z.literal(PROTOCOL_MARK) };
 
@@ -126,6 +150,8 @@ export const fromRuntimeSchema = z.discriminatedUnion("type", [
   z.object({ ...base, type: z.literal("uneditable"), reason: z.enum(["no-text", "svg"]) }),
   /** Text editing started or ended; the canvas holds reloads of the page meanwhile. */
   z.object({ ...base, type: z.literal("editing"), on: z.boolean() }),
+  /** What the Checks tab's checks found on this page, the worst first. */
+  z.object({ ...base, type: z.literal("checks"), findings: z.array(checkFindingSchema).max(MAX_CHECK_FINDINGS) }),
   /** A click on a link to another page of the design, e.g. `checkout.html`. */
   z.object({ ...base, type: z.literal("navigate"), file: z.string().max(200) }),
 ]);

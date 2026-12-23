@@ -2,7 +2,7 @@
 import { PROTOCOL_MARK } from "../shared/runtime-protocol";
 import { PIN_COLORS } from "../shared/pin-colors";
 import { COMMENT_CURSOR } from "./cursors";
-import { FAN_OUT_PINS_SRC, JOIN_TEXTS_SRC, PIN_POSITION_SRC } from "./runtime-helpers";
+import { CHECKS_SRC, FAN_OUT_PINS_SRC, JOIN_TEXTS_SRC, PIN_POSITION_SRC } from "./runtime-helpers";
 
 /**
  * Runs inside every artboard's iframe. Plain JavaScript in a string, not a compiled function: a
@@ -10,13 +10,14 @@ import { FAN_OUT_PINS_SRC, JOIN_TEXTS_SRC, PIN_POSITION_SRC } from "./runtime-he
  *
  * It draws hover and selection boxes, numbered comment pins and layout guides in a shadow root,
  * reports picked elements, moves elements and edits text in the Move tool, applies tweak values and
- * shows which elements a tweak drives, forwards zoom and pan gestures, and reports the page height.
+ * shows which elements a tweak drives, runs the Checks tab's checks and outlines what one found, forwards zoom and pan gestures, and reports the page height.
  * It only ever talks to its parent window.
  */
 export const RUNTIME_SOURCE = String.raw`(function () {
   ${JOIN_TEXTS_SRC}
   ${PIN_POSITION_SRC}
   ${FAN_OUT_PINS_SRC}
+  ${CHECKS_SRC}
   "use strict";
   var MARK = ${JSON.stringify(PROTOCOL_MARK)};
   // Told by the canvas for each load (see buildSrcdoc): every message carries it, so the canvas can tell this page from
@@ -31,6 +32,9 @@ export const RUNTIME_SOURCE = String.raw`(function () {
   var scale = 1;
   var hovered = null;
   var picked = null;
+  // The element a Checks finding points at, outlined for a moment
+  var checkShown = null;
+  var checkTimer = null;
   var host = null;
   var layer = null;
   var hoverBox = null;
@@ -864,6 +868,7 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     if (areaOn) outline = areaDrag.rect;
     else if (picked && pickRegion) outline = pickRegion;
     else if (picked && picked.isConnected) outline = pageRect(picked);
+    else if (checkShown && checkShown.isConnected) outline = pageRect(checkShown);
     else if (mode !== "preview" && selectedId) {
       for (var p = 0; p < pins.length; p++) if (pins[p].id === selectedId && pins[p].region) outline = pins[p].region;
     }
@@ -978,6 +983,15 @@ export const RUNTIME_SOURCE = String.raw`(function () {
       reportTweakUses();
     } else if (data.type === "tweak-show") {
       tweakShown = typeof data.name === "string" && /^--[A-Za-z0-9_-]{1,60}$/.test(data.name) ? data.name : null;
+    } else if (data.type === "checks-run") {
+      var found = [];
+      try { found = runChecks(); } catch (e) { found = []; }
+      post({ type: "checks", findings: found });
+    } else if (data.type === "checks-show") {
+      var shownEl = find({ dcId: typeof data.dcId === "string" ? data.dcId : "", path: typeof data.path === "string" ? data.path : "" });
+      if (checkTimer) clearTimeout(checkTimer);
+      checkShown = shownEl && !isOurs(shownEl) ? shownEl : null;
+      checkTimer = setTimeout(function () { checkShown = null; schedule(); }, 2600);
     } else if (data.type === "pins") {
       pins = Array.isArray(data.pins) ? data.pins : [];
       selectedId = data.selectedId || null;
