@@ -271,9 +271,13 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 /* The focus ring fades in and out: canvas.ts drops .dc-focus 300 ms before the outline is gone. */
 .dc-board-frame { outline: 2px solid transparent; outline-offset: 2px; transition: outline-color 300ms ease; }
 .dc-board.dc-focus .dc-board-frame { outline-color: var(--dc-accent); }
-.dc-board-error { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center;
-  background: var(--dc-surface); color: var(--dc-danger); border: 1px dashed var(--dc-border); font-size: 14px;
-  overflow: auto; overflow-wrap: anywhere; }
+.dc-board-error { position: absolute; inset: 0; display: grid; place-items: center; text-align: center;
+  background: color-mix(in srgb, var(--dc-fg) 4%, var(--dc-surface)); color: var(--dc-danger-ink, var(--dc-danger)); border: 1px dashed var(--dc-border); font-size: 13px; line-height: 18px;
+  overflow: hidden; overflow-wrap: anywhere; }
+/* The message keeps its size on screen whatever the zoom, as the labels do: drawn with the page, it was a few pixels tall
+   at Fit and nobody could read why the page is missing. Its box is the board's width on screen, then scaled back. */
+.dc-board-error.dc-tiny .dc-board-error-text { display: none; }
+.dc-board-error-text { box-sizing: border-box; width: calc(100% * var(--dc-zoom, 1)); padding: 12px; transform: scale(calc(1 / var(--dc-zoom, 1))); }
 .dc-banner { display: flex; align-items: center; gap: 8px; margin: 8px; padding: 8px 8px 8px 12px; border-radius: var(--dc-radius); background: color-mix(in srgb, var(--dc-danger) 14%, var(--dc-surface));
   color: var(--dc-fg); border: 1px solid color-mix(in srgb, var(--dc-danger) 40%, transparent); position: absolute; left: 0; right: 0; top: 0; z-index: 3; }
 .dc-banner-icon { display: grid; flex: none; color: var(--dc-danger); }
@@ -486,6 +490,7 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-side-foot .dc-hint { margin-right: 0; font-size: 11px; line-height: 16px; text-align: center; }
 /* Tweaks footer: the primary button, then the text buttons and the hint, all on the list's left edge (12px, as the tweak text). */
 .dc-tweak-foot { padding-left: 12px; }
+.dc-tweak-foot .dc-hint { text-align: start; }
 .dc-tweak-foot .dc-row.dc-tweak-actions { justify-content: flex-start; }
 .dc-tweak-quiet { display: flex; flex-wrap: wrap; align-items: center; }
 .dc-tweak-quiet:empty, .dc-tweak-foot .dc-hint:empty { display: none; }
@@ -516,7 +521,10 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-side-empty { padding: 10px; color: var(--dc-muted); }
 
 /* Orca additions */
-.dc-btn.dc-mini { width: 22px; height: 22px; padding: 0; }
+/* Only an icon is a 22px square. A small button with a word (Cancel, Delete, Retry, Show more) is as wide as its word:
+   sized as a square, its word spilled out and two of them side by side drew on top of each other. */
+.dc-btn.dc-icon.dc-mini { width: 22px; height: 22px; padding: 0; }
+.dc-btn.dc-mini:not(.dc-icon) { width: auto; white-space: nowrap; }
 /* The send sheet is a family dialog (guide 5.10): radius 12, padding 24, gap 16, at most 560 wide, over a 45% black backdrop. */
 .dc-sheet-veil { position: absolute; inset: 0; z-index: 50; display: grid; place-items: center; background: var(--dc-backdrop);
   animation: dc-fade 120ms linear both; }
@@ -527,7 +535,13 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-sheet .dc-facts { padding: 0; gap: 4px 24px; }
 .dc-sheet pre { margin: 0; flex: none; min-height: 0; max-height: 40vh; overflow: auto; padding: 10px; border-radius: 6px; background: color-mix(in srgb, var(--dc-fg) 6%, var(--dc-bg));
   font: 12px/18px var(--dc-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.dc-sheet select { flex: 1; min-width: 0; min-height: 28px; padding: 4px 8px; border-radius: 6px; border: 0; box-shadow: inset 0 0 0 1px var(--orca-input, var(--dc-border)); background: var(--dc-bg); color: var(--dc-fg); font: inherit; font-size: 12px; }
+/* The agent picker is drawn as the family's field with its own chevron: the system's select came with a black fill in dark themes. */
+.dc-sheet select { flex: 1; min-width: 0; min-height: 28px; padding: 4px 28px 4px 8px; border-radius: 6px; border: 0; box-shadow: inset 0 0 0 1px var(--orca-input, var(--dc-border)); color: var(--dc-fg); font: inherit; font-size: 12px;
+  -webkit-appearance: none; appearance: none; text-overflow: ellipsis; cursor: pointer;
+  background: color-mix(in srgb, var(--dc-fg) 4%, var(--dc-surface)) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238b8d98' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 8px center / 14px 14px; }
+.dc-sheet select:hover:not(:disabled) { background-color: color-mix(in srgb, var(--dc-fg) 8%, var(--dc-surface)); }
+.dc-sheet select:focus-visible { outline: 2px solid Highlight; outline-offset: 1px; }
+.dc-sheet select:disabled { cursor: default; opacity: .6; }
 .dc-sheet .dc-row { flex-wrap: wrap; margin-top: 0; }
 .dc-sheet-agent { display: flex; flex-direction: column; gap: 6px; }
 .dc-sheet-agent > label { font-size: 12px; line-height: 18px; font-weight: 600; color: var(--dc-fg); }

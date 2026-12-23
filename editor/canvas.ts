@@ -892,12 +892,20 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     return { type: "zoom", zoom: view.zoom, whole: view.zoom < WHOLE_BOARD_ZOOM, open: small };
   }
 
+  /** Below this width on screen a page's error has no room for its words: the label's mark says the page is broken, and its tip says why. */
+  const ERROR_TEXT_MIN_PX = 120;
+  function sizeError(board: Board): void {
+    board.error?.classList.toggle("dc-tiny", !!board.placed && board.placed.width * view.zoom < ERROR_TEXT_MIN_PX);
+  }
+
   function applyView(): void {
     if (!zoomQueued && sentZoom !== view.zoom) {
       zoomQueued = true;
       win!.requestAnimationFrame(sendZoom);
     }
     world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`;
+    // What is drawn in the world but must keep its size on screen (a page's error) reads the zoom from here.
+    world.style.setProperty("--dc-zoom", String(view.zoom));
     zoomLabel.textContent = `${Math.round(view.zoom * 100)}%`;
     zoomLabel.setAttribute("aria-label", t("zoomReset", { percent: String(Math.round(view.zoom * 100)) }));
     // The dots travel with the canvas, and vanish once they would be a haze.
@@ -905,7 +913,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     viewport.style.backgroundImage = dots < 8 ? "none" : "";
     viewport.style.backgroundSize = `${dots}px ${dots}px`;
     viewport.style.backgroundPosition = `${view.x}px ${view.y}px`;
-    for (const board of boards.values()) board.label.style.transform = `scale(${1 / view.zoom})`;
+    for (const board of boards.values()) {
+      board.label.style.transform = `scale(${1 / view.zoom})`;
+      sizeError(board);
+    }
     placeHeadings();
     queueLabels();
     queueMounts();
@@ -1416,8 +1427,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       board.idle?.remove();
       board.idle = null;
       board.ready = false;
-      const error = el("div", "dc-board-error", board.view.error ? describePageError(board.view.error) : t("pageMissing"));
+      const error = el("div", "dc-board-error");
+      // The text sits in its own box, which the stylesheet keeps at a readable size on screen at any zoom.
+      error.append(el("span", "dc-board-error-text", board.view.error ? describePageError(board.view.error) : t("pageMissing")));
       board.error = error;
+      sizeError(board);
       board.wrap.append(error);
       markLoad(board);
       return;

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Small buttons with a word:** the Cancel and Delete buttons of the delete question in the design menu no longer
+  draw on top of each other, Try again on the load-error banner no longer runs under its close button, and Show more
+  on a long comment is as wide as its words.
+- **A page that can't be shown:** the reason on its artboard keeps its size on screen at any zoom, so it can be read
+  at Fit. A board too small on screen for words shows only the mark on its label.
+- **Send sheet:** the agent picker is drawn like the other fields, with its own chevron, instead of the system's
+  select.
+- **Tweaks:** the hint under the buttons lines up with them on the left.
+
 ## 1.0.0
 
 **Renamed to fishbone Design**, part of the fishbone family of Orca plugins. The plugin id is now

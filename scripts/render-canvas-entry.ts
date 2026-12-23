@@ -131,7 +131,9 @@ const byLabel = (label: string) => [...document.querySelectorAll("button")].find
       const frame = document.querySelector('[data-board="pricing"] iframe') as HTMLIFrameElement | null;
       (document.querySelector('[data-tool="comment"]') as HTMLElement).click();
       const picked = { dcId: "h", path: "body > h1", tag: "h1", text: "Heading", html: "<h1>Heading</h1>", rect: { x: 360, y: 40, width: 400, height: 60 } };
-      window.dispatchEvent(new MessageEvent("message", { data: { mark: "design-canvas/1", type: "pick", picked, viewport: picked.rect, crumbs: ["body", "h1"] }, source: frame?.contentWindow }));
+      // The canvas takes a message only with the token it gave this load of the page, which the page's document carries.
+      const token = /var TOKEN = "([A-Za-z0-9]*)";/.exec(frame?.srcdoc ?? "")?.[1] ?? "";
+      window.dispatchEvent(new MessageEvent("message", { data: { mark: "design-canvas/1", type: "pick", token, picked, viewport: picked.rect, crumbs: ["body", "h1"] }, source: frame?.contentWindow }));
     } else if (step === "sendall") {
       // Send for real through the sheet: the toast that follows says so.
       click('[data-testid="design-canvas-send"]');

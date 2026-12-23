@@ -11,6 +11,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildPreviewSrcdoc, buildSrcdoc } from './runtime.ts'
+import { CANVAS_CSS } from './styles.ts'
 
 const CHROME = [process.env.CHROME_PATH, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium']
   .find((path): path is string => !!path && existsSync(path))
@@ -419,6 +420,44 @@ test('T28: in Chrome, a tool key typed on a Greek layout reaches the canvas as i
     assert.ok(hit, 'the page reported its result')
     const result = JSON.parse(hit[1]!) as { keys: string[] }
     assert.deepEqual(result.keys, ['v', 'y+meta'])
+  } finally {
+    discard(dir)
+  }
+})
+
+test('in Chrome, a small button with a word is as wide as its word, two of them never overlap, and a small icon button stays a 22px square', async () => {
+  if (!CHROME) {
+    console.log('skipped: no Chrome to load the documents in (set CHROME_PATH)')
+    return
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'dc-mini-'))
+  try {
+    // The markup canvas.ts builds for the delete question in the design menu, the load-error banner and a long comment's toggle.
+    const page = `<!doctype html><html><head><style>${CANVAS_CSS}</style></head><body><div class="dc-root" style="width:320px">
+      <div class="dc-menu" style="width:260px"><div class="dc-menu-item dc-asking"><span class="dc-menu-icon"></span><span class="dc-menu-title">Delete “Quiet Leaf landing page”?</span>
+        <div class="dc-asking-actions"><button id="no" class="dc-btn dc-mini">Cancel</button><button id="yes" class="dc-btn dc-mini dc-mini-danger">Delete</button></div></div></div>
+      <div class="dc-banner"><span class="dc-banner-text">Couldn't load the design.</span><button id="retry" class="dc-btn dc-mini">Try again</button><button id="close" class="dc-btn dc-icon dc-mini"><svg width="14" height="14"></svg></button></div>
+      <button id="more" class="dc-btn dc-mini dc-item-more">Show more</button>
+    </div><script>
+      setTimeout(function () {
+        var box = function (id) { var n = document.getElementById(id); var r = n.getBoundingClientRect(); return { left: r.left, right: r.right, width: r.width, fits: n.scrollWidth <= n.clientWidth }; };
+        document.body.insertAdjacentHTML('beforeend', '<pre id="result">' + JSON.stringify({ no: box('no'), yes: box('yes'), retry: box('retry'), close: box('close'), more: box('more') }) + '</pre>');
+      }, 100);
+    </script></body></html>`
+    const file = join(dir, 'mini.html')
+    writeFileSync(file, page)
+    const dumped = await dumpInChrome(file, join(dir, 'profile'))
+    const hit = /<pre id="result">(\{[^<]*\})<\/pre>/.exec(dumped)
+    assert.ok(hit, 'the page reported its result')
+    type Box = { left: number; right: number; width: number; fits: boolean }
+    const result = JSON.parse(hit[1]!) as Record<'no' | 'yes' | 'retry' | 'close' | 'more', Box>
+    for (const id of ['no', 'yes', 'retry', 'more'] as const) {
+      assert.ok(result[id].fits, `${id}: the word fits inside its button: ${JSON.stringify(result[id])}`)
+      assert.ok(result[id].width > 30, `${id}: wider than an icon square: ${result[id].width}`)
+    }
+    assert.ok(result.no.right <= result.yes.left, `Cancel ends before Delete starts: ${JSON.stringify([result.no, result.yes])}`)
+    assert.ok(result.retry.right <= result.close.left, `Try again ends before the close button starts: ${JSON.stringify([result.retry, result.close])}`)
+    assert.equal(result.close.width, 22, 'an icon button is still a 22px square')
   } finally {
     discard(dir)
   }

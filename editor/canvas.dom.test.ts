@@ -607,6 +607,37 @@ test('an artboard whose page cannot be read shows the reason on the board', asyn
   assert.ok(c.$('[data-board="home"] iframe'), 'the other board is unaffected')
 })
 
+test('a page error keeps its size on screen: its words sit in their own box, the world carries the zoom, and a board too small on screen drops the words', async () => {
+  const c = await mount()
+  const broken = { ...c.fake.state.artboards[1]!, html: null, error: 'pricing.html is missing', version: 'v-broken' }
+  c.fake.state.artboards = [c.fake.state.artboards[0]!, broken]
+  c.fake.state.version++
+  c.handle.refresh(['landing'], true)
+  await c.settle(20)
+  const error = c.$('[data-board="pricing"] .dc-board-error')!
+  assert.equal(error.querySelector('.dc-board-error-text')!.textContent, 'pricing.html is missing', 'the words are in the box the stylesheet scales back')
+  const world = c.$('.dc-world')!
+  const shown = () => Number(world.style.getPropertyValue('--dc-zoom'))
+  const scaled = () => Number(/scale\(([\d.e-]+)\)/.exec(world.style.transform)![1])
+  assert.ok(shown() > 0)
+  assert.equal(shown(), scaled(), 'the stylesheet reads the same zoom the world is drawn at')
+  // At 100% the board has room for the words; zoomed far out it has not, and its label's mark stands for them.
+  press(c, c.root, '1')
+  await c.settle(400)
+  assert.equal(shown(), 1)
+  assert.equal(error.classList.contains('dc-tiny'), false, 'room for the words at 100%')
+  const out = () => {
+    const event = new c.dom.win.WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true }) as unknown as Event
+    Object.assign(event, { ctrlKey: true, clientX: 50, clientY: 50 })
+    c.$('.dc-viewport')!.dispatchEvent(event)
+  }
+  for (let i = 0; i < 60 && broken.width * shown() >= 120; i++) out()
+  await c.settle(20)
+  assert.ok(broken.width * shown() < 120, `zoomed out far enough: ${shown()}`)
+  assert.equal(shown(), scaled())
+  assert.equal(error.classList.contains('dc-tiny'), true, 'no room for the words: they are dropped')
+})
+
 // ---- QA batch D: first paint and polish ----
 
 const sideClosed = (c: Mounted) => c.$('.dc-side')!.classList.contains('dc-closed')
