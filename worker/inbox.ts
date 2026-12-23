@@ -120,9 +120,19 @@ export interface WorkspaceSnapshot {
 }
 
 const seenKey = (ws: string) => `inbox:${ws}`;
-/** A cheap version of a page file from its size and time; "" when it can't be read. Changes only when that file is written. */
-export const pageVersionOf = async (file: string): Promise<string> =>
-  stat(file).then((info) => createHash("sha1").update(`${info.size}:${info.mtimeMs}`).digest("hex").slice(0, 12), () => "");
+/** A file's size and time as one stamp; "" when it can't be read. */
+const stampOf = async (file: string): Promise<string> => stat(file).then((info) => `${info.size}:${info.mtimeMs}`, () => "");
+/**
+ * The stamps of the stylesheets in a design folder. The preview inlines the ones a page links (tweaks.css too), so writing one
+ * changes how every page that links it looks, and its version with them.
+ */
+async function sheetsStampOf(dir: string): Promise<string> {
+  const sheets = (await readdir(dir).catch(() => [] as string[])).filter((name) => name.endsWith(".css")).sort();
+  return (await Promise.all(sheets.map(async (name) => `${name}:${await stampOf(path.join(dir, name))}`))).join("|");
+}
+/** A cheap version of a page from its file's size and time and its design's stylesheets; changes when the page or a stylesheet is written. */
+export const pageVersionOf = async (file: string, sheets = ""): Promise<string> =>
+  createHash("sha1").update(`${await stampOf(file)}|${sheets}`).digest("hex").slice(0, 12);
 const mtimeOf = async (file: string): Promise<number> => stat(file).then((info) => Math.round(info.mtimeMs), () => 0);
 
 export interface Inbox {
@@ -267,11 +277,12 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
       const read = await store.readManifest(root, design.slug);
       if (!read.manifest) continue;
       const dir = designDir(root, design.slug);
+      const sheets = await sheetsStampOf(dir);
       const boards = await Promise.all(
         read.manifest.artboards.map(async (artboard) => {
           const at = await mtimeOf(path.join(dir, artboard.file));
           const placeholder = await isPlaceholder(root, design.slug, artboard.file);
-          const version = await pageVersionOf(path.join(dir, artboard.file));
+          const version = await pageVersionOf(path.join(dir, artboard.file), sheets);
           return { id: artboard.id, title: artboard.title, width: artboard.width, height: artboard.height ?? null, placeholder, changed: at >= since - 1_000 && own[artboard.id] !== at, version };
         }),
       );

@@ -129,6 +129,10 @@ test('#91: each artboard of the drawing has its own version, which moves only wh
   utimesSync(path.join(root, 'fishbone-design/onboarding/b2.html'), later, later)
   const after = await versions()
   assert.deepEqual(after.map((version, at) => version === first[at]), [true, false, true, true])
+  // A stylesheet the pages link is written: every preview looks different, so every version moves.
+  writeFileSync(path.join(root, 'fishbone-design/onboarding/style.css'), 'main { color: red }')
+  const restyled = await versions()
+  assert.ok(restyled.every((version, at) => version !== after[at]), 'a stylesheet change moves every page version')
   await worker.deactivate()
 })
 

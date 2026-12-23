@@ -86,8 +86,8 @@ export interface DrawingBoard {
   width: number;
   height: number | null;
   /**
-   * The page file's own version (its size and time), which changes when this page is written and not when another file of the
-   * design is. The panel fetches the preview again only when it changes; absent on older workers, which key it by the design's time.
+   * The page's own version (its file's size and time, and its design's stylesheets'), which changes when this page or a
+   * stylesheet is written and not when another file of the design is. The panel fetches the preview again only when it changes; absent on older workers, which key it by the design's time.
    */
   version?: string;
 }
