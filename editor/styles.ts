@@ -272,6 +272,10 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 /* The focus ring fades in and out: canvas.ts drops .dc-focus 300 ms before the outline is gone. */
 .dc-board-frame { outline: 2px solid transparent; outline-offset: 2px; transition: outline-color 300ms ease; }
 .dc-board.dc-focus .dc-board-frame { outline-color: var(--dc-accent); }
+/* The look at the pages before a round: boards that differ from now keep a warm ring and say so; nothing else on them is live. */
+.dc-looking .dc-board.dc-differs .dc-board-frame { outline: 3px solid var(--dc-warning); outline-offset: 3px; }
+.dc-board-differs { position: absolute; left: 8px; top: 8px; z-index: 1; max-width: calc(100% - 16px); padding: 1px 8px; border-radius: 999px; pointer-events: none; font-size: 12px; line-height: 18px; font-weight: 700;
+  background: color-mix(in srgb, var(--dc-warning) 22%, var(--dc-surface)); color: var(--dc-warning-ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dc-warning) 45%, transparent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dc-board-error { position: absolute; inset: 0; display: grid; place-items: center; text-align: center;
   background: color-mix(in srgb, var(--dc-fg) 4%, var(--dc-surface)); color: var(--dc-danger-ink, var(--dc-danger)); border: 1px dashed var(--dc-border); font-size: 13px; line-height: 18px;
   overflow: hidden; overflow-wrap: anywhere; }
@@ -445,6 +449,22 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-count-n { font-weight: 400; font-size: 11px; line-height: 16px; color: var(--dc-muted); font-variant-numeric: tabular-nums; }
 .dc-callout .dc-count-n { color: inherit; }
 .dc-count-n.dc-when { margin-left: auto; }
+/* A round's See before and Restore, under its facts. */
+.dc-snap { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 0 10px 8px; }
+.dc-snap .dc-btn.dc-mini { box-shadow: inset 0 0 0 1px var(--dc-border); }
+.dc-snap .dc-btn.dc-mini.dc-primary { box-shadow: none; color: var(--dc-accent-fg); }
+.dc-snap .dc-btn.dc-on { background: var(--dc-surface2); }
+.dc-snap-ask { flex: 1 1 100%; font-size: 12px; line-height: 17px; color: var(--dc-fg); }
+/* The bar across the top of the canvas while looking at earlier pages. */
+.dc-look { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; flex: none; min-height: 40px; padding: 6px 12px; font-size: 12px; line-height: 18px;
+  background: color-mix(in srgb, var(--dc-info) 14%, var(--dc-bg)); color: var(--dc-info-ink); box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--dc-info) 32%, transparent); }
+.dc-look[hidden] { display: none; }
+.dc-look > svg { width: 14px; height: 14px; flex: none; }
+.dc-look-title { font-size: 13px; font-weight: 700; color: var(--dc-fg); }
+.dc-look-note { min-width: 0; }
+.dc-look .dc-snap-ask { flex: 1 1 280px; min-width: 0; color: var(--dc-fg); }
+.dc-look .dc-btn.dc-mini { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dc-info) 40%, transparent); }
+.dc-look .dc-btn.dc-mini.dc-primary { box-shadow: none; color: var(--dc-accent-fg); }
 .dc-facts { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 0 10px 8px; }
 .dc-fact { display: flex; flex-direction: column; min-width: 0; }
 .dc-fact-label { font-size: 9.5px; line-height: 14px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; color: var(--dc-muted); }

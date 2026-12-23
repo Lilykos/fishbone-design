@@ -45,6 +45,19 @@ const areaComment = { ...makeComment(3, "pending", "This corner feels too busy: 
 // "reopen": a resolved comment with an earlier exchange, to see the reply field and Reopen.
 const reopenable = { ...makeComment(4, "resolved", "Make the cards the same height.", "pricing"), id: "c-re4", anchor: anchor("pricing", "Choose your ritual"), sentAt: at(20), resolvedAt: at(15), resolution: "Cards now share one height; the long one wraps at 4 lines.", thread: [{ by: "agent" as const, text: "Set the cards to 320px high.", at: at(60) }, { by: "you" as const, text: "Too tall on mobile, make it fit the text.", at: at(40) }] };
 const revising = scene.includes("revising");
+// "snaprounds": History offers See before and Restore on round 1; "seebefore" opens the read-only look at the pages before it
+// (the pricing page was different then and the mobile page is gone), "restoreask" asks the Restore question in the round and
+// "lookrestoreask" asks it in the look's bar.
+const snaps = /snaprounds|seebefore|restoreask/.test(scene);
+const oldPricing = pricing.replace("Choose your ritual", "Pick a plan");
+const beforeView = {
+  id: "20260101-120000-000", at: at(34), label: "Before 1 comment",
+  manifest: { version: 1 as const, title: "Quiet Leaf landing page", kind: "prototype" as const, artboards: [
+    { id: "home", title: "Desktop", file: "home.html", width: 1280, height: 2041 }, { id: "pricing", title: "Desktop, pricing variant", file: "pricing.html", width: 1280, height: 801 },
+    { id: "tablet", title: "Tablet", file: "tablet.html", width: 768, height: 2721 }, { id: "old", title: "Mobile (first try)", file: "old.html", width: 390, height: 2568 } ] },
+  artboards: [board("home", "Desktop", 1280, 2041, desktop), { ...board("pricing", "Desktop, pricing variant", 1280, 801, oldPricing), source: "s-pricing-before" }, board("tablet", "Tablet", 768, 2721, tablet), { ...board("old", "Mobile (first try)", 390, 2568, mobile), source: "s-old" }],
+  tweakValues: {},
+};
 const fake = makeFake({
   slug: "quiet-leaf",
   title: "Quiet Leaf landing page",
@@ -60,8 +73,9 @@ const fake = makeFake({
     notSent: revising ? [] : [unsent, ...(scene.includes("area") ? [areaComment] : [])],
     rounds: scene.includes("reopen") ? [{ n: 1, sentAt: at(34), request: null, comments: [sent, reopenable] }] : revising
       ? [{ n: 1, sentAt: at(34), request: null, comments: [sent] }, { n: 2, sentAt: at(5), request: null, comments: [inflight] }]
-      : [{ n: 1, sentAt: at(34), request: null, comments: [sent] }],
+      : [{ n: 1, sentAt: at(34), request: snaps ? "r1.md" : null, comments: [sent] }],
   },
+  ...(snaps ? { snapshots: [{ id: "20260101-120000-000", at: at(34), kind: "comments", label: "Before 1 comment", requests: ["r1.md"], pages: 4 }], before: beforeView } : {}),
   openedState: { unsent: 0, resolved: 0, changedArtboards: scene.includes("changed") ? ["home", "mobile"] : [], isNew: false },
 });
 
@@ -162,6 +176,9 @@ const byLabel = (label: string) => [...document.querySelectorAll("button")].find
     // The request itself, as the agent will read it, opened: the send sheet's exact text.
     else if (step === "request") (document.querySelector(".dc-discs details") as HTMLDetailsElement | null)?.setAttribute("open", "");
     else if (step === "zoommenu") click(".dc-zoom");
+    else if (step === "seebefore") click("[data-snapshot]");
+    else if (step === "restoreask") byLabel("Restore the pages from before round 1")?.click();
+    else if (step === "lookrestoreask") byLabel("Restore these pages")?.click();
     else if (step === "fit") (document.querySelector(".dc-btn.dc-icon:not(.dc-head-zoom)[aria-label^='Fit'], .dc-btn.dc-icon:not(.dc-head-zoom)[data-tip^='Fit']") as HTMLElement | null)?.click();
     else if (step === "focussend") (document.querySelector('[data-testid="design-canvas-send"]') as HTMLElement | null)?.focus();
     else if (step === "escape") document.querySelector(".dc-sheet")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));

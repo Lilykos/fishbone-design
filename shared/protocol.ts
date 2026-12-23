@@ -7,7 +7,9 @@ export const CHUNK = 262_144;
 import type { Anchor, Comment, CommentStatus, MoveStyle, TextTarget } from "./design";
 import type { TweakValues } from "./tweaks";
 import type { CommentRounds, DesignState, WorkspaceStatus } from "./inbox";
-import type { DesignList, DesignView, StorageError } from "./views";
+import type { ArtboardView, DesignList, DesignView, StorageError } from "./views";
+import type { Manifest } from "./design";
+import type { SnapshotInfo } from "./snapshots";
 
 export type {
   AgentState,
@@ -49,7 +51,7 @@ export interface ImportResult {
 export type LaunchChoice = { agent?: string; nativePicker?: boolean };
 export type LaunchResult =
   | { cancelled: true }
-  | { cancelled?: false; terminalId: string; request: string; agent: string };
+  | { cancelled?: false; terminalId: string; request: string; agent: string; snapshotFailed?: true };
 
 declare module "orca" {
   interface PluginRequests {
@@ -122,6 +124,35 @@ export interface AgentRow {
   stateStartedAt?: number | null;
 }
 
+/** A design as it was in a snapshot (see worker/snapshots.ts): its pages are read one by one with dc.snapshot.artboard. */
+export interface SnapshotView {
+  id: string;
+  at: number;
+  label: string;
+  manifest: Manifest;
+  artboards: ArtboardView[];
+  tweakValues: TweakValues;
+}
+
+declare module "orca" {
+  interface PluginRequests {
+    /** The pages kept before each request that asked the agent to change the design, newest first. */
+    "dc.snapshots": { input: DesignInput; output: { snapshots: SnapshotInfo[] } };
+    /** One snapshot's manifest and pages (without their HTML), to compare with the design now. */
+    "dc.snapshot.design": { input: DesignInput & { snapshot: string }; output: SnapshotView };
+    /** A snapshot's page in pieces, inlined and checked as dc.artboard does. */
+    "dc.snapshot.artboard": {
+      input: DesignInput & { snapshot: string; artboardId: string; offset: number; transfer?: string };
+      output: ChunkOut & { version: string; source: string; error: string | null };
+    };
+    /**
+     * Puts a snapshot's manifest, pages and tweak files back, after keeping the current ones as "Before restoring". Comments stay.
+     * Refused while an agent is working on the design (code `conflict`).
+     */
+    "dc.snapshot.restore": { input: DesignInput & { snapshot: string }; output: { restored: number; before: string } };
+  }
+}
+
 export type RequestKind = "comments" | "tweaks" | "apply-tweaks" | "fix" | "new";
 
 declare module "orca" {
@@ -134,7 +165,8 @@ declare module "orca" {
     "dc.send": {
       /** `image`: the stored screenshot the text names (a new design's), kept once the request is delivered, removed if it is not. */
       input: WsInput & { slug?: string; kind: RequestKind; text: string; terminalId?: string; image?: string };
-      output: { terminalId: string; request: string };
+      /** `snapshotFailed`: the request went out, but the pages as they were could not be kept (History has nothing to go back to for it). */
+      output: { terminalId: string; request: string; snapshotFailed?: true };
     };
     "dc.launch": {
       input: DesignInput & LaunchChoice & { kind: RequestKind; text: string };

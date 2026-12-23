@@ -393,3 +393,14 @@ test('T28: a design on disk with two artboard files that differ only by case sti
   writeFileSync(file, JSON.stringify(m))
   assert.equal(dc(root, ['read', 'minimal']).code, 0, 'read opens it, as the canvas does')
 })
+
+test('validate has no complaint about a design\'s .snapshots folder (T13)', () => {
+  const root = makeRoot(['minimal'])
+  const folder = path.join(root, 'fishbone-design/minimal/.snapshots/20260102-030405-000')
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(path.join(folder, 'design.json'), '{"not":"a design"}')
+  writeFileSync(path.join(folder, 'a.html'), '<p>no dc id, loads https://example.com/x.png</p>')
+  const r = dc(root, ['validate'])
+  assert.equal(r.code, 0, JSON.stringify(r.out))
+  assert.ok(!JSON.stringify(r.out).includes('.snapshots'))
+})

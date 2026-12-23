@@ -164,7 +164,16 @@ export async function readPageSource(file: string): Promise<string> {
  * Inlines a page's local CSS, scripts, images, fonts and media, so it renders in an iframe that
  * can reach nothing. Only files inside `allowedRoot` are read; anything else keeps its URL.
  */
-export async function inlineHtml(html: string, htmlFile: string, allowedRoot: string, options: { collect?: boolean } = {}): Promise<InlineResult> {
+export async function inlineHtml(
+  html: string,
+  htmlFile: string,
+  allowedRoot: string,
+  options: {
+    collect?: boolean;
+    /** Files whose contents are given: a reference that resolves to one of these paths (not followed through links) reads these bytes, as a snapshot's page uses its own tweaks.css. */
+    overrides?: ReadonlyMap<string, Buffer>;
+  } = {},
+): Promise<InlineResult> {
   /**
    * Only `files` is wanted (an export lists what its pages use): nothing is inlined, so the rendering budget
    * does not apply; images, fonts and scripts are not read, and each stylesheet is followed once.
@@ -185,12 +194,16 @@ export async function inlineHtml(html: string, htmlFile: string, allowedRoot: st
     if (!collect && ++references > MAX_INLINED_FILES) throw new PageBudgetError("page_too_many_files", `${name} refers to files more than ${MAX_INLINED_FILES} times`);
     const relative = fileNameOf(stripQuery(reference));
     let file: string;
-    try {
-      file = await resolveInside(allowedRoot, fromDir, relative);
-    } catch (error) {
-      // A missing file inside the root is still tracked, so the page reloads once it appears (tweaks.css).
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") files.add(path.resolve(fromDir, relative));
-      return null;
+    const given = options.overrides?.get(path.resolve(fromDir, relative));
+    if (given) file = path.resolve(fromDir, relative);
+    else {
+      try {
+        file = await resolveInside(allowedRoot, fromDir, relative);
+      } catch (error) {
+        // A missing file inside the root is still tracked, so the page reloads once it appears (tweaks.css).
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") files.add(path.resolve(fromDir, relative));
+        return null;
+      }
     }
     files.add(file);
     if (collect && (!needBytes || expanded.has(file))) return null;
@@ -198,6 +211,7 @@ export async function inlineHtml(html: string, htmlFile: string, allowedRoot: st
     let read = reads.get(file);
     if (!read) {
       read = (async () => {
+        if (given) return given;
         try {
           const info = await stat(file);
           if (!info.isFile() || info.size > MAX_ASSET_BYTES) return null;
