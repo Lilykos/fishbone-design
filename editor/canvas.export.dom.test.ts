@@ -47,6 +47,7 @@ test('the picture the page sends is saved through Save As, named from the design
   const saved = c.fake.called('saveFile')
   assert.equal(saved.length, 1)
   assert.deepEqual([saved[0]!.args[0], saved[0]!.args[2]], ['Landing page - Home.png', 'image/png'])
+  await c.settle(80)
   assert.equal(c.$('.dc-toast')!.textContent!.trim(), 'Saved Landing page - Home.png')
 })
 
@@ -126,6 +127,7 @@ test('work that outlasts the click is offered with a Save button, which saves', 
     Date.now = realNow
   }
   assert.equal(c.fake.called('saveFile').length, 0, 'not saved without a click')
+  await c.settle(80)
   const toast = c.$('.dc-toast')!
   assert.match(toast.textContent!, /Landing page\.html is ready/)
   click([...toast.querySelectorAll('button')].find((b) => b.textContent!.trim() === 'Save')!)
