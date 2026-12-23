@@ -314,7 +314,7 @@ export interface CommentRounds {
 /** A request recorded in design/<slug>/.requests/. */
 export interface RequestRecord {
   file: string;
-  /** The request kind in its name: comments, tweaks, apply-tweaks, fix or new. */
+  /** The request kind in its name: comments, tweaks, apply-tweaks, fix, new, variants or build. */
   kind: string;
   at: number;
 }
@@ -353,7 +353,7 @@ export function groupRounds(comments: readonly Comment[], requests: readonly Req
 
 /** The time in a request's file name (`20260102-030405-comments.md`, UTC), or null when the name isn't one. */
 export function parseRequestName(file: string): RequestRecord | null {
-  const match = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-(comments|tweaks|apply-tweaks|fix|new)(?:-\d+)?\.md$/.exec(file);
+  const match = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-(comments|tweaks|apply-tweaks|fix|new|variants|build)(?:-\d+)?\.md$/.exec(file);
   if (!match) return null;
   const [, y, mo, d, h, mi, s, kind] = match;
   return { file, kind: kind!, at: Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s)) };

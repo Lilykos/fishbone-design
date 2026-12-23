@@ -155,6 +155,8 @@ const request = (stamp: string, kind = 'comments') => parseRequestName(`${stamp}
 test('request file names carry their time (UTC) and kind', () => {
   assert.equal(parseRequestName('20260102-030405-comments.md')!.at, Date.UTC(2026, 0, 2, 3, 4, 5))
   assert.equal(parseRequestName('20260102-030405-apply-tweaks-2.md')!.kind, 'apply-tweaks')
+  assert.equal(parseRequestName('20260102-030405-variants.md')!.kind, 'variants')
+  assert.equal(parseRequestName('20260102-030405-build-3.md')!.kind, 'build')
   assert.equal(parseRequestName('notes.md'), null)
   assert.equal(parseRequestName('.gitignore'), null)
 })

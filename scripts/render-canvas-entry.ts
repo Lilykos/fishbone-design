@@ -49,7 +49,9 @@ const fake = makeFake({
   slug: "quiet-leaf",
   title: "Quiet Leaf landing page",
   kind: "prototype",
-  artboards: [board("home", "Desktop", 1280, 2041, desktop), board("pricing", "Desktop, pricing variant", 1280, 801, pricing), board("tablet", "Tablet", 768, 2721, tablet), board("mobile", "Mobile", 390, 2568, mobile)],
+  // "group": the first three artboards are variants of one screen (T11).
+  artboards: [board("home", "Desktop", 1280, 2041, desktop), board("pricing", "Desktop, pricing variant", 1280, 801, pricing), board("tablet", "Tablet", 768, 2721, tablet), board("mobile", "Mobile", 390, 2568, mobile)]
+    .map((one) => (scene.includes("group") && one.id !== "mobile" ? { ...one, group: "Landing directions" } : one)),
   comments: [sent, revising ? inflight : unsent, ...(scene.includes("area") ? [areaComment] : []), ...(scene.includes("reopen") ? [reopenable] : [])],
   designs: [
     { slug: "quiet-leaf", title: "Quiet Leaf landing page", kind: "prototype", artboards: 4, openComments: 1, error: null },
@@ -67,9 +69,9 @@ const fake = makeFake({
 
 // Sends go through the real send sheet, as main.ts does, with a Claude session that drew the design and a Codex one.
 fake.api.sendToAgent = async (request, onConfirm) => {
-  const { text, kind, summary, facts } = request;
+  const { text, kind, summary, facts, variants } = request;
   const done = await openSendSheet({
-    host: document.querySelector(".dc-root") as HTMLElement, text, kind, ...(onConfirm ? { onConfirm } : {}), ...(summary ? { summary } : {}), ...(facts ? { facts } : {}),
+    host: document.querySelector(".dc-root") as HTMLElement, text, kind, ...(variants ? { variants, showRequest: true } : {}), ...(onConfirm ? { onConfirm } : {}), ...(summary ? { summary } : {}), ...(facts ? { facts } : {}),
     rows: [{ terminalId: "t0330", title: "Claude", agent: "claude", state: "waiting", sessionId: "s1" }], preferred: "claude:s1", onSend: async () => {}, onLaunch: async () => {},
   });
   // Cancel or Escape sends nothing, as in the real send.
@@ -162,6 +164,16 @@ const byLabel = (label: string) => [...document.querySelectorAll("button")].find
     // The request itself, as the agent will read it, opened: the send sheet's exact text.
     else if (step === "request") (document.querySelector(".dc-discs details") as HTMLDetailsElement | null)?.setAttribute("open", "");
     else if (step === "zoommenu") click(".dc-zoom");
+    // T11: the Desktop pricing variant's menu; its Ask for variants… sheet (then 3 variants and a line to explore); Keep this one's question, and its answer.
+    else if (step === "boardmenu") click('[data-board="pricing"] .dc-board-size');
+    else if (step === "askvariants") [...document.querySelectorAll<HTMLElement>(".dc-popup .dc-menu-pick")].find((item) => item.textContent?.trim() === "Ask for variants…")?.click();
+    else if (step === "threevariants") {
+      (document.querySelector('.dc-sheet [data-count="3"]') as HTMLElement).click();
+      const field = document.querySelector<HTMLInputElement>(".dc-variants-explore")!;
+      field.value = "A denser plan table, and a calmer palette";
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    } else if (step === "keepask") [...document.querySelectorAll<HTMLElement>(".dc-popup .dc-menu-pick")].find((item) => item.textContent?.trim() === "Keep this one")?.click();
+    else if (step === "keepyes") [...document.querySelectorAll<HTMLElement>(".dc-keep button")].find((item) => item.textContent?.trim() === "Keep this one")?.click();
     // T08: the size menu of the Mobile artboard; the width handle focused; the home artboard's edge held and dragged to near Tablet.
     else if (step === "sizemenu") (document.querySelector('[data-board="mobile"] .dc-board-resize') as HTMLElement).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     else if (step === "focushandle") (document.querySelector('[data-board="home"] .dc-board-resize') as HTMLElement | null)?.focus();

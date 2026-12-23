@@ -85,6 +85,9 @@ declare module "orca" {
       output: Record<string, never>;
     };
     "dc.resizeArtboard": { input: DesignInput & { artboardId: string; width: number }; output: Record<string, never> };
+    /** Keeps one artboard of a group: the others go to the design's .trash/<undoId>/ with their comments, and `undoId` brings them back. Refused while an agent works on the design. */
+    "dc.keepArtboard": { input: DesignInput & { artboardId: string }; output: { undoId: string; removedArtboards: number; removedComments: number } };
+    "dc.undoKeep": { input: DesignInput & { undoId: string }; output: { restoredArtboards: number } };
     "dc.saveTweaks": {
       input: DesignInput & { values: TweakValues };
       output: { values: TweakValues; versions: Record<string, string> };
@@ -125,7 +128,7 @@ export interface AgentRow {
   stateStartedAt?: number | null;
 }
 
-export type RequestKind = "comments" | "tweaks" | "apply-tweaks" | "fix" | "new";
+export type RequestKind = "comments" | "tweaks" | "apply-tweaks" | "fix" | "new" | "variants" | "build";
 
 declare module "orca" {
   interface PluginRequests {

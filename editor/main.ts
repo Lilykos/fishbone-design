@@ -121,7 +121,8 @@ async function boot(): Promise<void> {
       // "Show the request before sending" off: a request goes straight to the agent that is already chosen (the one that drew the design, or the only one).
       // With no such agent there is still a decision to make, so the sheet opens.
       const preferences = await readSettings(orca);
-      if (!preferences.showRequestBeforeSending) {
+      // A variants request needs its choices (how many, what to explore), which only the sheet asks for.
+      if (!preferences.showRequestBeforeSending && !req.variants) {
         // An agent the person picked beside the Send button is the one they chose.
         const chosen = req.terminalId ?? sheetModel(rows, preferred).selected;
         if (chosen) {
@@ -132,9 +133,11 @@ async function boot(): Promise<void> {
           return true;
         }
       }
+      // The sheet rewrites the request as the person changes its choices; what is sent is what it last showed.
+      let text = req.text;
       const launch = async (choice: { agent?: string; nativePicker?: boolean }): Promise<boolean> => {
         const result = req.slug
-          ? await request("dc.launch", { ws, slug: req.slug, kind: req.kind, text: req.text, ...choice }, SEND_TIMEOUT)
+          ? await request("dc.launch", { ws, slug: req.slug, kind: req.kind, text, ...choice }, SEND_TIMEOUT)
           : await request("dc.start", { ws, brief: req.brief ?? req.text, ...(req.designKind ? { kind: req.designKind } : {}), ...(req.image ? { image: req.image } : {}), ...(req.url ? { url: req.url } : {}), ...choice }, SEND_TIMEOUT);
         if (result?.cancelled) return false;
         if (typeof result?.terminalId === "string") lastTarget = result.terminalId;
@@ -142,8 +145,9 @@ async function boot(): Promise<void> {
       };
       return openSendSheet({
         host: document.querySelector(".dc-root") ?? document.body,
-        text: req.text,
+        text,
         kind: req.kind,
+        ...(req.variants ? { variants: req.variants, onText: (next: string) => void (text = next), showRequest: true } : {}),
         ...(onConfirm ? { onConfirm } : {}),
         ...(req.summary ? { summary: req.summary } : {}),
         ...(req.facts ? { facts: req.facts } : {}),
@@ -154,7 +158,7 @@ async function boot(): Promise<void> {
         async onSend(terminalId) {
           // RESUME: no terminal, so the worker resumes the design's recorded session first.
           const target = terminalId === RESUME ? {} : { terminalId };
-          const sent = await request("dc.send", { ws, ...(req.slug ? { slug: req.slug } : {}), kind: req.kind, text: req.text, ...(req.image ? { image: req.image } : {}), ...target }, SEND_TIMEOUT);
+          const sent = await request("dc.send", { ws, ...(req.slug ? { slug: req.slug } : {}), kind: req.kind, text, ...(req.image ? { image: req.image } : {}), ...target }, SEND_TIMEOUT);
           if (typeof sent?.terminalId === "string") lastTarget = sent.terminalId;
         },
         async onLaunch(agent) { await launch({ agent }); },

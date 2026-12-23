@@ -32,6 +32,8 @@ import { designHome, HostCodeError, isLocalRow, listWorkspaceRows, resolveRoot, 
 
 const ws = z.object({ ws: z.string().min(1).max(500) });
 const design = ws.extend({ slug: slugSchema });
+/** What a request may be about; the file the agent reads is named after it. */
+const requestKind = z.enum(["comments", "tweaks", "apply-tweaks", "fix", "new", "variants", "build"]);
 const offset = z.number().int().min(0);
 /** The snapshot a chunked read began (worker/chunks.ts Transfers); absent on its first piece. */
 const transfer = z.string().max(64).optional();
@@ -278,6 +280,27 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
     },
   );
 
+  // A keep or an undo changes the pages and design.json together: an agent in a turn on the design may be writing them, so neither goes ahead then.
+  async function refuseWhileWorking(workspaceId: string, root: string, slug: string): Promise<void> {
+    if (await inbox.busyOn(workspaceId, root, slug)) {
+      throw coded("action_failed", "[agent_busy] An agent is working on this design right now. Try again once it has finished, or stop it first.");
+    }
+  }
+
+  handle("dc.keepArtboard", design.extend({ artboardId: slugSchema }), async ({ ws: workspaceId, slug, artboardId }, root) => {
+    await refuseWhileWorking(workspaceId, root, slug);
+    const kept = await store.keepArtboard(root, slug, artboardId, deps.now());
+    await inbox.ownWrite(workspaceId, root, slug, "design.json").catch(() => {});
+    return kept;
+  });
+
+  handle("dc.undoKeep", design.extend({ undoId: z.string().max(40) }), async ({ ws: workspaceId, slug, undoId }, root) => {
+    await refuseWhileWorking(workspaceId, root, slug);
+    const restored = await store.undoKeep(root, slug, undoId);
+    await inbox.ownWrite(workspaceId, root, slug, "design.json").catch(() => {});
+    return restored;
+  });
+
   handle("dc.saveTweaks", design.extend({ values: z.record(z.string(), tweakValueSchema) }), async ({ ws: workspaceId, slug, values }, root) => {
     const saved = await store.saveTweaks(root, slug, values);
     await inbox.ownWrite(workspaceId, root, slug, "tweaks").catch(() => {});
@@ -373,7 +396,7 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
     "dc.send",
     ws.extend({
       slug: slugSchema.optional(),
-      kind: z.enum(["comments", "tweaks", "apply-tweaks", "fix", "new"]),
+      kind: requestKind,
       text: z.string().min(1).max(200_000),
       terminalId: z.string().min(1).optional(),
       image: imageName.optional(),
@@ -392,7 +415,7 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
   handle(
     "dc.launch",
     design.extend({
-      kind: z.enum(["comments", "tweaks", "apply-tweaks", "fix", "new"]),
+      kind: requestKind,
       text: z.string().min(1).max(200_000),
       ...launchChoice,
     }),

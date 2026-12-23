@@ -165,6 +165,41 @@ export function tweaksPrompt(slug: string, manifest: Manifest | null): string {
   ].join("\n");
 }
 
+/** The most variants one request asks for. */
+export const MAX_VARIANTS = 3;
+/** The longest "what to explore" line a request carries. */
+export const EXPLORE_MAX = 500;
+
+/** The group a variants request puts an artboard and its variants in: the one it has, else one named after its title. */
+export function variantsGroup(artboard: { title: string; group?: string }): string {
+  return artboard.group ?? oneLine(artboard.title, 120);
+}
+
+/** Asks the agent for `count` new artboards that are alternatives of one artboard, in the original's group. */
+export function variantsPrompt(slug: string, manifest: Manifest, artboardId: string, count: number, explore: string): string {
+  const board = manifest.artboards.find((candidate) => candidate.id === artboardId);
+  const n = Math.min(MAX_VARIANTS, Math.max(2, Math.round(count)));
+  const title = oneLine(board?.title ?? artboardId, 120);
+  const group = board ? variantsGroup(board) : title;
+  const size = board ? `${board.width} wide${board.height ? ` and ${board.height} high` : ", with no fixed height"}` : "the same size";
+  const words = oneLine(explore, EXPLORE_MAX);
+  return [
+    `Please add ${n} variants of the artboard "${title}"${board ? ` (${oneLine(board.file, 200)})` : ""} to the design "${oneLine(manifest.title, 200)}" in ${DESIGN_DIR}/${slug}/ for fishbone Design.`,
+    ...(words ? ["", `What to explore: ${words}`] : []),
+    "",
+    `Each variant is a complete alternative of "${title}": a whole page that does the same job, and clearly different from it and from the other variants (a different layout, hierarchy or idea, not a recolour). Add each one to design.json's artboards with:`,
+    `- its own id and its own .html file next to design.json (read ${GUIDE_PATH} for how pages are written, and give the elements data-dc-id),`,
+    `- the same width and height as "${title}" (${size}),`,
+    `- a title that names its direction, such as "${title} · Dense", not "Variant 2",`,
+    `- "group": ${JSON.stringify(group)}, the same group as "${title}".`,
+    board?.group
+      ? `"${title}" is already in that group; leave it there.`
+      : `"${title}" has no group yet: give it "group": ${JSON.stringify(group)} too, so they sit side by side.`,
+    "",
+    `Do not change the page of "${title}" or any other artboard. Finish with \`${CLI} validate ${slug}\`.`,
+  ].join("\n");
+}
+
 /** Asks the agent to repair a design.json the canvas can't read; `reason` is the plain-words cause. */
 export function fixDesignPrompt(slug: string, reason: string): string {
   return [
