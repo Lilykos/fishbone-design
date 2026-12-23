@@ -42,6 +42,12 @@ interface Stamp {
   rel: string;
   size: number;
   mtimeMs: number;
+  /**
+   * The file's identity and change time: a write that keeps the size within the clock's step, a time set back by hand, or a
+   * file or folder swapped for another changes these too, so the kept facts are never served for content they were not read from.
+   */
+  ino: number;
+  ctimeMs: number;
   /** A regular file, as store.designUpdatedAt counts; a link to a file still changes the fingerprint. */
   plain: boolean;
 }
@@ -67,19 +73,21 @@ async function stamps(dir: string): Promise<Stamp[]> {
   return Promise.all(
     found.map(({ rel, plain }) =>
       stat(path.join(dir, rel)).then(
-        (info) => ({ rel, plain, size: info.size, mtimeMs: info.mtimeMs }),
-        () => ({ rel, plain, size: -1, mtimeMs: 0 }),
+        (info) => ({ rel, plain, size: info.size, mtimeMs: info.mtimeMs, ino: info.ino, ctimeMs: info.ctimeMs }),
+        () => ({ rel, plain, size: -1, mtimeMs: 0, ino: 0, ctimeMs: 0 }),
       ),
     ),
   );
 }
 
 function fingerprintOf(list: readonly Stamp[]): string {
-  const lines = list.map((item) => `${item.rel}:${item.size}:${item.mtimeMs}`).sort();
+  const lines = list.map((item) => `${item.rel}:${item.size}:${item.mtimeMs}:${item.ino}:${item.ctimeMs}`).sort();
   return createHash("sha1").update(lines.join("\n")).digest("hex");
 }
 
 const kept = new Map<string, { fingerprint: string; facts: DesignFacts }>();
+/** At most this many designs are kept across workspaces; the least recently listed go first (a removed workspace is never listed whole again). */
+export const KEPT_CAP = 3000;
 
 async function read(dir: string, slug: string, list: readonly Stamp[], check: (target: string) => Promise<void>): Promise<DesignFacts> {
   const load = (name: string) => async () => {
@@ -129,9 +137,17 @@ export async function listFacts(root: string, slugs: readonly string[], whole = 
     const fingerprint = fingerprintOf(list);
     const key = dir;
     const old = kept.get(key);
-    if (old?.fingerprint === fingerprint) return old.facts;
+    kept.delete(key);
+    if (old?.fingerprint === fingerprint) {
+      kept.set(key, old);
+      return old.facts;
+    }
     const fresh = await read(dir, slug, list, check);
     kept.set(key, { fingerprint, facts: fresh });
+    for (const oldest of kept.keys()) {
+      if (kept.size <= KEPT_CAP) break;
+      kept.delete(oldest);
+    }
     return fresh;
   });
   if (!whole) return facts;

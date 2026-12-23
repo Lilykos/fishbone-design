@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { cpSync, utimesSync, writeFileSync } from 'node:fs'
+import { cpSync, readFileSync, renameSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { makeRoot } from '../tests/helpers.ts'
 import { forgetFacts, listFacts, mapLimit } from './facts.ts'
@@ -59,6 +59,29 @@ for (const [what, file, text] of [
     assert.notDeepEqual(after[two], before[two])
   })
 }
+
+test('T04: a change that keeps a file\'s size and time still drops the kept entry', async () => {
+  const { root, slugs } = await workspace()
+  const file = path.join(root, 'fishbone-design/two/design.json')
+  // A whole second, so the time can be put back exactly.
+  const at = new Date(Math.floor(Date.now() / 1000) * 1000 - 60_000)
+  utimesSync(file, at, at)
+  forgetFacts()
+  const before = await listFacts(root, slugs)
+  const { size } = statSync(file)
+  // The same number of bytes with another title, and the time put back as it was: only the change time and identity tell.
+  const text = readFileSync(file, 'utf8').replace('"Minimal"', '"Maximal"')
+  writeFileSync(file + '.tmp', text)
+  renameSync(file + '.tmp', file)
+  utimesSync(file, at, at)
+  assert.equal(statSync(file).size, size)
+  assert.equal(statSync(file).mtimeMs, at.getTime())
+  const after = await listFacts(root, slugs)
+  assert.equal(after[slugs.indexOf('two')]!.summary.title, 'Maximal')
+  forgetFacts()
+  assert.deepEqual(after, await listFacts(root, slugs))
+  assert.ok(before.length === after.length)
+})
 
 test('T04: a design that is gone, or comes, shows in the next listing', async () => {
   const { root, slugs } = await workspace()
