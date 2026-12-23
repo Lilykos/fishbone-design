@@ -278,6 +278,13 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
     }),
   );
 
+  handle("dc.exportHtml", design.extend({ offset, transfer }), async ({ slug, offset: at, transfer: id }, root) =>
+    exports.piece(id, at, async () => {
+      const { fileName, html } = await store.exportDesignHtml(root, slug);
+      return { text: html, meta: { fileName } };
+    }),
+  );
+
   handle("dc.import.begin", ws, async () => ({ id: uploads.begin() }));
   handle("dc.import.part", ws.extend({ id: z.string(), part: z.string() }), async ({ id, part }) => {
     uploads.append(id, part);

@@ -45,7 +45,7 @@ export interface ApiHooks {
   /** The agents a request about `slug` could go to, as the send sheet lists them (for the Send button's menu). */
   agents?(slug: string | null): Promise<{ rows: AgentRow[]; preferred: string | null; nativePicker?: boolean }>;
   /** Saves a file the person exported. */
-  saveFile?(fileName: string, bytes: Uint8Array): Promise<void>;
+  saveFile?(fileName: string, bytes: Uint8Array, mimeType?: string): Promise<void>;
   pickZip?(): Promise<Blob | null>;
 }
 
@@ -233,6 +233,13 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = {}, 
       const { text, last } = await readChunks((offset, transfer) => call("dc.export", { slug, offset, ...(transfer ? { transfer } : {}) }));
       if (hooks.saveFile) await hooks.saveFile(last.fileName, base64ToBytes(text));
       return { fileName: last.fileName, base64: text };
+    },
+    async exportDesignHtml(slug) {
+      const { text, last } = await readChunks((offset, transfer) => call("dc.exportHtml", { slug, offset, ...(transfer ? { transfer } : {}) }));
+      return { fileName: last.fileName, html: text };
+    },
+    saveFile: async (fileName, bytes, mimeType) => {
+      if (hooks.saveFile) await hooks.saveFile(fileName, bytes, mimeType);
     },
     async importDesign(base64) {
       const { id } = await call("dc.import.begin");

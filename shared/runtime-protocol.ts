@@ -5,6 +5,9 @@ import { commentStatusSchema, editTextSchema, isOneLine, moveStyleSchema, rectSc
 /** Every message carries this marker, so the canvas ignores whatever else a design posts. */
 export const PROTOCOL_MARK = "design-canvas/1";
 
+/** The biggest PNG the canvas takes from a page. */
+export const MAX_CAPTURE_BYTES = 64 * 1024 * 1024;
+
 /** Move selects and drags elements, Hand pans, Comment pins comments, Preview clicks through the prototype. */
 export const canvasModeSchema = z.enum(["move", "hand", "comment", "preview"]);
 export type CanvasMode = z.infer<typeof canvasModeSchema>;
@@ -57,7 +60,9 @@ export type ToRuntime =
   /** CSS custom properties on the page's root; "" removes one so the page's own value applies. */
   | { mark: typeof PROTOCOL_MARK; type: "tweaks"; vars: Record<string, string> }
   /** The pointer is over the canvas, not this page; iframes do not always hear it leave. */
-  | { mark: typeof PROTOCOL_MARK; type: "clear-hover" };
+  | { mark: typeof PROTOCOL_MARK; type: "clear-hover" }
+  /** Draw the page as a PNG of `width` × `height` px (the artboard's whole size) at `scale` times; answered with "captured" or "capture-failed". */
+  | { mark: typeof PROTOCOL_MARK; type: "capture"; id: string; width: number; height: number; scale: number };
 
 /** A message to the runtime before the marker is added. */
 export type RuntimeCommand = ToRuntime extends infer Message
@@ -122,6 +127,24 @@ export const fromRuntimeSchema = z.discriminatedUnion("type", [
   z.object({ ...base, type: z.literal("uneditable"), reason: z.enum(["no-text", "svg"]) }),
   /** Text editing started or ended; the canvas holds reloads of the page meanwhile. */
   z.object({ ...base, type: z.literal("editing"), on: z.boolean() }),
+  /** The page drawn as a PNG, for the request with this id. The bytes are checked as a PNG by the canvas. */
+  z.object({
+    ...base,
+    type: z.literal("captured"),
+    id: z.string().max(80),
+    width: z.number().int().min(1).max(32768),
+    height: z.number().int().min(1).max(32768),
+    // The iframe's ArrayBuffer is of another realm, so instanceof cannot tell it.
+    bytes: z.custom<ArrayBuffer>((value) => Object.prototype.toString.call(value) === "[object ArrayBuffer]" && (value as ArrayBuffer).byteLength > 8 && (value as ArrayBuffer).byteLength <= MAX_CAPTURE_BYTES),
+  }),
+  /** The page could not be drawn whole; `text` is for logs, the canvas words the reason itself. */
+  z.object({
+    ...base,
+    type: z.literal("capture-failed"),
+    id: z.string().max(80),
+    code: z.enum(["unsupported", "tainted", "too-large", "timeout", "failed"]),
+    text: z.string().max(300).optional(),
+  }),
   /** A click on a link to another page of the design, e.g. `checkout.html`. */
   z.object({ ...base, type: z.literal("navigate"), file: z.string().max(200) }),
 ]);

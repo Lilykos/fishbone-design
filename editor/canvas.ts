@@ -34,6 +34,7 @@ import {
 } from "../shared/tweaks";
 import { describeDesignError, describeExportFailure, describeFailure, describePageError } from "./errors";
 import { fileToBase64 } from "./files";
+import { safeFileName } from "../shared/file-names";
 import { claudeMark, icon, type IconName, PLUGIN_ICON_SVG } from "./icons";
 import {
   type BoardSize,
@@ -125,6 +126,10 @@ export interface CanvasApi {
   deleteDesign(slug: string): Promise<string>;
   /** The design as a zip to share, and the name to save it under. */
   exportDesign(slug: string): Promise<{ fileName: string; base64: string }>;
+  /** The design as one HTML file, read but not saved: the canvas offers it in Save As inside the click, or when it is ready. */
+  exportDesignHtml(slug: string): Promise<{ fileName: string; html: string }>;
+  /** Offers a file in Orca's Save As; throws `cancelled()` when the person cancels. */
+  saveFile?(fileName: string, bytes: Uint8Array, mimeType: string): Promise<void>;
   /** Unpacks an exported design (a zip, in base64) into this workspace. */
   importDesign(base64: string): Promise<{ slug: string; title: string; kept: string[] }>;
   /** Asks the user for a zip to import; null when they cancel. */
@@ -3062,7 +3067,89 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (board.openedWidth !== current) {
       entries.push(null, { label: t("sizeBack", { width: String(board.openedWidth) }), onPick: () => void commitWidth(board, board.openedWidth) });
     }
+    entries.push(null, { label: t("exportPng"), icon: "download", onPick: () => void exportPng(board) });
     return entries;
+  }
+
+  // ---- Export a picture or a file -----------------------------------------------------------
+
+  /** Orca's Save As works from a click, which stays "recent" for a few seconds: work that takes longer shows a Save button. */
+  const SAVE_GESTURE_MS = 3000;
+  const CAPTURE_MS = 30_000;
+  const captures = new Map<string, { board: Board; resolve(bytes: Uint8Array): void; reject(code: string): void; timer: ReturnType<typeof setTimeout> }>();
+
+  /** The PNG's own header says how big it is: a picture that does not match what was asked is not saved. */
+  function pngSize(bytes: Uint8Array): { width: number; height: number } | null {
+    const signature = [137, 80, 78, 71, 13, 10, 26, 10];
+    if (bytes.length < 24 || signature.some((byte, i) => bytes[i] !== byte)) return null;
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return { width: view.getUint32(16), height: view.getUint32(20) };
+  }
+
+  /** Saves in Orca's Save As now, or, when the work outlasted the click, says it is ready and saves from a Save button (a fresh click). */
+  async function saveOrOffer(fileName: string, bytes: Uint8Array, mimeType: string, startedAt: number): Promise<void> {
+    const save = async () => {
+      try {
+        await api.saveFile?.(fileName, bytes, mimeType);
+        toast(t("fileSaved", { file: fileName }), { ok: true });
+      } catch (error) {
+        if ((error as { cancelled?: boolean } | null)?.cancelled) return;
+        toast(t("exportFailed", { error: describeExportFailure(error) }), { error: true });
+      }
+    };
+    if (Date.now() - startedAt <= SAVE_GESTURE_MS) return save();
+    toast(t("fileReady", { file: fileName }), { action: { label: t("fileSave"), run: () => void save() } });
+  }
+
+  /** Asks the artboard's page for a picture of the whole artboard at 2x, and saves it. A page that can not be drawn whole says why and saves nothing. */
+  async function exportPng(board: Board): Promise<void> {
+    const startedAt = Date.now();
+    const owner = slug;
+    const title = board.view.title;
+    if (!owner || !board.frame || !board.ready || board.left) {
+      toast(t("pngNotLoaded", { title }), { error: true });
+      return;
+    }
+    const id = crypto.randomUUID();
+    const height = Math.round(board.placed?.height ?? board.height);
+    let failure: string | null = null;
+    let bytes: Uint8Array | null = null;
+    try {
+      bytes = await new Promise<Uint8Array>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          captures.delete(id);
+          reject("timeout");
+        }, CAPTURE_MS);
+        captures.set(id, { board, resolve, reject: (code) => reject(code), timer });
+        post(board, { type: "capture", id, width: board.view.width, height, scale: 2 });
+      });
+    } catch (code) {
+      failure = typeof code === "string" ? code : "failed";
+    }
+    const size = bytes ? pngSize(bytes) : null;
+    if (bytes && (!size || size.width !== board.view.width * 2 || size.height !== height * 2)) failure = "failed";
+    if (failure || !bytes) {
+      const key = `pngWhy_${["unsupported", "tainted", "too-large", "timeout"].includes(failure ?? "") ? failure : "failed"}`;
+      toast(t("pngFailed", { title, reason: t(key as "pngWhy_failed") }), {
+        error: true,
+        action: { label: t("exportDesignHtml"), run: () => void exportHtmlFromMenu(owner) },
+      });
+      return;
+    }
+    const names = [design?.manifest?.title ?? owner, title].map((text, i) => safeFileName(text, i === 0 ? owner : board.view.id));
+    await saveOrOffer(`${names[0]} - ${names[1]}.png`, bytes, "image/png", startedAt);
+  }
+
+  /** The design as one HTML file, saved in the click, or offered once it is ready. */
+  async function exportHtmlFromMenu(target: string): Promise<void> {
+    const startedAt = Date.now();
+    try {
+      const { fileName, html } = await api.exportDesignHtml(target);
+      await saveOrOffer(fileName, new TextEncoder().encode(html), "text/html", startedAt);
+    } catch (error) {
+      if ((error as { cancelled?: boolean } | null)?.cancelled) return;
+      toast(t("exportFailed", { error: describeExportFailure(error) }), { error: true });
+    }
   }
 
   function toggleBoardMenu(board: Board, anchor: HTMLElement): void {
@@ -3966,6 +4053,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     node.append(
       entry(t("renameDesign"), "edit", () => startRename(summary.slug)),
       entry(t("exportDesign"), "download", () => void exportFromMenu(summary)),
+      entry(t("exportDesignHtml"), "download", () => void exportHtmlFromMenu(summary.slug)),
       el("div", "dc-menu-sep"),
       entry(t("deleteConfirm"), "trash", () => {
         menuAsking = summary.slug;
@@ -4119,6 +4207,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       ? [
           { label: t("renameDesign"), icon: "edit", onPick: () => { openMenu(); startRename(current.slug); } },
           { label: t("exportDesign"), icon: "download", onPick: () => void exportFromMenu(current) },
+          { label: t("exportDesignHtml"), icon: "download", onPick: () => void exportHtmlFromMenu(current.slug) },
         ]
       : [];
     openPopup(
@@ -4900,6 +4989,22 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       case "board-open":
         openBoard(board.view.id);
         break;
+      case "captured": {
+        const waiting = captures.get(message.id);
+        if (!waiting || waiting.board !== board) break;
+        captures.delete(message.id);
+        clearTimeout(waiting.timer);
+        waiting.resolve(new Uint8Array(message.bytes));
+        break;
+      }
+      case "capture-failed": {
+        const waiting = captures.get(message.id);
+        if (!waiting || waiting.board !== board) break;
+        captures.delete(message.id);
+        clearTimeout(waiting.timer);
+        waiting.reject(message.code);
+        break;
+      }
       case "wheel": {
         const screen = toScreen(board.view.id, { x: message.x, y: message.y, width: 0, height: 0 });
         if (screen) wheel(message.deltaX, message.deltaY, message.zoom, screen.x, screen.y);

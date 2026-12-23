@@ -2,6 +2,7 @@
 import { randomBytes, createHash } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { link, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import path from "node:path";
 import {
@@ -44,6 +45,8 @@ import { DESIGN_GUIDE, GUIDE_START, LEGACY_GUIDE_STARTS } from "./guide";
 import { sentComments } from "../shared/prompts";
 import { findByDcId, replaceText, setInlineStyle } from "./html-patch";
 import { inlineHtml, PageBudgetError, readPageSource } from "./inline";
+import { buildExportHtml, type ExportBoard } from "./export-html";
+import { safeFileName } from "../shared/file-names";
 import { assertInsideDesign, designDir, designRoot, PathError, resolveInside } from "./paths";
 import { readZip, writeZip, type ZipEntry } from "./zip";
 
@@ -777,6 +780,55 @@ export async function exportDesign(root: string, slug: string): Promise<{ fileNa
   }
   entries.sort((a, b) => (a.name === `${slug}/${MANIFEST_FILE}` ? -1 : b.name === `${slug}/${MANIFEST_FILE}` ? 1 : a.name.localeCompare(b.name)));
   return { fileName: `${slug}.zip`, zip: writeZip(entries) };
+}
+
+/** The design as one HTML file may hold this many characters; the worker's transfer cache is sized for it (worker/handlers.ts). */
+export const MAX_EXPORT_HTML_CHARS = 60 * 1024 * 1024;
+
+/**
+ * The design as one self-contained HTML file (worker/export-html.ts). It reads the design's own files only: its folder, and
+ * the shared folders of the canvas (not another design, not a dot-folder such as .requests), each file inside the canvas folder.
+ */
+export async function exportDesignHtml(root: string, slug: string): Promise<{ fileName: string; html: string }> {
+  const read = await readManifest(root, slug);
+  if (!read.manifest) throw new Error(read.error);
+  const manifest = read.manifest;
+  const base = designRoot(root);
+  const dir = await inDesign(root, slug);
+  const designs = new Map<string, boolean>();
+  const allow = (file: string): boolean => {
+    const parts = path.relative(base, file).split(path.sep);
+    if (parts.some((part) => part.startsWith("."))) return false;
+    const top = parts[0] ?? "";
+    // A folder with its own design.json is a design: only this one's files are the design's own.
+    if (top === slug || parts.length < 2) return true;
+    let isDesign: boolean | undefined = designs.get(top);
+    if (isDesign === undefined) {
+      isDesign = existsSync(path.join(base, top, MANIFEST_FILE));
+      designs.set(top, isDesign);
+    }
+    return !isDesign;
+  };
+  // The saved tweak values, as tweaks.css holds them, so a page that does not link tweaks.css shows them too.
+  const tweaks = manifest.tweaks ?? [];
+  const values = tweaks.length ? await readTweakValues(root, slug).catch(() => ({})) : {};
+  const css = tweaks.length ? renderTweaksCss(tweaks, prune(tweaks, values)) : "";
+  const boards: ExportBoard[] = [];
+  let total = 0;
+  for (const artboard of manifest.artboards) {
+    const entry: ExportBoard = { title: artboard.title, width: artboard.width, ...(artboard.height ? { height: artboard.height } : {}), html: null };
+    try {
+      const file = await resolveInside(dir, dir, artboard.file);
+      entry.html = (await inlineHtml(await readPageSource(file), file, base, { allow })).html;
+      total += entry.html.length;
+      if (total > MAX_EXPORT_HTML_CHARS) throw new Error(`${slug} is too big to export as one HTML file (the limit is ${MAX_EXPORT_HTML_CHARS / 1024 / 1024} MB). Export the zip instead.`);
+    } catch (error) {
+      if (error instanceof PageBudgetError || /too big to export/.test(String((error as Error)?.message))) throw error;
+      entry.error = isMissing(error) ? `${artboard.file} is missing.` : `${artboard.file} could not be read.`;
+    }
+    boards.push(entry);
+  }
+  return { fileName: `${safeFileName(manifest.title, slug)}.html`, html: buildExportHtml(manifest.title, boards, css) };
 }
 
 /** An import that unpacks to more than this is refused. */
