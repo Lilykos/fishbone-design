@@ -1,7 +1,8 @@
 // T09: the design as one self-contained HTML file.
 import { Window } from 'happy-dom'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import { makeRoot, workspaces } from '../tests/helpers.ts'
@@ -126,6 +127,31 @@ test('the HTML export reads only the design\'s own files', async () => {
   for (const kept of ['../other/secret.png', '.requests/r.png', '../../outside.png']) assert.ok(srcdoc.includes(`src="${kept}"`), `${kept} is left as the page names it`)
   const data = `data:image/png;base64,${PNG.toString('base64')}`
   assert.equal(srcdoc.split(data).length - 1, 2, 'the design\'s own file and the shared folder\'s file are inlined')
+})
+
+test('the HTML export inlines the design\'s files when the workspace is reached through a link', async () => {
+  const { root } = makeDesign('Shop', [{ id: 'home', title: 'Home', width: 600, html: '<img src="own.png"><img src="../systems/logo.png">' }], {
+    'shop/own.png': PNG,
+    'systems/logo.png': PNG,
+  })
+  const linked = path.join(realpathSync(mkdtempSync(path.join(tmpdir(), 'dc-link-'))), 'ws')
+  symlinkSync(root, linked)
+  const srcdoc = parse((await exportDesignHtml(linked, 'shop')).html).querySelector('iframe')!.getAttribute('srcdoc')!
+  assert.equal(srcdoc.split(`data:image/png;base64,${PNG.toString('base64')}`).length - 1, 2)
+})
+
+test('a link in a shared folder that leads into another design, or a dot-folder, is not followed', async () => {
+  const secret = Buffer.from('SECRET-BYTES-OF-ANOTHER-DESIGN')
+  const { root } = makeDesign('Shop', [{ id: 'home', title: 'Home', width: 600, html: '<img src="../systems/other/secret.png"><img src="../systems/req/r.png"><img src="../OTHER/secret.png">' }], {
+    'other/design.json': '{}',
+    'other/secret.png': secret,
+    'shop/.requests/r.png': secret,
+    'systems/keep.txt': 'x',
+  })
+  symlinkSync(path.join(root, 'fishbone-design/other'), path.join(root, 'fishbone-design/systems/other'))
+  symlinkSync(path.join(root, 'fishbone-design/shop/.requests'), path.join(root, 'fishbone-design/systems/req'))
+  const { html } = await exportDesignHtml(root, 'shop')
+  assert.ok(!html.includes(secret.toString('base64')), 'no bytes of another design or a dot-folder are in the export')
 })
 
 test('a page that is missing is said so in its place and the others are still there, in order', async () => {

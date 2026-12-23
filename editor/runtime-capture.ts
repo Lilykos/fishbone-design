@@ -13,8 +13,12 @@
 //   timeout      the image did not load in time
 //   failed       the browser could not turn it into an image
 
+import { MAX_CAPTURE_BYTES } from "../shared/runtime-protocol";
+
+// The page's canvas and the decoded copy of it are both held at once, at 4 bytes a pixel: 64 M pixels is about 512 MB, which a
+// page that shares the editor's process can still afford. A desktop artboard (1440 px) fits up to 8192 px tall at 2x.
 export const CAPTURE_SRC = String.raw`function capturePage(width, height, scale, isOurs) {
-  var LIMIT_SIDE = 16384, LIMIT_AREA = 150000000, WAIT_MS = 20000;
+  var LIMIT_SIDE = 16384, LIMIT_AREA = 64 * 1024 * 1024, LIMIT_BYTES = ${MAX_CAPTURE_BYTES}, WAIT_MS = 20000;
   function loaded(img) { return new Promise(function (done) { img.addEventListener("load", done); img.addEventListener("error", done); }); }
   function fail(code, text) { var e = new Error(text); e.code = code; return e; }
   var cw = Math.round(width * scale), ch = Math.round(height * scale);
@@ -72,6 +76,8 @@ export const CAPTURE_SRC = String.raw`function capturePage(width, height, scale,
     return new Promise(function (done, no) {
       canvas.toBlob(function (blob) {
         if (!blob || !blob.size) return no(fail("failed", "The picture came out empty"));
+        // The canvas takes no bigger file; saying so here is better than a picture it would drop without a word.
+        if (blob.size > LIMIT_BYTES) return no(fail("too-large", "The picture would be " + blob.size + " bytes"));
         blob.arrayBuffer().then(function (bytes) { done({ bytes: bytes, width: cw, height: ch }); }, no);
       }, "image/png");
     });

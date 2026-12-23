@@ -31,6 +31,7 @@ async function askForPng() {
   ;(frame.contentWindow as unknown as { postMessage: (message: never) => void }).postMessage = (message) => void asked.push(message)
   click(c.$('[data-board="home"] .dc-board-size')!)
   click(c.$$('.dc-popup .dc-menu-pick').find((item) => item.textContent!.trim() === 'Export PNG')!)
+  await c.settle(10)
   return { c, asked }
 }
 
@@ -60,6 +61,7 @@ test('a picture that is not the size asked for, or not a PNG, is never saved', a
   assert.match(c.$('.dc-toast-error')!.textContent!, /Couldn't make a picture of Home\./)
   click(c.$('[data-board="home"] .dc-board-size')!)
   click(c.$$('.dc-popup .dc-menu-pick').find((item) => item.textContent!.trim() === 'Export PNG')!)
+  await c.settle(10)
   fromPage(c, 'home', { type: 'captured', id: asked[1]!.id, width: 1600, height: 1200, bytes: new Uint8Array(32).buffer })
   await c.settle(20)
   assert.equal(c.fake.called('saveFile').length, 0)
@@ -91,13 +93,78 @@ test('a capture nobody asked for, or from another page, is ignored', async () =>
   assert.equal(c.fake.called('saveFile').length, 1)
 })
 
-test('an artboard whose page is not drawn yet says so instead of waiting', async () => {
+test('an artboard whose page is not running yet is loaded first, and drawn once it is ready', async () => {
   const c = (m = await mountFake(Window))
+  await c.settle(100)
+  const asked: Array<{ type: string; id: string }> = []
+  const frame = c.$('[data-board="home"] iframe') as HTMLIFrameElement
+  ;(frame.contentWindow as unknown as { postMessage: (message: never) => void }).postMessage = (message) => void asked.push(message)
+  click(c.$('[data-board="home"] .dc-board-size')!)
+  click(c.$$('.dc-popup .dc-menu-pick').find((item) => item.textContent!.trim() === 'Export PNG')!)
+  await c.settle(120)
+  assert.equal(asked.filter((message) => message.type === 'capture').length, 0, 'nothing is asked of a page that is not ready')
+  assert.equal(c.$('.dc-toast-error'), null, 'and no error is shown meanwhile')
+  fromPage(c, 'home', { type: 'ready', height: 600 })
+  await c.settle(120)
+  const capture = asked.find((message) => message.type === 'capture')!
+  assert.ok(capture, 'the picture is asked for once the page is ready')
+  fromPage(c, 'home', { type: 'captured', id: capture.id, width: 1600, height: 1200, bytes: png(1600, 1200) })
+  await c.settle(20)
+  assert.equal(c.fake.called('saveFile').length, 1)
+})
+
+test('a second Export PNG while the first is being drawn asks for no second picture', async () => {
+  const { c, asked } = await askForPng()
+  click(c.$('[data-board="home"] .dc-board-size')!)
+  click(c.$$('.dc-popup .dc-menu-pick').find((item) => item.textContent!.trim() === 'Export PNG')!)
+  await c.settle(20)
+  assert.equal(asked.filter((message) => message.type === 'capture').length, 1)
+})
+
+test('a page that reloads while it is drawn says so, and saves nothing', async () => {
+  const { c } = await askForPng()
+  click(c.$('[data-board="home"] .dc-board-reload')!)
+  await c.settle(100)
+  assert.match(c.$('.dc-toast-error')!.textContent!, /It changed while it was being drawn/)
+  assert.equal(c.fake.called('saveFile').length, 0)
+})
+
+test('an artboard whose page is missing says so at once', async () => {
+  const c = (m = await mountFake(Window, { artboards: [{ id: 'home', title: 'Home', file: 'home.html', width: 800, height: 600, html: null, error: null, version: 'v', source: 's' }] } as never))
   await c.settle(100)
   click(c.$('[data-board="home"] .dc-board-size')!)
   click(c.$$('.dc-popup .dc-menu-pick').find((item) => item.textContent!.trim() === 'Export PNG')!)
   await c.settle(80)
-  assert.match(c.$('.dc-toast-error')!.textContent!, /Home isn't drawn yet/)
+  assert.match(c.$('.dc-toast-error')!.textContent!, /Couldn't make a picture of Home\. Its page didn't load\./)
+})
+
+test('a Save As that Orca refuses in the click ends in a Save button, which takes the focus and stays', async () => {
+  const c = (m = await mountFake(Window))
+  await c.settle(100)
+  let refuse = true
+  const api = c.fake.api as { saveFile?: (...args: unknown[]) => Promise<void> }
+  const saveFile = api.saveFile!
+  api.saveFile = async (...args) => {
+    if (refuse) {
+      refuse = false
+      throw Object.assign(new Error('files.saveAs needs a user gesture'), { code: 'not_permitted' })
+    }
+    return saveFile(...args)
+  }
+  click(c.byName('More'))
+  click(c.$$('.dc-popup .dc-menu-pick').find((item) => item.textContent!.trim() === 'Export as HTML')!)
+  await c.settle(100)
+  const toast = c.$('.dc-toast')!
+  assert.equal(toast.classList.contains('dc-toast-error'), false, 'no failure is shown for the refused click')
+  assert.match(toast.textContent!, /Landing page\.html is ready/)
+  const save = [...toast.querySelectorAll('button')].find((b) => b.textContent!.trim() === 'Save')!
+  assert.equal(c.dom.document.activeElement, save, 'Save has the focus, one key away')
+  assert.ok([...toast.querySelectorAll('button')].some((b) => b.getAttribute('aria-label') === 'Dismiss' || b.textContent!.trim() === 'Dismiss'), 'the offer stays until it is used or dismissed')
+  click(save)
+  await c.settle(20)
+  assert.equal(c.fake.called('saveFile').length, 1)
+  await c.settle(80)
+  assert.match(c.$('.dc-toast')!.textContent!, /Saved Landing page\.html/)
 })
 
 test('the design\'s menus have Export as HTML next to the zip export, and it saves one .html file', async () => {

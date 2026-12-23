@@ -795,16 +795,19 @@ export async function exportDesignHtml(root: string, slug: string): Promise<{ fi
   const manifest = read.manifest;
   const base = designRoot(root);
   const dir = await inDesign(root, slug);
+  // The page's path and each file inlineHtml hands over have their links followed, so the canvas folder is taken by its real
+  // path too (a workspace reached through a link, such as /tmp on macOS, would otherwise have every file refused).
+  const realBase = await realpath(base);
   const designs = new Map<string, boolean>();
   const allow = (file: string): boolean => {
-    const parts = path.relative(base, file).split(path.sep);
+    const parts = path.relative(realBase, file).split(path.sep);
     if (parts.some((part) => part.startsWith("."))) return false;
     const top = parts[0] ?? "";
     // A folder with its own design.json is a design: only this one's files are the design's own.
     if (top === slug || parts.length < 2) return true;
     let isDesign: boolean | undefined = designs.get(top);
     if (isDesign === undefined) {
-      isDesign = existsSync(path.join(base, top, MANIFEST_FILE));
+      isDesign = existsSync(path.join(realBase, top, MANIFEST_FILE));
       designs.set(top, isDesign);
     }
     return !isDesign;
@@ -819,7 +822,7 @@ export async function exportDesignHtml(root: string, slug: string): Promise<{ fi
     const entry: ExportBoard = { title: artboard.title, width: artboard.width, ...(artboard.height ? { height: artboard.height } : {}), html: null };
     try {
       const file = await resolveInside(dir, dir, artboard.file);
-      entry.html = (await inlineHtml(await readPageSource(file), file, base, { allow })).html;
+      entry.html = (await inlineHtml(await readPageSource(file), file, realBase, { allow })).html;
       total += entry.html.length;
       if (total > MAX_EXPORT_HTML_CHARS) throw new Error(`${slug} is too big to export as one HTML file (the limit is ${MAX_EXPORT_HTML_CHARS / 1024 / 1024} MB). Export the zip instead.`);
     } catch (error) {

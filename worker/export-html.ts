@@ -29,7 +29,7 @@ export function escapeAttribute(text: string): string {
 const REPORTER = (index: number) => `<script>(function(){function h(){var d=document.documentElement,b=document.body;if(!d)return;var f=Math.max(d.scrollHeight,b?b.scrollHeight:0);` +
   `if(b&&(!innerHeight||f<=innerHeight)){var m=0,a=b.getElementsByTagName("*");for(var i=0;i<a.length;i++){var r=a[i].getBoundingClientRect();if(r.bottom>m)m=r.bottom}` +
   `var s=getComputedStyle(b);f=Math.ceil(m+(parseFloat(s.marginBottom)||0)+(parseFloat(s.paddingBottom)||0))||f}` +
-  `parent.postMessage({fishboneHeight:f,board:${index}},"*")}addEventListener("load",h);if(window.ResizeObserver)new ResizeObserver(h).observe(document.documentElement);setTimeout(h,300)})()</script>`;
+  `if(f>0)parent.postMessage({fishboneHeight:f,board:${index}},"*")}addEventListener("load",h);if(window.ResizeObserver)new ResizeObserver(h).observe(document.documentElement);setTimeout(h,300)})()</script>`;
 
 /** What each artboard's frame is made of: our head first (the height reporter), then the page, as the canvas builds its own. */
 export function pageDocument(html: string, index: number, tweaksCss: string): string {
@@ -68,10 +68,13 @@ body { margin: 0; padding: 32px 24px 64px; background: var(--bg); color: var(--f
 /** Sizes each frame to its page's reported height, and sets the print zoom that fits a board on one sheet. */
 const WRAPPER_SCRIPT = `(function(){
 var frames = Array.prototype.slice.call(document.querySelectorAll("iframe[data-board]"));
+// By the artboard's number, not the frame's place: an artboard that could not be read has no frame.
+var byBoard = {};
+frames.forEach(function (frame) { byBoard[frame.getAttribute("data-board")] = frame; });
 addEventListener("message", function (event) {
   var d = event.data;
-  if (!d || typeof d.fishboneHeight !== "number" || typeof d.board !== "number") return;
-  var frame = frames[d.board];
+  if (!d || typeof d.fishboneHeight !== "number" || !isFinite(d.fishboneHeight) || typeof d.board !== "number") return;
+  var frame = Object.prototype.hasOwnProperty.call(byBoard, String(d.board)) ? byBoard[String(d.board)] : null;
   if (!frame || event.source !== frame.contentWindow || frame.hasAttribute("data-fixed")) return;
   var h = Math.max(120, Math.min(20000, Math.ceil(d.fishboneHeight)));
   frame.style.height = h + "px";

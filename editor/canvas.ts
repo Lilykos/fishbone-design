@@ -750,7 +750,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   /** Errors stay until dismissed; the rest last longer the longer they are, and wait while the pointer is on them. */
-  function toast(message: string, opts: { error?: boolean; ok?: boolean; action?: { label: string; run: () => void } } = {}): void {
+  function toast(message: string, opts: { error?: boolean; ok?: boolean; sticky?: boolean; action?: { label: string; run: () => void } } = {}): void {
     if (toastError?.isConnected && !opts.error) {
       toastQueue.push([message, opts]);
       if (toastQueue.length > 3) toastQueue.shift();
@@ -787,7 +787,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         run();
       }));
     }
-    if (opts.error || message.length > 90) node.append(button(t("dismiss"), "close", close, "dc-btn dc-icon"));
+    if (opts.error || opts.sticky || message.length > 90) node.append(button(t("dismiss"), "close", close, "dc-btn dc-icon"));
     node.addEventListener("pointerdown", (event) => event.stopPropagation());
     viewport.append(node);
     win!.setTimeout(() => {
@@ -796,7 +796,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       if (stop > 0) text.append(el("span", "dc-toast-lead", message.slice(0, stop + 1)), message.slice(stop + 1));
       else text.textContent = message;
     }, 50);
-    if (opts.error) return;
+    if (opts.error || opts.sticky) return;
     let remaining = Math.min(9000, Math.max(opts.action ? 6000 : 3500, 1800 + 55 * message.length));
     let startedAt = 0;
     const run = () => {
@@ -1488,6 +1488,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     board.loads = 0;
     board.pageLoaded = false;
     board.token = crypto.randomUUID().replace(/-/g, "");
+    // A picture asked of the page before this load will never come: the new page does not know the request.
+    for (const [id, waiting] of captures) {
+      if (waiting.board !== board) continue;
+      captures.delete(id);
+      clearTimeout(waiting.timer);
+      waiting.reject("reloaded");
+    }
     // A new page is measured afresh: the height it reports is followed again.
     board.grownBy = 0;
     board.followStopped = false;
@@ -1523,6 +1530,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   let unmountTimer: ReturnType<typeof setTimeout> | null = null;
   /** The board whose page holds the person's selection (an element picked or being moved). */
   let selectedBoardId: string | null = null;
+  /** Artboards a picture is being made of (Export PNG): their pages stay running until it is done. */
+  const exporting = new Set<string>();
+  /** The pictures asked of pages and not answered yet, by request id. */
+  const captures = new Map<string, { board: Board; resolve(bytes: Uint8Array): void; reject(code: string): void; timer: ReturnType<typeof setTimeout> }>();
 
   function queueMounts(): void {
     if (mountsQueued) return;
@@ -1534,6 +1545,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   function inUse(board: Board): boolean {
     if (board.editing || selectedBoardId === board.view.id) return true;
     if (popover?.state.boardId === board.view.id) return true;
+    if (exporting.has(board.view.id)) return true;
     // A previewed tweak outlines what it drives on the pages that have such elements.
     return !!tweakShown && (board.tweakCounts?.[tweakShown] ?? 0) > 0;
   }
@@ -1681,6 +1693,16 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     // The Reload button is not the drag handle, so its press does not start a drag.
     nodes.reload.addEventListener("pointerdown", (event) => event.stopPropagation());
     nodes.reload.addEventListener("click", () => void reloadBoard(board));
+    // The size is left out of a label with too little room (a row with a phone-wide board shows none), so the artboard's menu
+    // also opens from a right-click on the label or its edge, and from the context-menu key or Shift+F10 on the name.
+    const openMenuHere = (event: MouseEvent) => {
+      if (mode === "preview") return;
+      event.preventDefault();
+      event.stopPropagation();
+      toggleBoardMenu(board, nodes.size.hidden ? nodes.name : nodes.size);
+    };
+    label.addEventListener("contextmenu", openMenuHere);
+    handle.addEventListener("contextmenu", openMenuHere);
     nodes.size.addEventListener("pointerdown", (event) => event.stopPropagation());
     nodes.size.addEventListener("click", (event) => {
       event.stopPropagation();
@@ -3031,6 +3053,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     };
     handle.addEventListener("pointerup", () => end(true));
     handle.addEventListener("pointercancel", () => end(false));
+    // A capture lost without a release (the window lost the pointer) ends the drag where it is, rather than leaving it stuck.
+    handle.addEventListener("lostpointercapture", () => end(true));
     handle.addEventListener("keydown", (event) => {
       if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Enter" || event.key === "ContextMenu") {
@@ -3076,7 +3100,19 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   /** Orca's Save As works from a click, which stays "recent" for a few seconds: work that takes longer shows a Save button. */
   const SAVE_GESTURE_MS = 3000;
   const CAPTURE_MS = 30_000;
-  const captures = new Map<string, { board: Board; resolve(bytes: Uint8Array): void; reject(code: string): void; timer: ReturnType<typeof setTimeout> }>();
+
+  const PAGE_READY_MS = 15_000;
+
+  /** Starts the artboard's page if it is not running, and resolves true once it is ready; false when it cannot load. */
+  async function pageReady(board: Board): Promise<boolean> {
+    const until = Date.now() + PAGE_READY_MS;
+    queueMounts();
+    while (!destroyed && boards.get(board.view.id) === board && board.view.html !== null && Date.now() < until) {
+      if (board.frame && board.ready && !board.left) return true;
+      await new Promise((done) => setTimeout(done, 50));
+    }
+    return false;
+  }
 
   /** The PNG's own header says how big it is: a picture that does not match what was asked is not saved. */
   function pngSize(bytes: Uint8Array): { width: number; height: number } | null {
@@ -3088,17 +3124,25 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** Saves in Orca's Save As now, or, when the work outlasted the click, says it is ready and saves from a Save button (a fresh click). */
   async function saveOrOffer(fileName: string, bytes: Uint8Array, mimeType: string, startedAt: number): Promise<void> {
-    const save = async () => {
+    // The Save button stays until it is used or dismissed, and takes the focus when the person is in the canvas, so it is one key away.
+    const offer = () => {
+      const inCanvas = !!doc.activeElement && (doc.activeElement === doc.body || root.contains(doc.activeElement));
+      toast(t("fileReady", { file: fileName }), { sticky: true, action: { label: t("fileSave"), run: () => void save(false) } });
+      if (inCanvas) root.querySelector<HTMLButtonElement>(".dc-toast:not(.dc-leaving) button")?.focus({ preventScroll: true });
+    };
+    const save = async (inClick: boolean) => {
       try {
         await api.saveFile?.(fileName, bytes, mimeType);
         toast(t("fileSaved", { file: fileName }), { ok: true });
       } catch (error) {
         if ((error as { cancelled?: boolean } | null)?.cancelled) return;
+        // Orca refuses a Save As that no recent click asked for; a fresh click on Save is one. Only a refusal of that click is shown.
+        if (inClick) return offer();
         toast(t("exportFailed", { error: describeExportFailure(error) }), { error: true });
       }
     };
-    if (Date.now() - startedAt <= SAVE_GESTURE_MS) return save();
-    toast(t("fileReady", { file: fileName }), { action: { label: t("fileSave"), run: () => void save() } });
+    if (Date.now() - startedAt <= SAVE_GESTURE_MS) return save(true);
+    offer();
   }
 
   /** Asks the artboard's page for a picture of the whole artboard at 2x, and saves it. A page that can not be drawn whole says why and saves nothing. */
@@ -3106,30 +3150,46 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const startedAt = Date.now();
     const owner = slug;
     const title = board.view.title;
-    if (!owner || !board.frame || !board.ready || board.left) {
+    if (!owner || board.view.html === null) {
       toast(t("pngNotLoaded", { title }), { error: true });
       return;
     }
-    const id = crypto.randomUUID();
-    const height = Math.round(board.placed?.height ?? board.height);
+    // A second click while the first picture is being drawn draws nothing more.
+    if (exporting.has(board.view.id)) return;
+    exporting.add(board.view.id);
     let failure: string | null = null;
     let bytes: Uint8Array | null = null;
+    let width = board.view.width;
+    let height = 0;
     try {
+      // An artboard off screen has no page running: it is started (inUse keeps it), and drawn once it is ready.
+      if (!(await pageReady(board))) {
+        if (boards.get(board.view.id) === board && slug === owner) toast(t("pngNotLoaded", { title }), { error: true });
+        return;
+      }
+      if (slug !== owner) return;
+      width = board.view.width;
+      height = Math.round(board.view.height ?? board.height);
+      const id = crypto.randomUUID();
       bytes = await new Promise<Uint8Array>((resolve, reject) => {
         const timer = setTimeout(() => {
           captures.delete(id);
           reject("timeout");
         }, CAPTURE_MS);
         captures.set(id, { board, resolve, reject: (code) => reject(code), timer });
-        post(board, { type: "capture", id, width: board.view.width, height, scale: 2 });
+        post(board, { type: "capture", id, width, height, scale: 2 });
       });
     } catch (code) {
       failure = typeof code === "string" ? code : "failed";
+    } finally {
+      exporting.delete(board.view.id);
+      queueMounts();
     }
+    if (destroyed || slug !== owner) return;
     const size = bytes ? pngSize(bytes) : null;
-    if (bytes && (!size || size.width !== board.view.width * 2 || size.height !== height * 2)) failure = "failed";
+    if (bytes && (!size || size.width !== width * 2 || size.height !== height * 2)) failure = "failed";
     if (failure || !bytes) {
-      const key = `pngWhy_${["unsupported", "tainted", "too-large", "timeout"].includes(failure ?? "") ? failure : "failed"}`;
+      const key = `pngWhy_${["unsupported", "tainted", "too-large", "timeout", "reloaded"].includes(failure ?? "") ? failure : "failed"}`;
       toast(t("pngFailed", { title, reason: t(key as "pngWhy_failed") }), {
         error: true,
         action: { label: t("exportDesignHtml"), run: () => void exportHtmlFromMenu(owner) },

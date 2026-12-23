@@ -190,6 +190,15 @@ test('Enter on the handle opens the size menu', async () => {
   assert.equal(c.$$('.dc-popup .dc-menu-pick').length, 4)
 })
 
+test('the artboard\'s menu opens from a right-click on its label even when the label has no room for the size', async () => {
+  const c = await mount()
+  const size = c.$('[data-board="home"] .dc-board-size') as HTMLElement
+  size.hidden = true
+  c.$('[data-board="home"] .dc-board-label')!.dispatchEvent(new c.dom.win.MouseEvent('contextmenu', { bubbles: true, cancelable: true }) as unknown as Event)
+  const items = c.$$('.dc-popup .dc-menu-pick').map((item) => item.textContent!.trim())
+  assert.ok(items.includes('Export PNG'), items.join(', '))
+})
+
 test('Preview has no handle, and the other tools do', async () => {
   const c = await mount()
   for (const tool of ['h', 'c', 'v']) {

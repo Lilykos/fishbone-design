@@ -30,7 +30,8 @@ test('T09: the exported HTML opens in Chrome with each page at its width, and pr
     await withChrome(async (send) => {
       await send('Page.navigate', { url: `file://${file}` })
       // The pages run in their frames: each reports its height, which the file applies (the fixed one keeps its own).
-      const heights = await until(send, "(function(){var h=[].map.call(document.querySelectorAll('iframe'),function(f){return f.style.height});return h[0]!=='900px'&&h[2]!=='900px'?h:undefined})()")
+      // Waited for until both measured pages have their own height: a frame may report before its page has laid out.
+      const heights = await until(send, "(function(){var h=[].map.call(document.querySelectorAll('iframe'),function(f){return f.style.height});return parseInt(h[0])>=1500&&parseInt(h[2])>=600&&parseInt(h[2])<900?h:undefined})()")
       assert.ok(parseInt(heights[0]) >= 1500, `the wide page's height: ${heights[0]}`)
       assert.equal(heights[1], '844px', 'a fixed height stays')
       assert.ok(parseInt(heights[2]) >= 600 && parseInt(heights[2]) < 900, `the short page's height: ${heights[2]}`)
