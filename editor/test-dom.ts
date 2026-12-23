@@ -3,6 +3,8 @@
 import type { Window } from 'happy-dom'
 import type { Comment, DesignKind } from '../shared/design.ts'
 import type { CommentRounds, DesignState } from '../shared/inbox.ts'
+import type { SnapshotView } from '../shared/protocol.ts'
+import type { SnapshotInfo } from '../shared/snapshots.ts'
 import type { Tweak } from '../shared/tweaks.ts'
 import type { ArtboardView, DesignList, DesignView } from '../shared/views.ts'
 import type { CanvasApi, CanvasHandle } from './canvas.ts'
@@ -165,6 +167,10 @@ export interface FakeState {
   rounds?: CommentRounds
   /** `rounds` waits for this before answering. */
   roundsHold?: Promise<void>
+  /** What `snapshots` answers (the pages kept before each request); without it the request is not there, as on an older worker. */
+  snapshots?: SnapshotInfo[]
+  /** What `lookBefore` answers for any snapshot: the design as it was. */
+  before?: SnapshotView
 }
 
 export interface Call {
@@ -288,6 +294,17 @@ export function makeFake(overrides: Partial<FakeState> = {}): Fake {
       if (!state.rounds) throw new Error('rounds are not faked')
       return state.rounds
     },
+    ...(state.snapshots
+      ? {
+          snapshots: async (slug: string) => (await record('snapshots', slug), state.snapshots!),
+          lookBefore: async (slug: string, snapshot: string) => {
+            await record('lookBefore', slug, snapshot)
+            if (!state.before) throw new Error('lookBefore is not faked')
+            return state.before
+          },
+          restoreSnapshot: async (slug: string, snapshot: string) => (await record('restoreSnapshot', slug, snapshot), { restored: 1, before: 'before-restoring' }),
+        }
+      : {}),
     moveElement: async (...args) => (await record('moveElement', ...args), { source: 's', version: 'v' }),
     editText: async (...args) => (await record('editText', ...args), { source: 's', version: 'v' }),
     saveTweaks: async (slug, values) => {

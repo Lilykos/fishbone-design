@@ -6,6 +6,8 @@ import { link, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { CLI_FILE, DESIGN_DIR, REQUESTS_DIR } from "../shared/design";
 import type { AgentRow, LaunchChoice, LaunchResult, RequestKind } from "../shared/protocol";
+import { SNAPSHOT_KINDS } from "../shared/snapshots";
+import { noteRequest, snapshotBefore } from "./snapshots";
 import * as store from "./store";
 import { watchRoot } from "./watch";
 import { designRoot } from "./paths";
@@ -132,15 +134,20 @@ export interface Pointer {
   request: string;
   path: string;
   line: string;
+  /** True when the pages could not be snapshotted before this request: it went out anyway, and the person is told. */
+  snapshotFailed?: boolean;
 }
 
 async function prepare(place: Place, slug: string | null, kind: RequestKind, text: string, now: number, requestId?: string): Promise<Pointer> {
   const marked = requestId ? markCreate(text, requestId) : text;
+  // A request that asks the agent to change a design first keeps the pages as they are. A snapshot that can't be taken never holds the request back.
+  const snapshot = slug && SNAPSHOT_KINDS.has(kind) ? await snapshotBefore(place.root, slug, kind, text, now) : null;
   const request = await writeRequest(place.root, slug, kind, localize(place, marked), now);
+  if (slug && snapshot && snapshot.status !== "failed") await noteRequest(place.root, slug, snapshot.id, path.basename(request));
   // The comment ids it sends, so the agent's "resolve <slug> 3" resolves the #3 it was sent.
   if (slug && kind === "comments") await store.recordSentIds(place.root, path.join(place.root, request), text);
   const shown = forAgent(place, request);
-  return { request, path: shown, line: pointerLine(shown) };
+  return { request, path: shown, line: pointerLine(shown), ...(snapshot?.status === "failed" ? { snapshotFailed: true } : {}) };
 }
 
 const RECORD_WAIT_MS = 30_000;
@@ -324,7 +331,7 @@ async function launchWith(
   if (!row) throw coded("action_failed", `[agent_not_ready] The ${launchedAgent} agent didn't start in time. It's still open in its terminal, so send again once it shows a prompt.`);
   beforeDelivery?.(terminalId, row);
   await deliver(host, terminalId, pointer, true);
-  return { terminalId, request: pointer.request, agent: launchedAgent };
+  return { terminalId, request: pointer.request, agent: launchedAgent, ...(pointer.snapshotFailed ? { snapshotFailed: true as const } : {}) };
 }
 
 function coded(code: string, message: string): Error {
@@ -344,7 +351,7 @@ export interface SendInput {
 }
 
 /** Writes the request and types its pointer into the chosen, recorded, resumed or only agent. */
-export async function send(host: HostCaller, input: SendInput, now = Date.now()): Promise<{ terminalId: string; request: string }> {
+export async function send(host: HostCaller, input: SendInput, now = Date.now()): Promise<{ terminalId: string; request: string; snapshotFailed?: true }> {
   const rows = await listAgents(host, input.workspaceId);
   // A record that parseRecorded refuses is no record: it is never resumed, and the next agent that answers replaces it.
   const stored = input.slug ? ((await store.readDesignAgents(input.root))[input.slug] ?? null) : null;
@@ -396,7 +403,7 @@ export async function send(host: HostCaller, input: SendInput, now = Date.now())
     throw error;
   }
   noteRun(input.workspaceId, terminalId!, input.slug, now);
-  return { terminalId: terminalId!, request: pointer.request };
+  return { terminalId: terminalId!, request: pointer.request, ...(pointer.snapshotFailed ? { snapshotFailed: true as const } : {}) };
 }
 
 const TRACK_MS = 30 * 60_000;

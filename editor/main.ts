@@ -129,18 +129,21 @@ async function boot(): Promise<void> {
           const target = chosen === RESUME ? {} : { terminalId: chosen };
           const sent = await request("dc.send", { ws, ...(req.slug ? { slug: req.slug } : {}), kind: req.kind, text: req.text, ...(req.image ? { image: req.image } : {}), ...target }, SEND_TIMEOUT);
           if (typeof sent?.terminalId === "string") lastTarget = sent.terminalId;
-          return true;
+          return sent?.snapshotFailed ? "no-snapshot" : true;
         }
       }
+      // The sheet's own sends and launches say whether the pages could be kept before the request went out.
+      let noSnapshot = false;
       const launch = async (choice: { agent?: string; nativePicker?: boolean }): Promise<boolean> => {
         const result = req.slug
           ? await request("dc.launch", { ws, slug: req.slug, kind: req.kind, text: req.text, ...choice }, SEND_TIMEOUT)
           : await request("dc.start", { ws, brief: req.brief ?? req.text, ...(req.designKind ? { kind: req.designKind } : {}), ...(req.image ? { image: req.image } : {}), ...(req.url ? { url: req.url } : {}), ...choice }, SEND_TIMEOUT);
         if (result?.cancelled) return false;
         if (typeof result?.terminalId === "string") lastTarget = result.terminalId;
+        if (result?.snapshotFailed) noSnapshot = true;
         return true;
       };
-      return openSendSheet({
+      const confirmed = await openSendSheet({
         host: document.querySelector(".dc-root") ?? document.body,
         text: req.text,
         kind: req.kind,
@@ -156,6 +159,7 @@ async function boot(): Promise<void> {
           const target = terminalId === RESUME ? {} : { terminalId };
           const sent = await request("dc.send", { ws, ...(req.slug ? { slug: req.slug } : {}), kind: req.kind, text: req.text, ...(req.image ? { image: req.image } : {}), ...target }, SEND_TIMEOUT);
           if (typeof sent?.terminalId === "string") lastTarget = sent.terminalId;
+          if (sent?.snapshotFailed) noSnapshot = true;
         },
         async onLaunch(agent) { await launch({ agent }); },
         ...(nativePicker ? {
@@ -165,6 +169,7 @@ async function boot(): Promise<void> {
           }),
         } : {}),
       });
+      return confirmed && noSnapshot ? "no-snapshot" : confirmed;
     },
     // A Save As the person cancels throws cancelled(): no "Exported", and no error either.
     saveFile: (fileName, bytes, mimeType) => saveFile(orca.files, fileName, bytes, mimeType ?? "application/zip"),

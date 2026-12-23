@@ -33,6 +33,7 @@ import {
   COMMENT_IMAGE_NAME,
   REQUESTS_DIR,
   slugSchema,
+  SNAPSHOTS_DIR,
   type TextTarget,
   THREAD_LIMIT,
   TRASH_DIR,
@@ -144,7 +145,7 @@ export async function mkdirInside(root: string, dir: string): Promise<void> {
 const locks = new Map<string, Promise<unknown>>();
 
 /** Runs `task` after every earlier task on the same key, in this process. */
-function serialize<T>(key: string, task: () => Promise<T>): Promise<T> {
+export function serialize<T>(key: string, task: () => Promise<T>): Promise<T> {
   const previous = locks.get(key) ?? Promise.resolve();
   const next = previous.then(task, task);
   locks.set(key, next);
@@ -216,7 +217,7 @@ const held = new AsyncLocalStorage<Lease>();
  * Refuses to go on when the lock this change runs under is no longer its own. writeFileAtomic calls it
  * just before replacing a file; other commits (a folder moved to the trash) call it themselves.
  */
-async function fence(): Promise<void> {
+export async function fence(): Promise<void> {
   const lease = held.getStore();
   if (lease && (await readFile(lease.lock, "utf8").catch(() => null)) !== lease.mine) throw new LostLock("The lock was taken over.");
 }
@@ -253,7 +254,7 @@ async function acquire(root: string, lock: string): Promise<string> {
  * Runs `task` holding the lock on `file` that the worker and the CLI share, after earlier tasks on it in
  * this process. The lease is renewed while `task` runs; a task whose lock was taken over runs again.
  */
-function withFileLock<T>(root: string, file: string, task: () => Promise<T>): Promise<T> {
+export function withFileLock<T>(root: string, file: string, task: () => Promise<T>): Promise<T> {
   return serialize(file, async () => {
     const lock = lockPathFor(root, file);
     for (let attempt = 1; ; attempt++) {
@@ -783,6 +784,8 @@ async function walk(dir: string, out: string[]): Promise<void> {
   for (const entry of entries) {
     if (out.length >= MAX_VERSIONED_FILES) return;
     const full = path.join(dir, entry.name);
+    // The snapshots are copies of the pages, not part of the design: they change no version, time or export, and use none of its file budget.
+    if (entry.isDirectory() && entry.name === SNAPSHOTS_DIR) continue;
     if (entry.isDirectory()) await walk(full, out);
     else if (entry.isFile()) out.push(full);
   }

@@ -5,7 +5,8 @@ import { agentKindName } from "../shared/agent-name";
 import type { DefaultAgent } from "../shared/settings";
 import { holdModal } from "./modal";
 import { commentsSummary, pickedName, sheetModel } from "./send-sheet";
-import type { AgentRow, HomeDesign } from "../shared/protocol";
+import type { AgentRow, HomeDesign, SnapshotView } from "../shared/protocol";
+import type { SnapshotInfo } from "../shared/snapshots";
 import type { SendRequest } from "./api";
 import { short } from "../panel/home-dom";
 import { stateOfRow } from "../panel/home-lines";
@@ -29,6 +30,7 @@ import {
   formatValue,
   overrides,
   prune,
+  renderTweaksCss,
   type Tweak,
   type TweakValue,
   type TweakValues,
@@ -106,6 +108,14 @@ export interface CanvasApi {
   designState?(slug: string, since?: number): Promise<DesignState>;
   /** The design's comments as a thread: not sent yet, then each round. */
   rounds?(slug: string): Promise<CommentRounds>;
+  /** The pages kept before each request that asked the agent to change the design, newest first (History's See before and Restore). */
+  snapshots?(slug: string): Promise<SnapshotInfo[]>;
+  /** One snapshot's design with every page loaded, for the read-only look. */
+  lookBefore?(slug: string, snapshot: string): Promise<SnapshotView>;
+  /** Puts a snapshot's pages back; `before` is the snapshot made of the pages as they were, to undo with. */
+  restoreSnapshot?(slug: string, snapshot: string): Promise<{ restored: number; before: string }>;
+  /** Set by the canvas: a request went out but the pages as they were could not be kept first. */
+  onNoSnapshot?: () => void;
   /** Writes a moved element's style into its page; rejects when the page changed since `expected`. */
   moveElement(slug: string, artboardId: string, dcId: string, style: MoveStyle, expected: string): Promise<{ source: string; version: string }>;
   /** Replaces one text node's text in its page; rejects when the page changed since `expected`. */
@@ -662,7 +672,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   sideInner.append(sideHead, commentsPane, tweaksPane, checksPane);
   side.append(sideInner);
   body.append(stage, side);
-  root.append(toolbar, body);
+  // The bar across the top of the read-only look at the pages before a round (see "Looking before a round" below).
+  const lookBar = el("div", "dc-look");
+  lookBar.hidden = true;
+  lookBar.setAttribute("role", "region");
+  lookBar.dataset.testid = "design-canvas-look";
+  root.append(toolbar, lookBar, body);
   host.append(root);
 
   // ---- State -------------------------------------------------------------------------------
@@ -692,6 +707,31 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   let roundsKey = "";
   /** dc.rounds could not be read: the Review tab keeps its plain sections. */
   let roundsFailed = false;
+  /** The pages kept before each request (worker/snapshots.ts), for the rounds' See before and Restore; null until read. */
+  let snapshots: { slug: string; list: SnapshotInfo[] } | null = null;
+  /**
+   * The read-only look at the pages as they were before a round, or null. While it lasts `design` and `tweakValues` are the
+   * snapshot's, and the live ones wait here; nothing the canvas writes (a move, a comment, a tweak, a send) can happen.
+   */
+  let looking: {
+    slug: string;
+    id: string;
+    /** The round the snapshot came before, or null for the pages a restore replaced. */
+    round: number | null;
+    live: DesignView | null;
+    liveTweaks: TweakValues;
+    /** The newest design the poll read meanwhile, shown again when the look ends. */
+    latest: DesignView | null;
+    /** The tool in use before the look, which Back to now goes back to. */
+    returnMode: CanvasMode;
+    differs: Map<string, "differs" | "gone">;
+    /** The tweak values then and now differ: tweaks.css (part of the snapshot) is made from them, so the pages may look different. */
+    tweaksDiffer: boolean;
+  } | null = null;
+  let opening = false;
+  /** The snapshot a Restore was asked for and is waiting to be confirmed, and whether one is running. */
+  let restoreAsk: string | null = null;
+  let restoring = false;
   /** Artboards the agent changed since the person last looked, with the timer that drops each tag. */
   const changedBoards = new Map<string, ReturnType<typeof setTimeout>>();
   /** Comments the agent resolved since the person last opened the design, and when that stops being news. */
@@ -861,6 +901,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     node.addEventListener("mouseleave", run);
     run();
   }
+
+  api.onNoSnapshot = () => toast(t("noSnapshot"));
 
   function fail(error: unknown): void {
     // Orca: closing the send sheet is not an error.
@@ -1302,7 +1344,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const reloadLabel = t(stuck === "broken" ? "boardReload" : "boardReloadPage");
     // The status takes its width before the title is fitted; when it does not fit, or the artboard is too small for words, only the alert icon shows.
     const fullStatus = stuck ? LABEL_GAP + STATUS_ICON_PX + 6 + measure(statusText) + LABEL_GAP + measure(reloadLabel) + STATUS_CHROME_PX : 0;
-    const tagged = changedBoards.has(artboard.id);
+    // In the look at earlier pages the tag says how the page differs from now (the label keeps its size at any zoom); the agent's
+    // "Changed" tags are about the pages now, so they wait.
+    const lookTag = looking ? looking.differs.get(artboard.id) : undefined;
+    const tagged = looking ? !!lookTag : changedBoards.has(artboard.id);
     const reserved = (board.tweakCounts ? BADGE_SPACE : 0) + (mode === "move" ? GRIP_SPACE : 0) + (tagged ? CHANGED_SPACE : 0);
     // Orca: a label takes at least LABEL_MIN_PX, overflowing into the gap, but stops short of the next label in its row.
     const nextPx = nextLabelPx(placedNow(), artboard.id, view.zoom);
@@ -1356,6 +1401,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       nodes.badge.classList.toggle("dc-on", n > 0);
     }
     nodes.changed.hidden = !tagged || hideName || statusShape === "icon";
+    nodes.changed.textContent = t(lookTag === "gone" ? "lookBoardGone" : lookTag ? "lookBoardDiffers" : "changedTag");
+    if (lookTag) nodes.changed.setAttribute("aria-label", t(lookTag === "gone" ? "lookBoardGoneLabel" : "lookBoardDiffersLabel", { title: artboard.title }));
+    else nodes.changed.removeAttribute("aria-label");
     nodes.size.hidden = !showSize;
     nodes.size.textContent = size;
     nodes.size.setAttribute("aria-label", t("sizeMenuTip", { title: artboard.title, size }));
@@ -1677,7 +1725,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const handle = el("div", "dc-board-resize");
     handle.setAttribute("role", "slider");
     handle.tabIndex = 0;
-    handle.hidden = mode === "preview";
+    handle.hidden = mode === "preview" || !!looking;
     handle.setAttribute("aria-label", t("resizeHandle", { title: artboard.title }));
     handle.title = t("resizeHandleHint");
     handle.setAttribute("aria-valuemin", "160");
@@ -1844,6 +1892,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   // ---- Pins and comments -------------------------------------------------------------------
 
   function visibleComments(): Comment[] {
+    // The pages as they were had other pins, if any; the look shows none.
+    if (looking) return [];
     // Resolved pins stay on the boards for the latest round (where the agent acted), as well as under "Show resolved".
     const latest = rounds && rounds.slug === slug ? rounds.data.rounds[rounds.data.rounds.length - 1] : undefined;
     const recent = new Set(latest ? latest.comments.map((comment) => comment.id) : []);
@@ -2088,9 +2138,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         card.append(buildItem(comment));
       }
     }
-    const groups: { n: number; sentAt: number; items: Comment[] }[] = data.rounds.map((round: CommentRound) => ({
+    const groups: { n: number; sentAt: number; request: string | null; items: Comment[] }[] = data.rounds.map((round: CommentRound) => ({
       n: round.n,
       sentAt: round.sentAt,
+      request: round.request,
       items: round.comments.map((comment) => live.get(comment.id)).filter((comment): comment is Comment => !!comment && comment.status !== "pending"),
     }));
     const placed = new Set(groups.flatMap((group) => group.items.map((comment) => comment.id)));
@@ -2114,6 +2165,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       const card = inProgress
         ? threadCard("loader", t("roundN", { n: String(group.n) }), t("roundRevising", { agent: speaker() }), { round: group.n, tone: "info", spin: true, late: true, facts })
         : threadCard("history", t("roundN", { n: String(group.n) }), t("roundSent", { time: ago(group.sentAt) }), { round: group.n, late: true, facts });
+      // The pages as they were before this round, when the worker kept them.
+      const kept = snapshotOf(group);
+      if (kept) card.append(snapshotRow(group.n, kept));
       for (const comment of group.items) {
         shown++;
         card.append(buildItem(comment, comment.status === "resolved"));
@@ -2127,6 +2181,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         shown++;
         card.append(buildItem(comment, statusName === "resolved"));
       }
+    }
+    // The pages each restore replaced: no round names them, so they are their own rows, oldest first like the rounds.
+    for (const info of restoredSnapshots().slice().reverse()) {
+      const card = threadCard("history", t("beforeRestoring", { time: clockOf(info.at) }), ago(info.at), { late: true });
+      card.dataset.restored = info.id;
+      card.append(snapshotRow(null, info));
     }
     return shown;
   }
@@ -2183,12 +2243,17 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     // An unreadable design has nothing to send; the error card offers the fix.
     sideFoot.hidden = !!design && !design.manifest;
     sendButton.classList.toggle("dc-success", sentFlash && !sending);
-    sendButton.disabled = count === 0 && !sentFlash ? true : sending || !slug;
-    sendCaret.disabled = count === 0 || sending || !slug;
+    sendButton.disabled = count === 0 && !sentFlash ? true : sending || !slug || !!looking;
+    sendCaret.disabled = count === 0 || sending || !slug || !!looking;
     commentBadge.textContent = count ? String(count) : "";
     sendHint.textContent = running && count ? t("agentBusyHint", { agent: name }) : "";
     renderReview();
     renderPill();
+    // The look turns off sending, the tweaks and every comment; only History's own buttons stay.
+    const frozen = !!looking;
+    sideFoot.toggleAttribute("inert", frozen);
+    tweaksPane.toggleAttribute("inert", frozen);
+    for (const item of sideList.querySelectorAll(".dc-item")) item.toggleAttribute("inert", frozen);
     const open = comments.filter(isOpen).length;
     const items = open + declaredTweaks().length;
     sideBadge.textContent = items ? String(items) : "";
@@ -2279,6 +2344,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   function openPopover(state: Popover): void {
+    if (looking) return;
     const hadFocus = !!popover && popover.node.contains(doc.activeElement);
     popover?.node.remove();
     focusAfterRemoving(hadFocus);
@@ -2808,7 +2874,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     // agent picked for it and the sheet's facts stay this design's even when another is shown meanwhile.
     const owner = slug;
     const manifest = design?.manifest ?? null;
-    if (!owner || batch.length === 0 || sending) return;
+    if (!owner || batch.length === 0 || sending || looking) return;
     let target = chosenAgent;
     const facts = sendFacts(batch);
     const text = commentsPrompt(owner, manifest, batch);
@@ -2872,6 +2938,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   let previewReturn: CanvasMode = "move";
 
   function setMode(next: CanvasMode): void {
+    // The look at earlier pages writes and points at nothing: Move and Comment are Hand there, so leaving Preview (which goes back to
+    // the tool it came from) still ends in a tool the look allows.
+    if (looking && (next === "move" || next === "comment")) next = "hand";
     const wasMove = mode === "move";
     const enteringPreview = next === "preview" && mode !== "preview";
     if (enteringPreview) {
@@ -2880,7 +2949,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
     mode = next;
     root.dataset.mode = mode;
-    for (const board of boards.values()) board.handle.hidden = mode === "preview";
+    for (const board of boards.values()) board.handle.hidden = mode === "preview" || !!looking;
     if (mode === "preview") closePopup();
     // The move grip takes room in each label, so the labels are fitted again.
     if (wasMove !== (mode === "move")) {
@@ -3037,6 +3106,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       if (popup) closePopup();
       else if (menu) closeMenu();
       else if (modal) closeModal();
+      else if (restoreAsk) cancelRestore();
+      else if (looking) void endLook(true);
       else if (popover) closePopover();
       else if (sideOverlays()) userSide(null);
       else if (mode === "comment") setMode("move");
@@ -3221,7 +3292,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   async function undo(): Promise<void> {
     const owner = slug;
-    if (!owner) return;
+    // Undo changes the pages as they are now, which the look at earlier pages does not show.
+    if (!owner || looking) return;
     await flushMoves();
     const list = history(owner);
     const entry = list.undo.pop();
@@ -3231,7 +3303,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   async function redo(): Promise<void> {
     const owner = slug;
-    if (!owner) return;
+    if (!owner || looking) return;
     await flushMoves();
     const list = history(owner);
     const entry = list.redo.pop();
@@ -3385,6 +3457,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     board.resizeTimer = null;
     const owner = slug;
     if (to === null || !owner) return;
+    // The look at earlier pages shows a snapshot's widths: nothing there is saved into the design.
+    if (looking) return setBoardWidth(board, board.view.width);
     const from = board.view.width;
     setBoardWidth(board, to);
     if (to === from) return;
@@ -3458,6 +3532,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** What an artboard's menu offers. Entries for more actions are added here. */
   function boardMenuEntries(board: Board): PopupItem[] {
+    // The look at earlier pages changes nothing: a picture of the page as it was is all its menu offers.
+    if (looking) return [{ label: t("exportPng"), icon: "download", onPick: () => void exportPng(board) }];
     const current = board.view.width;
     const entries: PopupItem[] = DEVICES.map((device) => ({
       label: t(device.name),
@@ -3871,7 +3947,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   function setTweak(tweak: Tweak, value: TweakValue): TweakValue | null {
-    if (design?.tweaksError) return null;
+    if (design?.tweaksError || looking) return null;
     const checked = checkValue(tweak, value);
     if (checked === null) return null;
     tweakValues = { ...tweakValues, [tweak.id]: checked };
@@ -3899,6 +3975,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** Saves the values on screen (or the given values of the given design), after earlier saves. */
   function persistTweaks(wanted: string | null = slug, values?: TweakValues): Promise<boolean> {
+    // The tweak values on screen are the snapshot's during the look: they are never written.
+    if (looking) return Promise.resolve(false);
     if (tweakSave && tweakSave.slug === wanted) {
       clearTimeout(tweakSave.timer);
       tweakSave = null;
@@ -3931,6 +4009,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   async function resetTweaks(): Promise<void> {
+    if (looking) return;
     const owner = slug;
     const before = tweakValues;
     const kept = prune(declaredTweaks(), before);
@@ -3964,7 +4043,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** The page's CSS is the agent's, so writing values into the design is the agent's job. */
   async function applyTweaks(): Promise<void> {
-    if (applyingTweaks || !slug || !design?.manifest || !Object.keys(prune(declaredTweaks(), tweakValues)).length) return;
+    if (looking || applyingTweaks || !slug || !design?.manifest || !Object.keys(prune(declaredTweaks(), tweakValues)).length) return;
     // The request is this design's even if another is opened while the values are saved.
     const owner = slug;
     const manifest = design.manifest;
@@ -3985,7 +4064,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   async function suggestTweaks(): Promise<void> {
-    if (askingTweaks || !slug) return;
+    if (looking || askingTweaks || !slug) return;
     askingTweaks = true;
     suggestButton.disabled = true;
     try {
@@ -4085,7 +4164,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   async function askToFix(reason: string): Promise<void> {
-    if (askingFix || !slug) return;
+    if (looking || askingFix || !slug) return;
     askingFix = true;
     try {
       await api.sendToAgent({ text: fixDesignPrompt(slug, reason), kind: "fix", slug });
@@ -4226,6 +4305,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         rounds = { slug: wanted, data };
         roundsFailed = false;
         renderSide();
+        loadSnapshots(wanted);
       },
       () => {
         if (roundsKey === key) roundsKey = "";
@@ -4239,13 +4319,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** The history button: the Review tab, scrolled to the rounds. */
   function showHistory(): void {
-    if (!rounds || rounds.data.rounds.length === 0) {
+    if ((!rounds || rounds.data.rounds.length === 0) && restoredSnapshots().length === 0) {
       toast(t("historyEmpty"));
       return;
     }
     const wasOpen = sideOpen() && sideTab === "comments";
     setSide("comments");
-    const first = sideList.querySelector<HTMLElement>("[data-round]");
+    const first = sideList.querySelector<HTMLElement>("[data-round]") ?? sideList.querySelector<HTMLElement>("[data-restored] .dc-side-section");
     first?.scrollIntoView?.({ block: "start" });
     first?.focus?.({ preventScroll: true });
     // Already on screen: a brief highlight shows where it is, instead of nothing visibly happening.
@@ -4254,6 +4334,301 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       void first.offsetWidth;
       first.classList.add("dc-round-flash");
       win?.setTimeout(() => first.classList.remove("dc-round-flash"), 1000);
+    }
+  }
+
+  // ---- Looking before a round --------------------------------------------------------------
+  // History's See before puts the canvas in a read-only look at the pages as a snapshot kept them, with a bar across the
+  // top to leave it or to restore them. The live design waits in `looking.live` and is shown again by Back to now,
+  // Escape, or switching design.
+
+  /** The snapshots are looked up again each time the rounds are; a design without any (an older one) has none to offer. */
+  function loadSnapshots(wanted: string): void {
+    if (!api.snapshots) return;
+    api.snapshots(wanted).then(
+      (list) => {
+        if (destroyed || slug !== wanted) return;
+        snapshots = { slug: wanted, list };
+        renderSide();
+      },
+      () => {},
+    );
+  }
+
+  /** The snapshot kept before this round's request, if there is one. */
+  function snapshotOf(round: { request: string | null }): SnapshotInfo | null {
+    if (!round.request || !snapshots || snapshots.slug !== slug) return null;
+    return snapshots.list.find((info) => info.requests.includes(round.request!)) ?? null;
+  }
+
+  /** The pages a restore replaced ("Before restoring"), which no round names: History lists them on their own, newest first. */
+  function restoredSnapshots(): SnapshotInfo[] {
+    if (!snapshots || snapshots.slug !== slug) return [];
+    return snapshots.list.filter((info) => info.kind === "restore");
+  }
+
+  /** The time of day a snapshot was taken, as "14:02". */
+  function clockOf(at: number): string {
+    return new Date(at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  }
+
+  /**
+   * What the buttons, the bar and the question say about a snapshot: `n` is the round it came before, or null for the pages
+   * a restore replaced.
+   */
+  function keptWords(n: number | null, info: SnapshotInfo): { title: string; see: string; restore: string; ask: string; done: string } {
+    if (n !== null) {
+      const round = { n: String(n) };
+      return { title: t("lookBefore", round), see: t("snapshotSeeBeforeLabel", round), restore: t("snapshotRestoreLabel", round), ask: t("restoreAsk", round), done: t("restored", round) };
+    }
+    const time = { time: clockOf(info.at) };
+    return { title: t("lookBeforeRestoring", time), see: t("restoringSeeBeforeLabel", time), restore: t("restoringRestoreLabel", time), ask: t("restoringAsk", time), done: t("restoringDone", time) };
+  }
+
+  /** A round's See before and Restore (or a "Before restoring" row's), or the question a Restore asks. */
+  function snapshotRow(n: number | null, info: SnapshotInfo): HTMLElement {
+    const words = keptWords(n, info);
+    const row = el("div", "dc-snap");
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", words.title);
+    row.addEventListener("click", (event) => event.stopPropagation());
+    // While these pages are on the canvas the question is asked in the bar across the top, once.
+    if (restoreAsk === info.id && looking?.id !== info.id) {
+      row.classList.add("dc-asking");
+      row.append(...restoreQuestion(n, info));
+      return row;
+    }
+    const see = button(t("snapshotSeeBefore"), null, () => void startLook(n, info), "dc-btn dc-mini");
+    see.setAttribute("aria-label", words.see);
+    see.dataset.snapshot = info.id;
+    see.classList.toggle("dc-on", looking?.id === info.id);
+    see.setAttribute("aria-pressed", String(looking?.id === info.id));
+    // The earlier pages are being read: a second press would only start the same read again.
+    see.disabled = opening;
+    see.setAttribute("aria-busy", String(opening));
+    const restore = button(t("snapshotRestore"), null, () => askRestore(info), "dc-btn dc-mini");
+    restore.setAttribute("aria-label", words.restore);
+    restore.disabled = restoring;
+    row.append(see, restore);
+    return row;
+  }
+
+  /** The one question a Restore asks, with its two answers; the same in the round and in the bar. */
+  function restoreQuestion(n: number | null, info: SnapshotInfo): HTMLElement[] {
+    const text = el("span", "dc-snap-ask", keptWords(n, info).ask);
+    text.id = `dc-restore-ask-${info.id}`;
+    const yes = button(restoring ? t("restoring") : t("restoreAskYes"), null, () => void restoreFrom(n, info), "dc-btn dc-mini dc-primary");
+    yes.setAttribute("aria-describedby", text.id);
+    yes.dataset.testid = "design-canvas-restore-confirm";
+    yes.disabled = restoring;
+    const no = button(t("cancel"), null, () => cancelRestore(), "dc-btn dc-mini");
+    no.disabled = restoring;
+    return [text, yes, no];
+  }
+
+  function askRestore(info: SnapshotInfo): void {
+    restoreAsk = info.id;
+    renderSide();
+    renderLookBar();
+    // The question is a new line of the card or the bar: focus goes to its answer, so a keyboard needs no search.
+    win?.setTimeout(() => (root.querySelector<HTMLElement>('[data-testid="design-canvas-restore-confirm"]') ?? null)?.focus(), 0);
+  }
+
+  function cancelRestore(): void {
+    if (restoring) return;
+    const id = restoreAsk;
+    restoreAsk = null;
+    renderSide();
+    renderLookBar();
+    root.querySelector<HTMLElement>(`[data-snapshot="${id}"]`)?.focus();
+  }
+
+  async function restoreFrom(n: number | null, info: SnapshotInfo): Promise<void> {
+    const owner = slug;
+    if (!owner || !api.restoreSnapshot || restoring) return;
+    restoring = true;
+    renderSide();
+    renderLookBar();
+    try {
+      const done = await api.restoreSnapshot(owner, info.id);
+      restoring = false;
+      restoreAsk = null;
+      if (slug !== owner) return;
+      if (looking) await endLook(false);
+      await loadDesign();
+      loadSnapshots(owner);
+      renderSide();
+      toast(keptWords(n, info).done, {
+        ok: true,
+        action: { label: t("restoredUndo"), run: () => void undoRestore(owner, done.before) },
+      });
+    } catch (error) {
+      restoring = false;
+      restoreAsk = null;
+      renderSide();
+      renderLookBar();
+      fail(error);
+    }
+  }
+
+  /** Puts back the pages the restore replaced: they were kept as "Before restoring" first. */
+  async function undoRestore(owner: string, before: string): Promise<void> {
+    if (!api.restoreSnapshot || slug !== owner) return;
+    try {
+      await api.restoreSnapshot(owner, before);
+      if (slug !== owner) return;
+      await loadDesign();
+      loadSnapshots(owner);
+      toast(t("restoreUndone"), { ok: true });
+    } catch (error) {
+      fail(error);
+    }
+  }
+
+  async function startLook(n: number | null, info: SnapshotInfo): Promise<void> {
+    const owner = slug;
+    if (!owner || !api.lookBefore || opening || !design?.manifest || looking?.id === info.id) return;
+    // A comment being written would be lost behind the look.
+    if (guardDraft()) return;
+    opening = true;
+    renderSide();
+    try {
+      // What the person just moved or typed is written to the live pages before they are put away.
+      if (!looking) {
+        await flushMoves();
+        flushTweaks();
+      }
+      const before = await api.lookBefore(owner, info.id);
+      if (destroyed || slug !== owner) return;
+      const live = looking ? looking.live : design;
+      const differs = new Map<string, "differs" | "gone">();
+      for (const board of before.artboards) {
+        const now = live?.artboards.find((candidate) => candidate.id === board.id);
+        if (!now) differs.set(board.id, "gone");
+        else if (now.source !== board.source) differs.set(board.id, "differs");
+      }
+      const shown: DesignView = {
+        ...(live ?? design!),
+        manifest: before.manifest,
+        error: null,
+        artboards: before.artboards,
+        comments: [],
+        commentsError: null,
+        tweaksError: null,
+        tweakValues: before.tweakValues,
+        version: `snapshot:${info.id}`,
+      };
+      looking = {
+        slug: owner,
+        id: info.id,
+        round: n,
+        live: live ?? null,
+        liveTweaks: looking ? looking.liveTweaks : tweakValues,
+        latest: looking?.latest ?? null,
+        returnMode: looking ? looking.returnMode : mode,
+        differs,
+        // What the pages see of the values is the CSS made from them, the same as tweaks.css.
+        tweaksDiffer:
+          renderTweaksCss(before.manifest.tweaks ?? [], before.tweakValues) !== renderTweaksCss(live?.manifest?.tweaks ?? [], looking ? looking.liveTweaks : tweakValues),
+      };
+      restoreAsk = null;
+      design = shown;
+      tweakValues = before.tweakValues;
+      root.classList.add("dc-looking");
+      closePopover();
+      // Move and Comment write or point; the look takes neither.
+      if (mode === "move" || mode === "comment") setMode("hand");
+      for (const [name, node] of tools) if (name === "move" || name === "comment") node.disabled = true;
+      closePopup();
+      syncBoards(shown);
+      // The width handles would save a width into the design.
+      for (const board of boards.values()) board.handle.hidden = true;
+      markLooked();
+      sendTweaks();
+      sendTweakScan();
+      sendPins();
+      renderTweaks(true);
+      renderSide();
+      renderLookBar();
+      win?.setTimeout(() => lookBar.querySelector<HTMLElement>("[data-look-back]")?.focus(), 0);
+    } catch (error) {
+      fail(error);
+    } finally {
+      opening = false;
+      renderSide();
+    }
+  }
+
+  /** Marks the boards that differ from the pages now: a ring, and a tag in the label (see boardLabel), which reads at any zoom. */
+  function markLooked(): void {
+    for (const board of boards.values()) {
+      board.wrap.classList.toggle("dc-differs", !!looking?.differs.has(board.view.id));
+      board.labelZoom = NaN;
+    }
+    queueLabels();
+  }
+
+  /** The bar across the top while looking: what is shown, how many pages differ, and the two ways out. */
+  function renderLookBar(): void {
+    lookBar.replaceChildren();
+    lookBar.hidden = !looking;
+    if (!looking) return;
+    const { round, id, differs, tweaksDiffer } = looking;
+    const info = snapshots?.list.find((candidate) => candidate.id === id);
+    const heading = info ? keptWords(round, info).title : t("lookBefore", { n: String(round) });
+    lookBar.setAttribute("aria-label", heading);
+    lookBar.insertAdjacentHTML("beforeend", icon("history"));
+    if (restoreAsk === id && info) {
+      lookBar.classList.add("dc-asking");
+      lookBar.append(...restoreQuestion(round, info));
+      return;
+    }
+    lookBar.classList.remove("dc-asking");
+    const title = el("strong", "dc-look-title", heading);
+    const count = differs.size;
+    const pages = count ? t(count === 1 ? "lookDiffers_one" : "lookDiffers_other", { count: String(count) }) : null;
+    const what = pages ? (tweaksDiffer ? `${pages}, ${t("lookTweaksToo")}` : pages) : tweaksDiffer ? t("lookOnlyTweaks") : t("lookSame");
+    const note = el("span", "dc-look-note", `${what} · ${t("lookReadOnly")}`);
+    const back = button(t("lookBackToNow"), null, () => void endLook(true), "dc-btn dc-mini");
+    back.dataset.lookBack = "";
+    const restore = button(t("lookRestore"), null, () => info && askRestore(info), "dc-btn dc-mini dc-primary");
+    restore.disabled = !info || restoring;
+    lookBar.append(title, note, el("span", "dc-spacer"), back, restore);
+  }
+
+  /** Leaves the look. `show`: put the live pages back on the canvas (not needed when the design is being switched or reloaded). */
+  async function endLook(show: boolean): Promise<void> {
+    const was = looking;
+    if (!was) return;
+    looking = null;
+    restoreAsk = null;
+    root.classList.remove("dc-looking");
+    lookBar.hidden = true;
+    lookBar.replaceChildren();
+    for (const [name, node] of tools) if (name === "move" || name === "comment") node.disabled = false;
+    closePopup();
+    for (const board of boards.values()) {
+      board.wrap.classList.remove("dc-differs");
+      board.handle.hidden = mode === "preview";
+      board.labelZoom = NaN;
+    }
+    queueLabels();
+    if (mode === "hand" && was.returnMode !== "hand" && was.returnMode !== "preview") setMode(was.returnMode);
+    if (show && slug === was.slug) {
+      const next = was.latest ?? was.live;
+      design = next;
+      tweakValues = was.liveTweaks;
+      if (next?.manifest) syncBoards(next);
+      sendTweaks();
+      sendTweakScan();
+      sendPins();
+      renderTweaks(true);
+      renderSide();
+      const refocus = () => root.querySelector<HTMLElement>(`[data-snapshot="${was.id}"]`)?.focus();
+      refocus();
+      // The poll's view may have moved on while the look lasted; reading it draws the list again, so the focus is put back after.
+      await loadDesign();
+      if (!looking && slug === was.slug) refocus();
     }
   }
 
@@ -5233,8 +5608,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       flushMoves();
       flushTweaks();
     }
+    // Switching design leaves the look at earlier pages; the new design is shown by what follows.
+    if (looking) void endLook(false);
     slug = next;
     options.onSlugChange(next);
+    snapshots = null;
+    restoreAsk = null;
     design = null;
     chosenAgent = null;
     chosenName = null;
@@ -5276,6 +5655,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     try {
       const next = await api.getDesign(wanted);
       if (destroyed || slug !== wanted) return;
+      // During the look at earlier pages the design read is kept for when it ends; what is shown stays.
+      if (looking) {
+        looking.latest = next;
+        if (!next.commentsError) comments = next.comments;
+        return;
+      }
       design = next;
       // A comments.json or tweaks.json that can't be read is not "no comments" or the defaults: what was last
       // read of this design stays (switching designs empties both), and the notice says why (C9).
@@ -5358,7 +5743,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         forceList = false;
         await loadList();
       }
-      if (slug && design && !popoverEditing() && ![...boards.values()].some((board) => board.editing)) {
+      if (slug && design && !looking && !popoverEditing() && ![...boards.values()].some((board) => board.editing)) {
         const version = await api.getDesignVersion(slug);
         if (!destroyed && version !== design.version) await loadDesign();
       }
@@ -5723,6 +6108,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         }
         break;
       case "pin":
+        if (looking) break;
         if (!(popover?.state.kind === "existing" && popover.state.id === message.id) && guardDraft()) break;
         openPopover({ kind: "existing", id: message.id, boardId: board.view.id, viewport: message.viewport, editing: false });
         break;
@@ -6200,6 +6586,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     },
     destroy() {
       destroyed = true;
+      api.onNoSnapshot = undefined;
       closeLightbox();
       if (focusTimer) clearTimeout(focusTimer);
       focusTimer = null;

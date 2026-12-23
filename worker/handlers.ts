@@ -25,6 +25,7 @@ import { checkUrl, URL_MAX } from "../shared/starters";
 import { claimImage, createImageUploads, discardImage, isImageName, requireImage, storeImage } from "./images";
 import { checkImage, ImageProblem } from "./sniff";
 import { assertInsideDesign, designDir, PathError } from "./paths";
+import { listSnapshots, restoreSnapshot, SnapshotError, snapshotPage, snapshotView } from "./snapshots";
 import { migrateOnOpen } from "./migrate";
 import * as store from "./store";
 import { listFacts } from "./facts";
@@ -36,6 +37,8 @@ const design = ws.extend({ slug: slugSchema });
 const offset = z.number().int().min(0);
 /** The snapshot a chunked read began (worker/chunks.ts Transfers); absent on its first piece. */
 const transfer = z.string().max(64).optional();
+/** A snapshot's id; the worker checks it against the folder's own entries before it is used (worker/snapshots.ts). */
+const snapshotId = z.string().min(1).max(64);
 /** A stored image's name: the only form the worker writes, so nothing else can name a path. */
 const imageName = z.string().max(64).refine(isImageName, "Not a stored image");
 /** An http(s) address on one line without credentials; the value is the normalised address. */
@@ -52,7 +55,7 @@ function coded(code: string, message: string): Error {
 
 function translate(error: unknown): unknown {
   if (error instanceof store.ConflictError) return coded("conflict", error.message);
-  if (error instanceof PathError || error instanceof ImageProblem) return coded("invalid_params", error.message);
+  if (error instanceof PathError || error instanceof ImageProblem || error instanceof SnapshotError) return coded("invalid_params", error.message);
   if (error instanceof HostCodeError) return coded(error.code, error.message);
   if (error instanceof z.ZodError) return coded("invalid_params", error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; "));
   return error;
@@ -211,6 +214,28 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
       return { text: view.html ?? "", meta: { version: view.version, source: view.source, error: view.error } };
     }),
   );
+
+  // Snapshots: the pages kept before each round (worker/snapshots.ts). Pages come in pieces like dc.artboard's, from their own transfers.
+  const snapshotPages = new Transfers<{ version: string; source: string; error: string | null }>(
+    { ttlMs: CACHE_TTL_MS, maxSize: PAGE_TRANSFER_CHARS, now: deps.now },
+    { version: "", source: "", error: null },
+  );
+  handle("dc.snapshots", design, async ({ slug }, root) => ({ snapshots: await listSnapshots(root, slug) }));
+  handle("dc.snapshot.design", design.extend({ snapshot: snapshotId }), async ({ slug, snapshot }, root) => snapshotView(root, slug, snapshot));
+  handle("dc.snapshot.artboard", design.extend({ snapshot: snapshotId, artboardId: slugSchema, offset, transfer }), async ({ slug, snapshot, artboardId, offset: at, transfer: id }, root) =>
+    snapshotPages.piece(id, at, async () => {
+      const view = await snapshotPage(root, slug, snapshot, artboardId);
+      return { text: view.html ?? "", meta: { version: view.version, source: view.source, error: view.error } };
+    }),
+  );
+  handle("dc.snapshot.restore", design.extend({ snapshot: snapshotId }), async ({ ws: workspaceId, slug, snapshot }, root) => {
+    // The agent's pages would be overwritten as it writes them, and its next save would undo the restore.
+    if (await inbox.busyOn(workspaceId, root, slug)) throw new store.ConflictError("An agent is working on this design right now. Restore once it has finished, or stop it first.");
+    const { artboards, before } = await restoreSnapshot(root, slug, snapshot, deps.now());
+    // The person's own change, not the agent's: the design is not marked as changed by the agent.
+    for (const target of ["design.json", "tweaks", ...artboards]) await inbox.ownWrite(workspaceId, root, slug, target).catch(() => {});
+    return { restored: artboards.length, before };
+  });
 
   handle(
     "dc.comment.add",

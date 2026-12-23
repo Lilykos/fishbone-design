@@ -247,6 +247,8 @@ export function isOpen(comment: Comment): boolean {
 export const CANVAS_ENTRY = "canvas.design.json";
 /** Each prompt the canvas sends an agent is written here first, inside the design's folder. */
 export const REQUESTS_DIR = ".requests";
+/** The pages as they were before each round of changes; inside a design's folder, written by the worker, never part of the design (worker/snapshots.ts). */
+export const SNAPSHOTS_DIR = ".snapshots";
 /** Pictures a new design starts from (a screenshot the person gave), written by the worker; never a design (worker/images.ts). */
 export const BRIEFS_DIR = ".briefs";
 /** The agent CLI, relative to design/. */

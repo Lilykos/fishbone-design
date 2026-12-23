@@ -68,6 +68,19 @@ function sketch(seed: number, width = 320, height = 200): HTMLCanvasElement {
   return canvas;
 }
 const revising = scene.includes("revising");
+// "snaprounds": History offers See before and Restore on round 1; "seebefore" opens the read-only look at the pages before it
+// (the pricing page was different then and the mobile page is gone), "restoreask" asks the Restore question in the round and
+// "lookrestoreask" asks it in the look's bar.
+const snaps = /snaprounds|seebefore|restoreask|restoredrow/.test(scene);
+const oldPricing = pricing.replace("Choose your ritual", "Pick a plan");
+const beforeView = {
+  id: "20260101-120000-000", at: at(34), label: "Before 1 comment",
+  manifest: { version: 1 as const, title: "Quiet Leaf landing page", kind: "prototype" as const, artboards: [
+    { id: "home", title: "Desktop", file: "home.html", width: 1280, height: 2041 }, { id: "pricing", title: "Desktop, pricing variant", file: "pricing.html", width: 1280, height: 801 },
+    { id: "tablet", title: "Tablet", file: "tablet.html", width: 768, height: 2721 }, { id: "old", title: "Mobile (first try)", file: "old.html", width: 390, height: 2568 } ] },
+  artboards: [board("home", "Desktop", 1280, 2041, desktop), { ...board("pricing", "Desktop, pricing variant", 1280, 801, oldPricing), source: "s-pricing-before" }, board("tablet", "Tablet", 768, 2721, tablet), { ...board("old", "Mobile (first try)", 390, 2568, mobile), source: "s-old" }],
+  tweakValues: {},
+};
 const fake = makeFake({
   slug: "quiet-leaf",
   title: "Quiet Leaf landing page",
@@ -83,8 +96,10 @@ const fake = makeFake({
     notSent: revising ? [] : [unsent, ...(scene.includes("area") ? [areaComment] : [])],
     rounds: scene.includes("reopen") ? [{ n: 1, sentAt: at(34), request: null, comments: [sent, reopenable] }] : revising
       ? [{ n: 1, sentAt: at(34), request: null, comments: [sent] }, { n: 2, sentAt: at(5), request: null, comments: [inflight] }]
-      : [{ n: 1, sentAt: at(34), request: null, comments: [sent] }],
+      : [{ n: 1, sentAt: at(34), request: snaps ? "r1.md" : null, comments: [sent] }],
   },
+  // "restoredrow": a restore was made since, so the pages it replaced have their own History row.
+  ...(snaps ? { snapshots: [...(scene.includes("restoredrow") ? [{ id: "20260101-123000-000", at: at(4), kind: "restore", label: "Before restoring", requests: [], pages: 4 }] : []), { id: "20260101-120000-000", at: at(34), kind: "comments", label: "Before 1 comment", requests: ["r1.md"], pages: 4 }], before: beforeView } : {}),
   openedState: { unsent: 0, resolved: 0, changedArtboards: scene.includes("changed") ? ["home", "mobile"] : [], isNew: false },
 });
 
@@ -210,6 +225,9 @@ const byLabel = (label: string) => [...document.querySelectorAll("button")].find
     // The request itself, as the agent will read it, opened: the send sheet's exact text.
     else if (step === "request") (document.querySelector(".dc-discs details") as HTMLDetailsElement | null)?.setAttribute("open", "");
     else if (step === "zoommenu") click(".dc-zoom");
+    else if (step === "seebefore") click("[data-snapshot]");
+    else if (step === "restoreask") byLabel("Restore the pages from before round 1")?.click();
+    else if (step === "lookrestoreask") byLabel("Restore these pages")?.click();
     // T08: the size menu of the Mobile artboard; the width handle focused; the home artboard's edge held and dragged to near Tablet.
     else if (step === "sizemenu") (document.querySelector('[data-board="mobile"] .dc-board-resize') as HTMLElement).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     else if (step === "focushandle") (document.querySelector('[data-board="home"] .dc-board-resize') as HTMLElement | null)?.focus();
@@ -220,7 +238,6 @@ const byLabel = (label: string) => [...document.querySelectorAll("button")].find
       for (let i = 0; i < 3; i++) handle.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
       document.querySelector('[data-board="home"]')?.classList.add("dc-resizing");
     } else if (step === "wait") await wait(600);
-
     else if (step === "fit") (document.querySelector(".dc-btn.dc-icon:not(.dc-head-zoom)[aria-label^='Fit'], .dc-btn.dc-icon:not(.dc-head-zoom)[data-tip^='Fit']") as HTMLElement | null)?.click();
     else if (step === "focussend") (document.querySelector('[data-testid="design-canvas-send"]') as HTMLElement | null)?.focus();
     else if (step === "escape") document.querySelector(".dc-sheet")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));

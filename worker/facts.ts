@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import { COMMENTS_FILE, MANIFEST_FILE, type Comment, type Manifest } from "../shared/design";
+import { COMMENTS_FILE, MANIFEST_FILE, SNAPSHOTS_DIR, type Comment, type Manifest } from "../shared/design";
 import { TWEAKS_CSS, TWEAKS_FILE } from "../shared/tweaks";
 import type { DesignSummary } from "../shared/views";
 import { designRoot, insideChecker } from "./paths";
@@ -65,6 +65,8 @@ async function stamps(dir: string): Promise<Stamp[]> {
     for (const entry of entries) {
       if (found.length >= MAX_VERSIONED_FILES) return;
       const rel = prefix + entry.name;
+      // Snapshots are not the design's files: taking one must not make the design look changed or fill the file budget.
+      if (entry.isDirectory() && entry.name === SNAPSHOTS_DIR) continue;
       if (entry.isDirectory()) await visit(path.join(folder, entry.name), `${rel}/`);
       else if (entry.isFile() || entry.isSymbolicLink()) found.push({ rel, plain: entry.isFile() });
     }
