@@ -32,6 +32,11 @@ export function formatComment(comment: Comment, manifest: Manifest | null): stri
   } else lines.push(`  Element: <${oneLine(anchor.tag, 40)}> ${element}`);
   if (anchor.text) lines.push(`  Text: "${oneLine(anchor.text, 120)}"`);
   lines.push(`  Comment: ${comment.body.replace(/\n/g, "\n    ")}`);
+  // A reopened comment carries what was said so far, oldest first, so the agent does not start from nothing.
+  if (comment.thread?.length) {
+    lines.push("  Earlier exchange on this comment, oldest first:");
+    for (const entry of comment.thread) lines.push(`    ${entry.by === "agent" ? "Agent" : "Person"}: ${oneLine(entry.text, 300)}`);
+  }
   if (comment.status === "resolved" && comment.resolution) lines.push(`  Resolved: ${oneLine(comment.resolution, 200)}`);
   return lines.join("\n");
 }

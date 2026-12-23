@@ -175,6 +175,17 @@ export const editTextSchema = z.string().max(20_000);
 export const commentStatusSchema = z.enum(["pending", "sent", "resolved"]);
 export type CommentStatus = z.infer<typeof commentStatusSchema>;
 
+/** The most entries a comment keeps of its back-and-forth; the oldest are dropped past it (worker/store.ts reopenComment). */
+export const THREAD_LIMIT = 20;
+
+/** One line of the exchange on a reopened comment: what the agent said it did, or what the person answered. */
+export const threadEntrySchema = z.object({
+  by: z.enum(["agent", "you"]),
+  text: z.string().max(2000),
+  at: z.number(),
+});
+export type ThreadEntry = z.infer<typeof threadEntrySchema>;
+
 export const commentSchema = z.object({
   id: z.string().regex(/^c-[a-z0-9]{4,32}$/),
   /** Shown on the pin; never reused within a design. */
@@ -187,6 +198,8 @@ export const commentSchema = z.object({
   resolvedAt: z.number().optional(),
   /** What the agent says it changed. */
   resolution: z.string().max(2000).optional(),
+  /** The exchange before the latest round, oldest first: set when a resolved comment is reopened. */
+  thread: z.array(threadEntrySchema).max(THREAD_LIMIT).optional(),
 });
 export type Comment = z.infer<typeof commentSchema>;
 

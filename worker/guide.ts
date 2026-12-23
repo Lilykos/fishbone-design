@@ -122,6 +122,7 @@ Comments arrive as a message listing each comment's number, artboard, the elemen
 mark the comments resolved with \`${CLI} resolve\`, with one line per comment on what you changed
 for it. A comment marked "Area" is on a box the user drew, which may hold several elements or none: it gives the
 box's left, top, width and height in px from the page's top-left, and the element under the box's centre. Change what
-is inside that box. Don't edit comments.json by hand.
+is inside that box. A comment that lists an "Earlier exchange" was reopened by the user after you resolved it: the lines are
+what you said and what they answered, oldest first, so fix what is still wrong rather than starting over. Don't edit comments.json by hand.
 `;
 }

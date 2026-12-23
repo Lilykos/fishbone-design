@@ -42,13 +42,15 @@ const inflight = { ...makeComment(2, "sent", unsent.body, "pricing"), id: "c-9a4
 // "area...": a comment on a box dragged out on the pricing page, with the pin at the box's corner.
 const areaBox = { x: 360, y: 150, width: 320, height: 180 };
 const areaComment = { ...makeComment(3, "pending", "This corner feels too busy: fewer things competing with the heading.", "pricing"), id: "c-ar3", anchor: { ...anchor("pricing", "Choose your ritual"), region: areaBox } };
+// "reopen": a resolved comment with an earlier exchange, to see the reply field and Reopen.
+const reopenable = { ...makeComment(4, "resolved", "Make the cards the same height.", "pricing"), id: "c-re4", anchor: anchor("pricing", "Choose your ritual"), sentAt: at(20), resolvedAt: at(15), resolution: "Cards now share one height; the long one wraps at 4 lines.", thread: [{ by: "agent" as const, text: "Set the cards to 320px high.", at: at(60) }, { by: "you" as const, text: "Too tall on mobile, make it fit the text.", at: at(40) }] };
 const revising = scene.includes("revising");
 const fake = makeFake({
   slug: "quiet-leaf",
   title: "Quiet Leaf landing page",
   kind: "prototype",
   artboards: [board("home", "Desktop", 1280, 2041, desktop), board("pricing", "Desktop, pricing variant", 1280, 801, pricing), board("tablet", "Tablet", 768, 2721, tablet), board("mobile", "Mobile", 390, 2568, mobile)],
-  comments: [sent, revising ? inflight : unsent, ...(scene.includes("area") ? [areaComment] : [])],
+  comments: [sent, revising ? inflight : unsent, ...(scene.includes("area") ? [areaComment] : []), ...(scene.includes("reopen") ? [reopenable] : [])],
   designs: [
     { slug: "quiet-leaf", title: "Quiet Leaf landing page", kind: "prototype", artboards: 4, openComments: 1, error: null },
     { slug: "savor", title: "Savor", kind: "prototype", artboards: 3, openComments: 0, error: null },
@@ -56,7 +58,7 @@ const fake = makeFake({
   ],
   rounds: {
     notSent: revising ? [] : [unsent, ...(scene.includes("area") ? [areaComment] : [])],
-    rounds: revising
+    rounds: scene.includes("reopen") ? [{ n: 1, sentAt: at(34), request: null, comments: [sent, reopenable] }] : revising
       ? [{ n: 1, sentAt: at(34), request: null, comments: [sent] }, { n: 2, sentAt: at(5), request: null, comments: [inflight] }]
       : [{ n: 1, sentAt: at(34), request: null, comments: [sent] }],
   },
@@ -137,6 +139,10 @@ const byLabel = (label: string) => [...document.querySelectorAll("button")].find
       // The canvas takes a message only with the token it gave this load of the page, which the page's document carries.
       const token = /var TOKEN = "([A-Za-z0-9]*)";/.exec(frame?.srcdoc ?? "")?.[1] ?? "";
       window.dispatchEvent(new MessageEvent("message", { data: { mark: "design-canvas/1", type: "pick", token, picked, viewport: picked.rect, crumbs: ["body", "h1"] }, source: frame?.contentWindow }));
+    } else if (step === "reopenpin") {
+      const frame = document.querySelector('[data-board="pricing"] iframe') as HTMLIFrameElement | null;
+      const token = /var TOKEN = "([A-Za-z0-9]*)";/.exec(frame?.srcdoc ?? "")?.[1] ?? "";
+      window.dispatchEvent(new MessageEvent("message", { data: { mark: "design-canvas/1", token, type: "pin", id: "c-re4", viewport: { x: 360, y: 40, width: 400, height: 60 } }, source: frame?.contentWindow }));
     } else if (step === "areapopover" || step === "areapin") {
       // A box dragged on the pricing page, as the runtime reports it, or the saved area comment opened from its pin.
       const frame = document.querySelector('[data-board="pricing"] iframe') as HTMLIFrameElement | null;

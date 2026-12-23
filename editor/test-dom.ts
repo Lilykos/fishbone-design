@@ -252,6 +252,15 @@ export function makeFake(overrides: Partial<FakeState> = {}): Fake {
       state.comments = state.comments.map((c) => (c.id === id ? next : c))
       return next
     },
+    reopenComment: async (slug, id, reply) => {
+      await record('reopenComment', slug, id, reply)
+      const found = state.comments.find((c) => c.id === id)!
+      const { resolution, resolvedAt: _r, sentAt: _s, ...rest } = found
+      const thread = [...(found.thread ?? []), ...(resolution ? [{ by: 'agent' as const, text: resolution, at: 1 }] : []), ...(reply ? [{ by: 'you' as const, text: reply, at: 2 }] : [])]
+      const next: Comment = { ...rest, status: 'pending', ...(thread.length ? { thread } : {}) }
+      state.comments = state.comments.map((c) => (c.id === id ? next : c))
+      return next
+    },
     deleteComment: async (slug, id) => {
       await record('deleteComment', slug, id)
       state.comments = state.comments.filter((c) => c.id !== id)

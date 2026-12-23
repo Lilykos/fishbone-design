@@ -327,7 +327,8 @@ test('N6: in Chrome, a Space held in an artboard turns a drag on an element into
 function dumpInChrome(file: string, profile: string): Promise<string> {
   return new Promise<string>((resolve, reject) =>
     execFile(CHROME!, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, '--virtual-time-budget=3000', '--dump-dom', `file://${file}`], { timeout: 60_000, maxBuffer: 32 << 20 }, (error, stdout) =>
-      error ? reject(error) : resolve(stdout)),
+      // Chrome can die in its own shutdown after it has dumped the page: the page is complete then, as loadInChrome treats it.
+      error && !String(stdout).includes('<html') ? reject(error) : resolve(stdout)),
   )
 }
 

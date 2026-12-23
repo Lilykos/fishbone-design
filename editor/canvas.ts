@@ -1,5 +1,5 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
-import { type Anchor, type Comment, type CommentStatus, DESIGN_DIR, type DesignKind, isOpen, type MoveStyle, type Rect, type TextTarget } from "../shared/design";
+import { type Anchor, type Comment, type CommentStatus, DESIGN_DIR, type DesignKind, isOpen, type MoveStyle, type Rect, type TextTarget, type ThreadEntry } from "../shared/design";
 import { applyTweaksPrompt, commentsPrompt, fixDesignPrompt, tweaksPrompt } from "../shared/prompts";
 import { agentKindName } from "../shared/agent-name";
 import type { DefaultAgent } from "../shared/settings";
@@ -88,6 +88,8 @@ export interface CanvasApi {
   getDesignVersion(slug: string): Promise<string>;
   addComment(slug: string, body: string, anchor: Anchor): Promise<Comment>;
   updateComment(slug: string, id: string, patch: { body?: string; status?: CommentStatus }): Promise<Comment>;
+  /** A resolved comment goes back to not sent; `reply` answers the agent's note. */
+  reopenComment(slug: string, id: string, reply?: string): Promise<Comment>;
   deleteComment(slug: string, id: string): Promise<void>;
   markSent(slug: string, ids: string[]): Promise<void>;
   /** The person looked at the design: it leaves "needs you". Answers its state as it was just before (the artboards that changed, the comments resolved). */
@@ -1738,6 +1740,62 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     return comments.filter((comment) => comment.status === "pending");
   }
 
+  /** What was typed in a resolved comment's reply field, kept across redraws of the list and the popover. */
+  const replyDrafts = new Map<string, string>();
+
+  /** A line of the exchange on a reopened comment: who said it, then what. */
+  function exchangeLine(entry: ThreadEntry): string {
+    return `${entry.by === "agent" ? speaker() : t("you")}: ${entry.text}`;
+  }
+
+  /**
+   * The reply field and Reopen button of a resolved comment. Reopen with the field empty sends the comment back
+   * as it is; with text it carries the reply. Enter in the field does the same as the button.
+   */
+  function reopenControls(comment: Comment, className: string): HTMLElement {
+    const wrap = el("div", className);
+    const field = el("input", "dc-input dc-reply");
+    field.type = "text";
+    field.maxLength = 1000;
+    // Without a name the agent is "the agent", which reads wrongly capitalised after "Reply to".
+    const label = speaker() === t("bannerAgentFallback") ? t("replyToAgent") : t("replyTo", { agent: speaker() });
+    field.placeholder = label;
+    field.setAttribute("aria-label", label);
+    field.value = replyDrafts.get(comment.id) ?? "";
+    field.addEventListener("input", () => replyDrafts.set(comment.id, field.value));
+    const go = button(t("reopen"), "reopen", () => void reopen(), "dc-btn");
+    async function reopen(): Promise<void> {
+      const owner = slug;
+      if (!owner || go.disabled) return;
+      const reply = field.value.trim();
+      go.disabled = true;
+      field.disabled = true;
+      try {
+        const updated = await api.reopenComment(owner, comment.id, reply || undefined);
+        if (slug !== owner) return;
+        replyDrafts.delete(comment.id);
+        comments = comments.map((candidate) => (candidate.id === updated.id ? updated : candidate));
+        refreshComments();
+      } catch (error) {
+        go.disabled = false;
+        field.disabled = false;
+        fail(error);
+      }
+    }
+    field.addEventListener("keydown", (event) => {
+      // The canvas's own keys (tools, zoom) must not fire while typing.
+      event.stopPropagation();
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === "Enter") {
+        event.preventDefault();
+        void reopen();
+      }
+    });
+    wrap.addEventListener("click", (event) => event.stopPropagation());
+    wrap.append(field, go);
+    return wrap;
+  }
+
   /** Comments whose long body is shown in full in the side list. */
   const expandedItems = new Set<string>();
 
@@ -1776,6 +1834,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const text = el("div", "dc-item-text");
     text.append(head, bodyNode);
     hit.append(num, text);
+    if (comment.thread?.length) {
+      // The earlier exchange, oldest first, above the agent's latest note.
+      const earlier = el("div", "dc-item-meta dc-exchange");
+      for (const entry of comment.thread) earlier.append(el("div", `dc-exchange-line dc-by-${entry.by}`, exchangeLine(entry)));
+      text.append(earlier);
+    }
     if (comment.resolution) {
       // The agent's note sits under the comment as a reply: its mark and name, a Resolved pill, then what it did.
       const note = el("div", "dc-item-meta dc-resolved-note");
@@ -1792,6 +1856,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       text.append(note);
     }
     item.append(hit);
+    if (comment.status === "resolved") item.append(reopenControls(comment, "dc-reopen-row"));
     // Long bodies are clamped to three lines; the selected comment and "Show more" open them.
     const long = comment.body.length > 160 || comment.body.split("\n").length > 3;
     if (long) {
@@ -2290,11 +2355,18 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         const bodyNode = el("div", "dc-popover-body", comment.body);
         bodyNode.tabIndex = 0;
         node.append(bodyNode);
+        if (comment.thread?.length) {
+          const earlier = el("div", "dc-resolution dc-exchange");
+          for (const entry of comment.thread) earlier.append(el("div", `dc-exchange-line dc-by-${entry.by}`, exchangeLine(entry)));
+          earlier.tabIndex = 0;
+          node.append(earlier);
+        }
         if (comment.resolution) {
           const note = el("div", "dc-resolution", `✓ ${speaker()}: ${comment.resolution}`);
           note.tabIndex = 0;
           node.append(note);
         }
+        if (comment.status === "resolved") node.append(reopenControls(comment, "dc-reopen-row"));
         const row = el("div", "dc-row");
         const change = async (patch: { status: CommentStatus }) => {
           const owner = slug;
@@ -2342,8 +2414,6 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
             }),
             button(t("resolve"), "check", () => void change({ status: "resolved" })),
           );
-        } else {
-          row.append(button(t("reopen"), "reopen", () => void change({ status: "pending" })));
         }
         node.append(row);
       }

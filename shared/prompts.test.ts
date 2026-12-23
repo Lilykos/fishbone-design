@@ -96,3 +96,12 @@ test('T05: the request for an area comment says it is an area, in plain numbers,
   assert.match(formatComment(comment(1), manifest), /\n  Element: <h1>/, 'a comment on an element reads as before')
   assert.ok(!/Area/.test(formatComment(comment(1), manifest)))
 })
+
+test('T07: the request for a reopened comment carries the exchange so far, oldest first, one line each, after the comment', () => {
+  const reopened = { ...comment(1), thread: [{ by: 'agent' as const, text: 'Made it 20px', at: 1 }, { by: 'you' as const, text: 'Still\ntoo small', at: 2 }] }
+  const lines = formatComment(reopened, manifest).split('\n')
+  const at = lines.findIndex((line) => line.startsWith('  Comment:'))
+  assert.deepEqual(lines.slice(at + 1), ['  Earlier exchange on this comment, oldest first:', '    Agent: Made it 20px', '    Person: Still too small'])
+  assert.ok(!/Earlier exchange/.test(formatComment(comment(1), manifest)), 'a comment never reopened reads as before')
+  assert.match(commentsPrompt('demo', manifest, [reopened]), /Person: Still too small/)
+})

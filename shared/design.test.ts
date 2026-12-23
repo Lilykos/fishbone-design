@@ -47,3 +47,11 @@ test('T05: a region that is negative, empty, not a number or too large is refuse
     assert.equal(anchorSchema.safeParse({ ...oldAnchor, region }).success, false, JSON.stringify(region))
   }
 })
+
+test('T07: a comment with a thread parses; one past 20 entries or with an unknown speaker does not', () => {
+  const base = { id: 'c-abcd1234', number: 1, body: 'x', anchor: oldAnchor, status: 'pending', createdAt: 1 }
+  const entry = { by: 'you', text: 'again', at: 2 }
+  assert.equal(commentsFileSchema.safeParse({ version: 1, nextNumber: 2, comments: [{ ...base, thread: [entry] }] }).success, true)
+  assert.equal(commentsFileSchema.safeParse({ version: 1, nextNumber: 2, comments: [{ ...base, thread: Array(21).fill(entry) }] }).success, false)
+  assert.equal(commentsFileSchema.safeParse({ version: 1, nextNumber: 2, comments: [{ ...base, thread: [{ ...entry, by: 'bot' }] }] }).success, false)
+})

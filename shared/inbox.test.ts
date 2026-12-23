@@ -232,3 +232,17 @@ test('an old half-drawn design is not what the banner talks about when the agent
   assert.equal(bannerFor({ agent: agent('idle'), drawing: null, focus: 'new', designs }, say).text, 'Claude resolved 1 of your comments on New.')
   assert.equal(bannerFor({ agent: agent('idle'), drawing: null, focus: null, designs }, say).text, 'Claude resolved 1 of your comments on New.')
 })
+
+test('T07: a reopened comment is under not sent yet, and once sent again under the round it was sent in last', () => {
+  const comment = (n: number, extra: Partial<Comment>): Comment => ({ id: `c-000${n}`, number: n, body: 'b', status: 'sent', createdAt: 1, anchor: { artboardId: 'a', path: 'p', tag: 'p', text: '', html: '', rect: { x: 0, y: 0, width: 1, height: 1 } }, ...extra })
+  const at = (h: number) => Date.UTC(2026, 0, 2, h, 0, 0)
+  const requests = [parseRequestName('20260102-010000-comments.md')!, parseRequestName('20260102-030000-comments.md')!]
+  const thread = [{ by: 'agent' as const, text: 'did it', at: at(2) }]
+  const reopened = comment(1, { status: 'pending', thread })
+  const other = comment(2, { sentAt: at(1) })
+  const before = groupRounds([reopened, other], requests)
+  assert.deepEqual(before.notSent.map((c) => c.number), [1])
+  assert.deepEqual(before.rounds.map((r) => r.comments.map((c) => c.number)), [[2]])
+  const sentAgain = groupRounds([{ ...reopened, status: 'sent', sentAt: at(3) }, other], requests)
+  assert.deepEqual(sentAgain.rounds.map((r) => r.comments.map((c) => c.number)), [[2], [1]], 'the second round holds it, the first does not')
+})

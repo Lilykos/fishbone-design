@@ -7,6 +7,7 @@ import { saveZip } from './files.ts'
 import { newDesignTarget, openSendSheet } from './send-sheet.ts'
 import { workspaceLabel } from '../shared/workspace-label.ts'
 import { paintSkeleton } from './skeleton.ts'
+import type { Comment } from '../shared/design.ts'
 import { fromPage, installDom, intersectAll, makeFake, makeComment, mountFake, press, THEME, TWEAKS, type FakeState, type Mounted, type as typeInto, unmount } from './test-dom.ts'
 import { PREVIEW_CSP } from './runtime.ts'
 
@@ -191,18 +192,65 @@ test('the comments list shows open comments, and Show resolved adds the resolved
   assert.equal(items().length, 2)
 })
 
-test('Resolve and Reopen in a comment popover call updateComment with the new status', async () => {
+test('Resolve in a comment popover calls updateComment; Reopen then calls reopenComment, with no reply when the field is empty', async () => {
   const c = await mount()
   fromPage(c, 'home', { type: 'pin', id: 'c-test1', viewport })
+  assert.equal(popoverNode(c)!.querySelector('.dc-reply'), null, 'an unresolved comment has no reply field')
+  assert.equal(c.root.querySelector('.dc-reopen-row'), null, 'nor a Reopen button anywhere')
   click(c.byName('Resolve'))
   await c.settle()
   assert.deepEqual(c.fake.called('updateComment')[0]!.args, ['landing', 'c-test1', { status: 'resolved' }])
   // The resolved comment leaves the open list; its popover now offers Reopen.
   assert.equal(c.$$('.dc-item').length, 1)
-  click(c.byName('Reopen'))
+  click(popoverNode(c)!.querySelector<HTMLButtonElement>('.dc-reopen-row button')!)
   await c.settle()
-  assert.deepEqual(c.fake.called('updateComment')[1]!.args, ['landing', 'c-test1', { status: 'pending' }])
+  assert.deepEqual(c.fake.called('reopenComment')[0]!.args, ['landing', 'c-test1', undefined])
   assert.equal(c.$$('.dc-item').length, 2)
+})
+
+/** Turns on the list's Show resolved switch. */
+function showResolved(c: Mounted): void {
+  const box = c.$('.dc-check input') as HTMLInputElement
+  box.checked = true
+  box.dispatchEvent(new c.dom.win.Event('change', { bubbles: true }) as unknown as Event)
+}
+
+test('T07: a resolved comment’s popover and card have a labelled reply field and Reopen; Reopen sends the reply, and Enter does the same', async () => {
+  const c = await mount({ comments: [makeComment(1, 'pending', 'Make the title bigger'), { ...makeComment(2, 'resolved', 'Fix the typo'), resolution: 'Fixed it', resolvedAt: Date.now() }, { ...makeComment(3, 'resolved', 'Tighten spacing'), resolution: 'Done' }] })
+  showResolved(c)
+  const cards = c.$$('.dc-item .dc-reopen-row')
+  assert.equal(cards.length, 2, 'a card for each resolved comment, and none for the pending one')
+  const field = cards[0]!.querySelector('input')!
+  assert.equal(field.getAttribute('aria-label'), 'Reply to the agent…')
+  assert.equal(field.placeholder, 'Reply to the agent…')
+  // From the card, by the button, with a reply
+  typeInto(c, field, '  Still has a typo  ')
+  click(cards[0]!.querySelector('button')!)
+  await c.settle()
+  assert.deepEqual(c.fake.called('reopenComment')[0]!.args, ['landing', 'c-test2', 'Still has a typo'])
+  assert.equal(c.fake.state.comments.find((x) => x.id === 'c-test2')!.status, 'pending')
+  // From the popover, by Enter in the field
+  fromPage(c, 'home', { type: 'pin', id: 'c-test3', viewport })
+  const popoverField = popoverNode(c)!.querySelector<HTMLInputElement>('.dc-reply')!
+  assert.equal(popoverField.getAttribute('aria-label'), 'Reply to the agent…')
+  typeInto(c, popoverField, 'Not quite')
+  press(c, popoverField, 'Enter')
+  await c.settle()
+  assert.deepEqual(c.fake.called('reopenComment')[1]!.args, ['landing', 'c-test3', 'Not quite'])
+  // An empty field with Enter reopens in one go too
+  assert.equal(c.fake.state.comments.find((x) => x.id === 'c-test3')!.status, 'pending')
+})
+
+test('T07: a reopened comment shows the earlier exchange above the agent’s new note, in the popover and on its card, oldest first', async () => {
+  const resolvedAgain: Comment = { ...makeComment(1, 'resolved', 'Bigger'), resolution: 'Second try', resolvedAt: Date.now(), thread: [{ by: 'agent', text: 'First try', at: 1 }, { by: 'you', text: 'Closer', at: 2 }] }
+  const c = await mount({ comments: [resolvedAgain] })
+  showResolved(c)
+  const card = c.$('.dc-item')!
+  assert.deepEqual([...card.querySelectorAll('.dc-exchange-line')].map((n) => n.textContent), ['The agent: First try', 'You: Closer'])
+  assert.ok(card.querySelector('.dc-exchange')!.compareDocumentPosition(card.querySelector('.dc-resolved-text')!) & 4, 'the exchange comes before the new note')
+  fromPage(c, 'home', { type: 'pin', id: 'c-test1', viewport })
+  const lines = [...popoverNode(c)!.querySelectorAll('.dc-popover-body, .dc-exchange-line, .dc-resolution:not(.dc-exchange)')].map((n) => n.textContent)
+  assert.deepEqual(lines, ['Bigger', 'The agent: First try', 'You: Closer', '✓ The agent: Second try'])
 })
 
 test('a failed resolve shows its error in a toast and keeps the comment open', async () => {
