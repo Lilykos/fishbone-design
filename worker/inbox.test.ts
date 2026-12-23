@@ -111,6 +111,27 @@ test('while the agent draws, the design and its artboards are reported: done, in
   await worker.deactivate()
 })
 
+test('#91: each artboard of the drawing has its own version, which moves only when its page is written', async () => {
+  const root = makeRoot([])
+  await initCanvas(root)
+  drawDesign(root, 'onboarding', 'Onboarding flow', [true, true, true, false])
+  const { worker } = await boot(root, { agents: [agentRow('working', Date.now() - 20_000)], storage: seenAMinuteAgo })
+  const versions = async () => (await worker.request('dc.status', { ws: 'w1' })).drawing!.artboards.map((b) => b.version)
+  const first = await versions()
+  assert.ok(first.every((version) => typeof version === 'string' && version.length > 0))
+  // Another file of the design changes: no page's version moves.
+  writeFileSync(path.join(root, 'fishbone-design/onboarding/notes.txt'), 'x')
+  writeFileSync(path.join(root, 'fishbone-design/onboarding/comments.json'), JSON.stringify({ version: 1, comments: [] }))
+  assert.deepEqual(await versions(), first)
+  // One page is written again: its version moves, the others' do not.
+  const later = new Date(Date.now() + 5_000)
+  writeFileSync(path.join(root, 'fishbone-design/onboarding/b2.html'), '<html><body><main data-dc-id="m">Board two, drawn again</main></body></html>')
+  utimesSync(path.join(root, 'fishbone-design/onboarding/b2.html'), later, later)
+  const after = await versions()
+  assert.deepEqual(after.map((version, at) => version === first[at]), [true, false, true, true])
+  await worker.deactivate()
+})
+
 test('a design with every page written and the agent working on it is being revised', async () => {
   const root = makeRoot([])
   await initCanvas(root)

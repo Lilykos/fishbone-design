@@ -3,6 +3,7 @@
 // design files and what the person last opened; pushed to open panels and editors as `dc.status`,
 // shown in the status bar, and used for notifications.
 import type { OrcaWorkerApi } from "orca/worker";
+import { createHash } from "node:crypto";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { EMPTY_COMMENTS, MANIFEST_FILE, REQUESTS_DIR } from "../shared/design";
@@ -110,6 +111,9 @@ export interface WorkspaceSnapshot {
 }
 
 const seenKey = (ws: string) => `inbox:${ws}`;
+/** A cheap version of a page file from its size and time; "" when it can't be read. Changes only when that file is written. */
+export const pageVersionOf = async (file: string): Promise<string> =>
+  stat(file).then((info) => createHash("sha1").update(`${info.size}:${info.mtimeMs}`).digest("hex").slice(0, 12), () => "");
 const mtimeOf = async (file: string): Promise<number> => stat(file).then((info) => Math.round(info.mtimeMs), () => 0);
 
 export interface Inbox {
@@ -258,7 +262,8 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
         read.manifest.artboards.map(async (artboard) => {
           const at = await mtimeOf(path.join(dir, artboard.file));
           const placeholder = await isPlaceholder(root, design.slug, artboard.file);
-          return { id: artboard.id, title: artboard.title, width: artboard.width, height: artboard.height ?? null, placeholder, changed: at >= since - 1_000 && own[artboard.id] !== at };
+          const version = await pageVersionOf(path.join(dir, artboard.file));
+          return { id: artboard.id, title: artboard.title, width: artboard.width, height: artboard.height ?? null, placeholder, changed: at >= since - 1_000 && own[artboard.id] !== at, version };
         }),
       );
       const progress = progressOf(design.slug, design.summary.title, boards);
