@@ -162,6 +162,17 @@ const byLabel = (label: string) => [...document.querySelectorAll("button")].find
     // The request itself, as the agent will read it, opened: the send sheet's exact text.
     else if (step === "request") (document.querySelector(".dc-discs details") as HTMLDetailsElement | null)?.setAttribute("open", "");
     else if (step === "zoommenu") click(".dc-zoom");
+    // T08: the size menu of the Mobile artboard; the width handle focused; the home artboard's edge held and dragged to near Tablet.
+    else if (step === "sizemenu") (document.querySelector('[data-board="mobile"] .dc-board-resize') as HTMLElement).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    else if (step === "focushandle") (document.querySelector('[data-board="home"] .dc-board-resize') as HTMLElement | null)?.focus();
+    else if (step === "dragwidth") {
+      const handle = document.querySelector('[data-board="home"] .dc-board-resize') as HTMLElement;
+      handle.focus();
+      // Three Right keys: 830 px, which the drag would have snapped to Tablet.
+      for (let i = 0; i < 3; i++) handle.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      document.querySelector('[data-board="home"]')?.classList.add("dc-resizing");
+    } else if (step === "wait") await wait(600);
+
     else if (step === "fit") (document.querySelector(".dc-btn.dc-icon:not(.dc-head-zoom)[aria-label^='Fit'], .dc-btn.dc-icon:not(.dc-head-zoom)[data-tip^='Fit']") as HTMLElement | null)?.click();
     else if (step === "focussend") (document.querySelector('[data-testid="design-canvas-send"]') as HTMLElement | null)?.focus();
     else if (step === "escape") document.querySelector(".dc-sheet")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));

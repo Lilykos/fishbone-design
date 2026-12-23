@@ -84,6 +84,7 @@ declare module "orca" {
       input: DesignInput & { artboardId: string; position: { x: number; y: number } | null };
       output: Record<string, never>;
     };
+    "dc.resizeArtboard": { input: DesignInput & { artboardId: string; width: number }; output: Record<string, never> };
     "dc.saveTweaks": {
       input: DesignInput & { values: TweakValues };
       output: { values: TweakValues; versions: Record<string, string> };
@@ -91,6 +92,8 @@ declare module "orca" {
     "dc.rename": { input: DesignInput & { title: string }; output: { title: string } };
     "dc.trash": { input: DesignInput; output: { trashedTo: string } };
     "dc.export": { input: DesignInput & { offset: number; transfer?: string }; output: ChunkOut & { fileName: string } };
+    /** The design as one HTML file, in pieces like the zip. */
+    "dc.exportHtml": { input: DesignInput & { offset: number; transfer?: string }; output: ChunkOut & { fileName: string } };
     "dc.import.begin": { input: WsInput; output: { id: string } };
     "dc.import.part": { input: WsInput & { id: string; part: string }; output: Record<string, never> };
     "dc.import.commit": { input: WsInput & { id: string }; output: ImportResult };

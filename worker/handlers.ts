@@ -268,6 +268,16 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
     },
   );
 
+  handle(
+    "dc.resizeArtboard",
+    design.extend({ artboardId: slugSchema, width: z.number().int().min(160).max(4096) }),
+    async ({ ws: workspaceId, slug, artboardId, width }, root) => {
+      await store.resizeArtboard(root, slug, artboardId, width);
+      await inbox.ownWrite(workspaceId, root, slug, "design.json").catch(() => {});
+      return {};
+    },
+  );
+
   handle("dc.saveTweaks", design.extend({ values: z.record(z.string(), tweakValueSchema) }), async ({ ws: workspaceId, slug, values }, root) => {
     const saved = await store.saveTweaks(root, slug, values);
     await inbox.ownWrite(workspaceId, root, slug, "tweaks").catch(() => {});
@@ -286,6 +296,13 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
     exports.piece(id, at, async () => {
       const { fileName, zip } = await store.exportDesign(root, slug);
       return { text: zip.toString("base64"), meta: { fileName } };
+    }),
+  );
+
+  handle("dc.exportHtml", design.extend({ offset, transfer }), async ({ slug, offset: at, transfer: id }, root) =>
+    exports.piece(id, at, async () => {
+      const { fileName, html } = await store.exportDesignHtml(root, slug);
+      return { text: html, meta: { fileName } };
     }),
   );
 

@@ -87,7 +87,12 @@ export interface SaveAs {
  * may say "Exported", and the canvas treats it as no error either (review U4).
  */
 export async function saveZip(files: SaveAs | undefined, fileName: string, bytes: Uint8Array): Promise<void> {
+  return saveFile(files, fileName, bytes, "application/zip");
+}
+
+/** Offers any file the same way: a PNG of an artboard, a design as one HTML file. A cancelled dialog throws `cancelled()` too. */
+export async function saveFile(files: SaveAs | undefined, fileName: string, bytes: Uint8Array, mimeType: string): Promise<void> {
   if (!files) return;
-  const { status } = await files.saveAs({ suggestedName: fileName, mimeType: "application/zip", data: bytes.slice().buffer as ArrayBuffer });
+  const { status } = await files.saveAs({ suggestedName: fileName, mimeType, data: bytes.slice().buffer as ArrayBuffer });
   if (status !== "saved") throw cancelled();
 }

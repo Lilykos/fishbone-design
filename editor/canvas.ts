@@ -1,5 +1,5 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
-import { type Anchor, type Comment, type CommentStatus, DESIGN_DIR, type DesignKind, isOpen, type MoveStyle, type Rect, type TextTarget, type ThreadEntry } from "../shared/design";
+import { type Anchor, type Comment, type CommentStatus, DESIGN_DIR, type DesignKind, isOpen, type MoveStyle, type Rect, SIZE_PRESETS, type TextTarget, type ThreadEntry } from "../shared/design";
 import { applyTweaksPrompt, commentsPrompt, fixDesignPrompt, tweaksPrompt } from "../shared/prompts";
 import { agentKindName } from "../shared/agent-name";
 import type { DefaultAgent } from "../shared/settings";
@@ -35,6 +35,7 @@ import {
 } from "../shared/tweaks";
 import { describeDesignError, describeExportFailure, describeFailure, describePageError } from "./errors";
 import { fileToBase64 } from "./files";
+import { safeFileName } from "../shared/file-names";
 import { claudeMark, icon, type IconName, PLUGIN_ICON_SVG } from "./icons";
 import {
   type BoardSize,
@@ -107,6 +108,8 @@ export interface CanvasApi {
   saveTweaks(slug: string, values: TweakValues): Promise<{ values: TweakValues; versions: Record<string, string> }>;
   /** Pins an artboard on the canvas, or with null returns it to the automatic layout. */
   moveArtboard(slug: string, artboardId: string, position: { x: number; y: number } | null): Promise<void>;
+  /** Saves an artboard's width; its height and the rest of the design stay as they were. */
+  resizeArtboard(slug: string, artboardId: string, width: number): Promise<void>;
   /**
    * Sends a message to the agent of the design the request names (Orca: a request file and one line in
    * its terminal). The request carries its design, agent and facts, captured before anything is awaited.
@@ -126,6 +129,10 @@ export interface CanvasApi {
   deleteDesign(slug: string): Promise<string>;
   /** The design as a zip to share, and the name to save it under. */
   exportDesign(slug: string): Promise<{ fileName: string; base64: string }>;
+  /** The design as one HTML file, read but not saved: the canvas offers it in Save As inside the click, or when it is ready. */
+  exportDesignHtml(slug: string): Promise<{ fileName: string; html: string }>;
+  /** Offers a file in Orca's Save As; throws `cancelled()` when the person cancels. */
+  saveFile?(fileName: string, bytes: Uint8Array, mimeType: string): Promise<void>;
   /** Unpacks an exported design (a zip, in base64) into this workspace. */
   importDesign(base64: string): Promise<{ slug: string; title: string; kept: string[] }>;
   /** Asks the user for a zip to import; null when they cancel. */
@@ -190,7 +197,8 @@ interface LabelNodes {
   reloadText: HTMLSpanElement;
   /** On the label: how many elements of this page the hovered tweak drives. */
   badge: HTMLSpanElement;
-  size: HTMLSpanElement;
+  /** The size ("834 × 1194"): a button that opens the artboard's menu. */
+  size: HTMLButtonElement;
   /** "Changed": the agent changed this page since the person last looked. */
   changed: HTMLSpanElement;
 }
@@ -251,6 +259,15 @@ interface Board {
   pageLoaded: boolean;
   /** The frame no longer shows the design's page (it navigated by itself): nothing is sent to it, and the design is loaded again. */
   left: boolean;
+  /** The width the artboard had when the design was opened: what "Back to" in its menu returns to. */
+  openedWidth: number;
+  /** The width shown while its edge is dragged or keyed, before it is saved; null otherwise. */
+  liveWidth: number | null;
+  /** The edge's handle, and the readout beside it. */
+  handle: HTMLDivElement;
+  readout: HTMLDivElement;
+  /** A keyed width is saved this long after the last key. */
+  resizeTimer: ReturnType<typeof setTimeout> | null;
   /** When the design was last loaded again because its page left, so a page that keeps leaving is not loaded forever. */
   leftAt: number;
 }
@@ -258,7 +275,8 @@ interface Board {
 type UndoEntry =
   | { kind: "element"; boardId: string; dcId: string; before: MoveStyle; after: MoveStyle }
   | { kind: "text"; boardId: string; target: TextTarget; before: string; after: string }
-  | { kind: "artboard"; boardId: string; before: { x: number; y: number } | null; after: { x: number; y: number } | null };
+  | { kind: "artboard"; boardId: string; before: { x: number; y: number } | null; after: { x: number; y: number } | null }
+  | { kind: "width"; boardId: string; before: number; after: number };
 
 type Popover =
   | {
@@ -736,7 +754,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   /** Errors stay until dismissed; the rest last longer the longer they are, and wait while the pointer is on them. */
-  function toast(message: string, opts: { error?: boolean; ok?: boolean; action?: { label: string; run: () => void } } = {}): void {
+  function toast(message: string, opts: { error?: boolean; ok?: boolean; sticky?: boolean; action?: { label: string; run: () => void } } = {}): void {
     if (toastError?.isConnected && !opts.error) {
       toastQueue.push([message, opts]);
       if (toastQueue.length > 3) toastQueue.shift();
@@ -773,7 +791,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         run();
       }));
     }
-    if (opts.error || message.length > 90) node.append(button(t("dismiss"), "close", close, "dc-btn dc-icon"));
+    if (opts.error || opts.sticky || message.length > 90) node.append(button(t("dismiss"), "close", close, "dc-btn dc-icon"));
     node.addEventListener("pointerdown", (event) => event.stopPropagation());
     viewport.append(node);
     win!.setTimeout(() => {
@@ -782,7 +800,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       if (stop > 0) text.append(el("span", "dc-toast-lead", message.slice(0, stop + 1)), message.slice(stop + 1));
       else text.textContent = message;
     }, 50);
-    if (opts.error) return;
+    if (opts.error || opts.sticky) return;
     let remaining = Math.min(9000, Math.max(opts.action ? 6000 : 3500, 1800 + 55 * message.length));
     let startedAt = 0;
     const run = () => {
@@ -1128,7 +1146,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       Object.assign(board.wrap.style, {
         left: `${rect.x}px`,
         top: `${rect.y}px`,
-        width: `${rect.width}px`,
+        width: `${board.liveWidth ?? rect.width}px`,
         height: `${rect.height}px`,
       });
       if (board.frame) board.frame.style.height = `${rect.height}px`;
@@ -1179,7 +1197,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const badge = el("span", "dc-count");
     const changed = el("span", "dc-changed", t("changedTag"));
     changed.hidden = true;
-    return { name, status, statusText, reload, reloadIcon, reloadText, badge, size: el("span", ""), changed };
+    const size = el("button", "dc-board-size");
+    size.type = "button";
+    size.setAttribute("aria-haspopup", "menu");
+    size.setAttribute("aria-expanded", "false");
+    return { name, status, statusText, reload, reloadIcon, reloadText, badge, size, changed };
   }
 
   function placedNow(): Placed[] {
@@ -1214,18 +1236,19 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   /** What a label's width depends on besides its text, in one string. */
   function labelSpaceKey(board: Board): string {
     const reserved = (board.tweakCounts ? BADGE_SPACE : 0) + (mode === "move" ? GRIP_SPACE : 0) + (changedBoards.has(board.view.id) ? CHANGED_SPACE : 0);
-    return `${reserved}|${labelRoom(board.view.width * view.zoom, nextLabelPx(placedNow(), board.view.id, view.zoom))}`;
+    return `${reserved}|${labelRoom((board.liveWidth ?? board.view.width) * view.zoom, nextLabelPx(placedNow(), board.view.id, view.zoom))}`;
   }
 
   function boardLabel(board: Board, measure = labelMeasurer()): void {
     const { view: artboard, nodes } = board;
     const group = artboard.group || undefined;
+    const width = board.liveWidth ?? artboard.width;
     const size = artboard.height
-      ? `${artboard.width} × ${artboard.height}`
+      ? `${width} × ${artboard.height}`
       : board.cropped
-        ? `${artboard.width} × ${t("heightCapped")} · ${t("cropped")}`
-        : `${artboard.width}`;
-    const onScreen = artboard.width * view.zoom;
+        ? `${width} × ${t("heightCapped")} · ${t("cropped")}`
+        : `${width}`;
+    const onScreen = width * view.zoom;
     const numberOnly = onScreen < NUMBER_ONLY_PX;
     // Orca: the tooltip always names every part, group included (the group is drawn as a heading above its row).
     board.label.title = [artboard.title, size, group].filter(Boolean).join(" · ");
@@ -1290,6 +1313,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     nodes.changed.hidden = !tagged || hideName || statusShape === "icon";
     nodes.size.hidden = !showSize;
     nodes.size.textContent = size;
+    nodes.size.setAttribute("aria-label", t("sizeMenuTip", { title: artboard.title, size }));
+    nodes.size.title = t("sizeMenuTip", { title: artboard.title, size });
     board.labelZoom = view.zoom;
     board.labelSpace = labelSpaceKey(board);
   }
@@ -1467,6 +1492,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     board.loads = 0;
     board.pageLoaded = false;
     board.token = crypto.randomUUID().replace(/-/g, "");
+    // A picture asked of the page before this load will never come: the new page does not know the request.
+    for (const [id, waiting] of captures) {
+      if (waiting.board !== board) continue;
+      captures.delete(id);
+      clearTimeout(waiting.timer);
+      waiting.reject("reloaded");
+    }
     // A new page is measured afresh: the height it reports is followed again.
     board.grownBy = 0;
     board.followStopped = false;
@@ -1502,6 +1534,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   let unmountTimer: ReturnType<typeof setTimeout> | null = null;
   /** The board whose page holds the person's selection (an element picked or being moved). */
   let selectedBoardId: string | null = null;
+  /** Artboards a picture is being made of (Export PNG): their pages stay running until it is done. */
+  const exporting = new Set<string>();
+  /** The pictures asked of pages and not answered yet, by request id. */
+  const captures = new Map<string, { board: Board; resolve(bytes: Uint8Array): void; reject(code: string): void; timer: ReturnType<typeof setTimeout> }>();
 
   function queueMounts(): void {
     if (mountsQueued) return;
@@ -1513,6 +1549,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   function inUse(board: Board): boolean {
     if (board.editing || selectedBoardId === board.view.id) return true;
     if (popover?.state.boardId === board.view.id) return true;
+    if (exporting.has(board.view.id)) return true;
     // A previewed tweak outlines what it drives on the pages that have such elements.
     return !!tweakShown && (board.tweakCounts?.[tweakShown] ?? 0) > 0;
   }
@@ -1585,7 +1622,20 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     label.append(nodes.name, nodes.status, nodes.reload, nodes.badge, nodes.size, nodes.changed);
     const loading = el("div", "dc-board-loading");
     loading.setAttribute("aria-hidden", "true");
-    wrap.append(label, loading);
+    // The edge's handle: a strip along the right edge, drawn at a constant size on screen (see styles.ts).
+    const handle = el("div", "dc-board-resize");
+    handle.setAttribute("role", "slider");
+    handle.tabIndex = 0;
+    handle.hidden = mode === "preview";
+    handle.setAttribute("aria-label", t("resizeHandle", { title: artboard.title }));
+    handle.title = t("resizeHandleHint");
+    handle.setAttribute("aria-valuemin", "160");
+    handle.setAttribute("aria-valuemax", "4096");
+    handle.setAttribute("aria-orientation", "horizontal");
+    const readout = el("div", "dc-board-readout");
+    readout.setAttribute("aria-hidden", "true");
+    readout.hidden = true;
+    wrap.append(label, loading, handle, readout);
     world.append(wrap);
     const board: Board = {
       view: artboard,
@@ -1618,7 +1668,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       pageLoaded: false,
       left: false,
       leftAt: 0,
+      openedWidth: artboard.width,
+      liveWidth: null,
+      handle,
+      readout,
+      resizeTimer: null,
     };
+    wireResize(board);
     label.addEventListener("pointerdown", (event) => {
       clearChanged(artboard.id);
       startBoardDrag(board, event);
@@ -1629,7 +1685,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     });
     // Orca: double-click the label, or Enter on it, goes to that board at 100% (or fitted to it when it is bigger).
     label.addEventListener("dblclick", (event) => {
-      if ((event.target as HTMLElement).closest("button.dc-board-reload")) return;
+      if ((event.target as HTMLElement).closest("button.dc-board-reload, button.dc-board-size")) return;
       openBoard(artboard.id);
     });
     nodes.name.addEventListener("keydown", (event) => {
@@ -1641,6 +1697,21 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     // The Reload button is not the drag handle, so its press does not start a drag.
     nodes.reload.addEventListener("pointerdown", (event) => event.stopPropagation());
     nodes.reload.addEventListener("click", () => void reloadBoard(board));
+    // The size is left out of a label with too little room (a row with a phone-wide board shows none), so the artboard's menu
+    // also opens from a right-click on the label or its edge, and from the context-menu key or Shift+F10 on the name.
+    const openMenuHere = (event: MouseEvent) => {
+      if (mode === "preview") return;
+      event.preventDefault();
+      event.stopPropagation();
+      toggleBoardMenu(board, nodes.size.hidden ? nodes.name : nodes.size);
+    };
+    label.addEventListener("contextmenu", openMenuHere);
+    handle.addEventListener("contextmenu", openMenuHere);
+    nodes.size.addEventListener("pointerdown", (event) => event.stopPropagation());
+    nodes.size.addEventListener("click", (event) => {
+      event.stopPropagation();
+      toggleBoardMenu(board, nodes.size);
+    });
     loadFrame(board);
     boardLabel(board);
     queueMounts();
@@ -1666,8 +1737,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       const reload = !ours && (existing.view.version !== artboard.version || existing.view.html !== artboard.html);
       const resized = existing.view.width !== artboard.width || existing.view.height !== artboard.height;
       existing.view = artboard;
-      if (existing.frame) existing.frame.style.width = `${artboard.width}px`;
-      if (existing.idle) existing.idle.style.width = `${artboard.width}px`;
+      // A width being dragged or keyed stays on screen until it is saved.
+      const shownWidth = existing.liveWidth ?? artboard.width;
+      if (existing.frame) existing.frame.style.width = `${shownWidth}px`;
+      if (existing.idle) existing.idle.style.width = `${shownWidth}px`;
       if (artboard.height) existing.height = artboard.height;
       // Every reload waits for the typing in this page: a reload would lose what is being typed.
       if (reload) {
@@ -2518,6 +2591,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
     mode = next;
     root.dataset.mode = mode;
+    for (const board of boards.values()) board.handle.hidden = mode === "preview";
+    if (mode === "preview") closePopup();
     // The move grip takes room in each label, so the labels are fitted again.
     if (wasMove !== (mode === "move")) {
       for (const board of boards.values()) board.labelZoom = NaN;
@@ -2805,6 +2880,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
    */
   async function flushMoves(): Promise<void> {
     await Promise.all([...pendingMoves.keys()].map((key) => flush(key)));
+    await Promise.all([...boards.values()].map((board) => commitWidth(board)));
     await Promise.all([...boards.values()].map((board) => board.writing));
   }
 
@@ -2823,6 +2899,17 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       // A refused change leaves the page showing text the file does not have: the board is loaded again from the design.
       if (!written && slug === owner) void reloadBoard(board);
       return written;
+    }
+    if (entry.kind === "width") {
+      const width = entry[side];
+      try {
+        await api.resizeArtboard(owner, entry.boardId, width);
+        if (slug === owner) setBoardWidth(board, width);
+        return true;
+      } catch (error) {
+        toast(t("resizeFailed", { error: describeFailure(error) }), { error: true });
+        return false;
+      }
     }
     const position = entry[side];
     try {
@@ -2888,7 +2975,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const last = lastPress;
     lastPress = { id: board.view.id, at: event.timeStamp, x: event.clientX, y: event.clientY };
     const again = !!last && last.id === board.view.id && event.timeStamp - last.at <= DOUBLE_PRESS_MS && Math.hypot(event.clientX - last.x, event.clientY - last.y) <= 4;
-    if (again && board.placed && !(event.target as HTMLElement).closest("button.dc-board-reload")) {
+    if (again && board.placed && !(event.target as HTMLElement).closest("button.dc-board-reload, button.dc-board-size")) {
       lastPress = null;
       event.preventDefault();
       openBoard(board.view.id);
@@ -2943,6 +3030,271 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     board.label.addEventListener("pointermove", move);
     board.label.addEventListener("pointerup", up);
     board.label.addEventListener("pointercancel", up);
+  }
+
+  // ---- Artboard width ----------------------------------------------------------------------
+  // The strip on an artboard's right edge changes its width live (the page reflows as in a narrower or wider browser);
+  // the width is saved once, on release, a menu choice, or a moment after the last key.
+
+  const MIN_WIDTH = 160;
+  const MAX_WIDTH = 4096;
+  /** A drag snaps to a device width when it is this close on screen. */
+  const SNAP_PX = 8;
+  const KEY_SAVE_MS = 500;
+  const DEVICES = [
+    { name: "sizeMobile", width: SIZE_PRESETS.mobile.width },
+    { name: "sizeTablet", width: SIZE_PRESETS.tablet.width },
+    { name: "sizeDesktop", width: SIZE_PRESETS.desktop.width },
+  ] as const;
+
+  function deviceName(width: number): string | null {
+    const found = DEVICES.find((device) => device.width === width);
+    return found ? t(found.name) : null;
+  }
+
+  /** Shows a width that is not saved yet: the frame, the readout, the label and the handle's value. */
+  function showLiveWidth(board: Board, width: number): void {
+    board.liveWidth = width;
+    board.wrap.style.width = `${width}px`;
+    if (board.frame) board.frame.style.width = `${width}px`;
+    if (board.idle) board.idle.style.width = `${width}px`;
+    const device = deviceName(width);
+    board.readout.textContent = device ? t("widthReadoutDevice", { width: String(width), device }) : t("widthReadout", { width: String(width) });
+    board.readout.hidden = false;
+    board.handle.setAttribute("aria-valuenow", String(width));
+    board.handle.setAttribute("aria-valuetext", board.readout.textContent);
+    boardLabel(board);
+    positionPopover();
+  }
+
+  /** Makes a width the artboard's own, in memory: the neighbours are laid out again around it. */
+  function setBoardWidth(board: Board, width: number): void {
+    board.view = { ...board.view, width };
+    board.liveWidth = null;
+    board.readout.hidden = true;
+    board.handle.setAttribute("aria-valuenow", String(width));
+    board.handle.removeAttribute("aria-valuetext");
+    board.wrap.style.width = `${width}px`;
+    if (board.frame) board.frame.style.width = `${width}px`;
+    if (board.idle) board.idle.style.width = `${width}px`;
+    userMoved = true;
+    boardLabel(board);
+    queueLayout();
+  }
+
+  /** Saves the width on show (or `to`, a menu choice) and remembers it for Undo. A width equal to the saved one writes nothing. */
+  async function commitWidth(board: Board, to = board.liveWidth): Promise<void> {
+    if (board.resizeTimer) clearTimeout(board.resizeTimer);
+    board.resizeTimer = null;
+    const owner = slug;
+    if (to === null || !owner) return;
+    const from = board.view.width;
+    setBoardWidth(board, to);
+    if (to === from) return;
+    try {
+      await api.resizeArtboard(owner, board.view.id, to);
+      remember(owner, { kind: "width", boardId: board.view.id, before: from, after: to });
+    } catch (error) {
+      if (slug === owner) setBoardWidth(board, from);
+      toast(t("resizeFailed", { error: describeFailure(error) }), { error: true });
+    }
+  }
+
+  function wireResize(board: Board): void {
+    const { handle } = board;
+    handle.setAttribute("aria-valuenow", String(board.view.width));
+    let drag: { x: number; width: number; zoom: number } | null = null;
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      event.stopPropagation();
+      event.preventDefault();
+      if (board.resizeTimer) clearTimeout(board.resizeTimer);
+      closePopup();
+      drag = { x: event.clientX, width: board.liveWidth ?? board.view.width, zoom: view.zoom };
+      handle.setPointerCapture?.(event.pointerId);
+      // The pages stop taking the pointer, so the drag goes on over them.
+      world.classList.add("dc-panning");
+      board.wrap.classList.add("dc-resizing");
+    });
+    handle.addEventListener("pointermove", (event) => {
+      if (!drag) return;
+      let width = Math.round(drag.width + (event.clientX - drag.x) / drag.zoom);
+      width = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, width));
+      const near = DEVICES.filter((device) => Math.abs(device.width - width) * drag!.zoom <= SNAP_PX).sort((a, b) => Math.abs(a.width - width) - Math.abs(b.width - width))[0];
+      showLiveWidth(board, near ? near.width : width);
+    });
+    const end = (save: boolean) => {
+      if (!drag) return;
+      drag = null;
+      board.wrap.classList.remove("dc-resizing");
+      if (mode !== "hand" && !spaceHeld) world.classList.remove("dc-panning");
+      if (save) void commitWidth(board);
+      else setBoardWidth(board, board.view.width);
+    };
+    handle.addEventListener("pointerup", () => end(true));
+    handle.addEventListener("pointercancel", () => end(false));
+    // A capture lost without a release (the window lost the pointer) ends the drag where it is, rather than leaving it stuck.
+    handle.addEventListener("lostpointercapture", () => end(true));
+    handle.addEventListener("keydown", (event) => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === "Enter" || event.key === "ContextMenu") {
+        event.preventDefault();
+        event.stopPropagation();
+        // The menu hangs from the label, where a pointer would have found it: the handle is as tall as the page.
+        toggleBoardMenu(board, board.nodes.size.hidden ? board.nodes.name : board.nodes.size);
+        return;
+      }
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const step = (event.shiftKey ? 1 : 10) * (event.key === "ArrowRight" ? 1 : -1);
+      showLiveWidth(board, Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, (board.liveWidth ?? board.view.width) + step)));
+      if (board.resizeTimer) clearTimeout(board.resizeTimer);
+      board.resizeTimer = setTimeout(() => void commitWidth(board), KEY_SAVE_MS);
+    });
+    // Leaving the handle saves what was keyed: nothing waits on a timer once the focus is elsewhere.
+    handle.addEventListener("blur", () => {
+      if (board.resizeTimer) void commitWidth(board);
+    });
+  }
+
+  /** What an artboard's menu offers. Entries for more actions are added here. */
+  function boardMenuEntries(board: Board): PopupItem[] {
+    const current = board.view.width;
+    const entries: PopupItem[] = DEVICES.map((device) => ({
+      label: t(device.name),
+      meta: String(device.width),
+      checked: current === device.width,
+      onPick: () => void commitWidth(board, device.width),
+    }));
+    if (board.openedWidth !== current) {
+      entries.push(null, { label: t("sizeBack", { width: String(board.openedWidth) }), onPick: () => void commitWidth(board, board.openedWidth) });
+    }
+    entries.push(null, { label: t("exportPng"), icon: "download", onPick: () => void exportPng(board) });
+    return entries;
+  }
+
+  // ---- Export a picture or a file -----------------------------------------------------------
+
+  /** Orca's Save As works from a click, which stays "recent" for a few seconds: work that takes longer shows a Save button. */
+  const SAVE_GESTURE_MS = 3000;
+  const CAPTURE_MS = 30_000;
+
+  const PAGE_READY_MS = 15_000;
+
+  /** Starts the artboard's page if it is not running, and resolves true once it is ready; false when it cannot load. */
+  async function pageReady(board: Board): Promise<boolean> {
+    const until = Date.now() + PAGE_READY_MS;
+    queueMounts();
+    while (!destroyed && boards.get(board.view.id) === board && board.view.html !== null && Date.now() < until) {
+      if (board.frame && board.ready && !board.left) return true;
+      await new Promise((done) => setTimeout(done, 50));
+    }
+    return false;
+  }
+
+  /** The PNG's own header says how big it is: a picture that does not match what was asked is not saved. */
+  function pngSize(bytes: Uint8Array): { width: number; height: number } | null {
+    const signature = [137, 80, 78, 71, 13, 10, 26, 10];
+    if (bytes.length < 24 || signature.some((byte, i) => bytes[i] !== byte)) return null;
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return { width: view.getUint32(16), height: view.getUint32(20) };
+  }
+
+  /** Saves in Orca's Save As now, or, when the work outlasted the click, says it is ready and saves from a Save button (a fresh click). */
+  async function saveOrOffer(fileName: string, bytes: Uint8Array, mimeType: string, startedAt: number): Promise<void> {
+    // The Save button stays until it is used or dismissed, and takes the focus when the person is in the canvas, so it is one key away.
+    const offer = () => {
+      const inCanvas = !!doc.activeElement && (doc.activeElement === doc.body || root.contains(doc.activeElement));
+      toast(t("fileReady", { file: fileName }), { sticky: true, action: { label: t("fileSave"), run: () => void save(false) } });
+      if (inCanvas) root.querySelector<HTMLButtonElement>(".dc-toast:not(.dc-leaving) button")?.focus({ preventScroll: true });
+    };
+    const save = async (inClick: boolean) => {
+      try {
+        await api.saveFile?.(fileName, bytes, mimeType);
+        toast(t("fileSaved", { file: fileName }), { ok: true });
+      } catch (error) {
+        if ((error as { cancelled?: boolean } | null)?.cancelled) return;
+        // Orca refuses a Save As that no recent click asked for; a fresh click on Save is one. Only a refusal of that click is shown.
+        if (inClick) return offer();
+        toast(t("exportFailed", { error: describeExportFailure(error) }), { error: true });
+      }
+    };
+    if (Date.now() - startedAt <= SAVE_GESTURE_MS) return save(true);
+    offer();
+  }
+
+  /** Asks the artboard's page for a picture of the whole artboard at 2x, and saves it. A page that can not be drawn whole says why and saves nothing. */
+  async function exportPng(board: Board): Promise<void> {
+    const startedAt = Date.now();
+    const owner = slug;
+    const title = board.view.title;
+    if (!owner || board.view.html === null) {
+      toast(t("pngNotLoaded", { title }), { error: true });
+      return;
+    }
+    // A second click while the first picture is being drawn draws nothing more.
+    if (exporting.has(board.view.id)) return;
+    exporting.add(board.view.id);
+    let failure: string | null = null;
+    let bytes: Uint8Array | null = null;
+    let width = board.view.width;
+    let height = 0;
+    try {
+      // An artboard off screen has no page running: it is started (inUse keeps it), and drawn once it is ready.
+      if (!(await pageReady(board))) {
+        if (boards.get(board.view.id) === board && slug === owner) toast(t("pngNotLoaded", { title }), { error: true });
+        return;
+      }
+      if (slug !== owner) return;
+      width = board.view.width;
+      height = Math.round(board.view.height ?? board.height);
+      const id = crypto.randomUUID();
+      bytes = await new Promise<Uint8Array>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          captures.delete(id);
+          reject("timeout");
+        }, CAPTURE_MS);
+        captures.set(id, { board, resolve, reject: (code) => reject(code), timer });
+        post(board, { type: "capture", id, width, height, scale: 2 });
+      });
+    } catch (code) {
+      failure = typeof code === "string" ? code : "failed";
+    } finally {
+      exporting.delete(board.view.id);
+      queueMounts();
+    }
+    if (destroyed || slug !== owner) return;
+    const size = bytes ? pngSize(bytes) : null;
+    if (bytes && (!size || size.width !== width * 2 || size.height !== height * 2)) failure = "failed";
+    if (failure || !bytes) {
+      const key = `pngWhy_${["unsupported", "tainted", "too-large", "timeout", "reloaded"].includes(failure ?? "") ? failure : "failed"}`;
+      toast(t("pngFailed", { title, reason: t(key as "pngWhy_failed") }), {
+        error: true,
+        action: { label: t("exportDesignHtml"), run: () => void exportHtmlFromMenu(owner) },
+      });
+      return;
+    }
+    const names = [design?.manifest?.title ?? owner, title].map((text, i) => safeFileName(text, i === 0 ? owner : board.view.id));
+    await saveOrOffer(`${names[0]} - ${names[1]}.png`, bytes, "image/png", startedAt);
+  }
+
+  /** The design as one HTML file, saved in the click, or offered once it is ready. */
+  async function exportHtmlFromMenu(target: string): Promise<void> {
+    const startedAt = Date.now();
+    try {
+      const { fileName, html } = await api.exportDesignHtml(target);
+      await saveOrOffer(fileName, new TextEncoder().encode(html), "text/html", startedAt);
+    } catch (error) {
+      if ((error as { cancelled?: boolean } | null)?.cancelled) return;
+      toast(t("exportFailed", { error: describeExportFailure(error) }), { error: true });
+    }
+  }
+
+  function toggleBoardMenu(board: Board, anchor: HTMLElement): void {
+    if (popup?.anchor === anchor) return closePopup();
+    openPopup(anchor, boardMenuEntries(board), false);
   }
 
   // ---- Tweaks ------------------------------------------------------------------------------
@@ -3841,6 +4193,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     node.append(
       entry(t("renameDesign"), "edit", () => startRename(summary.slug)),
       entry(t("exportDesign"), "download", () => void exportFromMenu(summary)),
+      entry(t("exportDesignHtml"), "download", () => void exportHtmlFromMenu(summary.slug)),
       el("div", "dc-menu-sep"),
       entry(t("deleteConfirm"), "trash", () => {
         menuAsking = summary.slug;
@@ -3994,6 +4347,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       ? [
           { label: t("renameDesign"), icon: "edit", onPick: () => { openMenu(); startRename(current.slug); } },
           { label: t("exportDesign"), icon: "download", onPick: () => void exportFromMenu(current) },
+          { label: t("exportDesignHtml"), icon: "download", onPick: () => void exportHtmlFromMenu(current.slug) },
         ]
       : [];
     openPopup(
@@ -4796,6 +5150,22 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       case "board-open":
         openBoard(board.view.id);
         break;
+      case "captured": {
+        const waiting = captures.get(message.id);
+        if (!waiting || waiting.board !== board) break;
+        captures.delete(message.id);
+        clearTimeout(waiting.timer);
+        waiting.resolve(new Uint8Array(message.bytes));
+        break;
+      }
+      case "capture-failed": {
+        const waiting = captures.get(message.id);
+        if (!waiting || waiting.board !== board) break;
+        captures.delete(message.id);
+        clearTimeout(waiting.timer);
+        waiting.reject(message.code);
+        break;
+      }
       case "wheel": {
         const screen = toScreen(board.view.id, { x: message.x, y: message.y, width: 0, height: 0 });
         if (screen) wheel(message.deltaX, message.deltaY, message.zoom, screen.x, screen.y);

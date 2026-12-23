@@ -284,6 +284,10 @@ export function makeFake(overrides: Partial<FakeState> = {}): Fake {
       return { values, versions: {} }
     },
     moveArtboard: async (...args) => record('moveArtboard', ...args),
+    resizeArtboard: async (slug, artboardId, width) => {
+      await record('resizeArtboard', slug, artboardId, width)
+      state.artboards = state.artboards.map((a) => (a.id === artboardId ? { ...a, width } : a))
+    },
     sendToAgent: async ({ text, kind, summary, terminalId, slug }, onConfirm) => (onConfirm?.(), record('sendToAgent', text, kind, summary, terminalId, slug)),
     sendAgents: async () => ({
       rows: [
@@ -299,6 +303,8 @@ export function makeFake(overrides: Partial<FakeState> = {}): Fake {
     renameDesign: async (...args) => record('renameDesign', ...args),
     deleteDesign: async (slug) => (await record('deleteDesign', slug), '.trash/x'),
     exportDesign: never('exportDesign') as CanvasApi['exportDesign'],
+    exportDesignHtml: async (slug) => (await record('exportDesignHtml', slug), { fileName: `${state.title}.html`, html: '<!DOCTYPE html><title>x</title>' }),
+    saveFile: async (fileName, bytes, mimeType) => void (await record('saveFile', fileName, bytes, mimeType)),
     importDesign: never('importDesign') as CanvasApi['importDesign'],
     pickZip: async () => (await record('pickZip'), null),
   }

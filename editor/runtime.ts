@@ -3,6 +3,7 @@ import { PROTOCOL_MARK } from "../shared/runtime-protocol";
 import { PIN_COLORS } from "../shared/pin-colors";
 import { COMMENT_CURSOR } from "./cursors";
 import { FAN_OUT_PINS_SRC, JOIN_TEXTS_SRC, PIN_POSITION_SRC } from "./runtime-helpers";
+import { CAPTURE_SRC } from "./runtime-capture";
 
 /**
  * Runs inside every artboard's iframe. Plain JavaScript in a string, not a compiled function: a
@@ -17,6 +18,7 @@ export const RUNTIME_SOURCE = String.raw`(function () {
   ${JOIN_TEXTS_SRC}
   ${PIN_POSITION_SRC}
   ${FAN_OUT_PINS_SRC}
+  ${CAPTURE_SRC}
   "use strict";
   var MARK = ${JSON.stringify(PROTOCOL_MARK)};
   // Told by the canvas for each load (see buildSrcdoc): every message carries it, so the canvas can tell this page from
@@ -1005,6 +1007,12 @@ export const RUNTIME_SOURCE = String.raw`(function () {
       selected = null;
       hovered = null;
       endEdit(true);
+    } else if (data.type === "capture") {
+      var captureId = typeof data.id === "string" ? data.id.slice(0, 80) : "";
+      capturePage(Number(data.width), Number(data.height), Number(data.scale) > 0 && Number(data.scale) <= 4 ? Number(data.scale) : 2, isOurs).then(
+        function (done) { post({ type: "captured", id: captureId, width: done.width, height: done.height, bytes: done.bytes }); },
+        function (error) { post({ type: "capture-failed", id: captureId, code: error && error.code ? error.code : "failed", text: String(error && error.message || error).slice(0, 300) }); }
+      );
     } else if (data.type === "clear-hover") {
       hoverTweaks(null);
       if (!hovered) return;

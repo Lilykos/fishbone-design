@@ -358,3 +358,19 @@ test('dc.locate never matches a canvas entry in the folder of a workspace on ano
   assert.deepEqual(await worker.request('dc.locate', { text: '{"version":1,"id":"rrr"}' }), { ws: null })
   await worker.deactivate()
 })
+
+test('dc.resizeArtboard saves a width, and a width outside 160 to 4096 or an unknown artboard is refused (T08)', async () => {
+  const root = makeRoot(['minimal'])
+  const file = path.join(root, 'fishbone-design/minimal/design.json')
+  const id = JSON.parse(readFileSync(file, 'utf8')).artboards[0].id
+  const worker = await boot(root)
+  await worker.request('dc.resizeArtboard', { ws: 'w1', slug: 'minimal', artboardId: id, width: 600 })
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).artboards[0].width, 600)
+  const kept = readFileSync(file, 'utf8')
+  await assert.rejects(worker.request('dc.resizeArtboard', { ws: 'w1', slug: 'minimal', artboardId: id, width: 100 }))
+  await assert.rejects(worker.request('dc.resizeArtboard', { ws: 'w1', slug: 'minimal', artboardId: id, width: 5000 }))
+  await assert.rejects(worker.request('dc.resizeArtboard', { ws: 'w1', slug: 'minimal', artboardId: 'missing', width: 400 }))
+  await assert.rejects(worker.request('dc.resizeArtboard', { ws: 'w1', slug: '../x', artboardId: id, width: 400 }))
+  assert.equal(readFileSync(file, 'utf8'), kept)
+  await worker.deactivate()
+})

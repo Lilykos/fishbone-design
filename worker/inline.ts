@@ -164,7 +164,12 @@ export async function readPageSource(file: string): Promise<string> {
  * Inlines a page's local CSS, scripts, images, fonts and media, so it renders in an iframe that
  * can reach nothing. Only files inside `allowedRoot` are read; anything else keeps its URL.
  */
-export async function inlineHtml(html: string, htmlFile: string, allowedRoot: string, options: { collect?: boolean } = {}): Promise<InlineResult> {
+export async function inlineHtml(
+  html: string,
+  htmlFile: string,
+  allowedRoot: string,
+  options: { collect?: boolean; /** Narrows `allowedRoot` further: a file it refuses is left as the page names it, unread. */ allow?: (file: string) => boolean } = {},
+): Promise<InlineResult> {
   /**
    * Only `files` is wanted (an export lists what its pages use): nothing is inlined, so the rendering budget
    * does not apply; images, fonts and scripts are not read, and each stylesheet is followed once.
@@ -192,6 +197,7 @@ export async function inlineHtml(html: string, htmlFile: string, allowedRoot: st
       if ((error as NodeJS.ErrnoException).code === "ENOENT") files.add(path.resolve(fromDir, relative));
       return null;
     }
+    if (options.allow && !options.allow(file)) return null;
     files.add(file);
     if (collect && (!needBytes || expanded.has(file))) return null;
     if (collect) expanded.add(file);
