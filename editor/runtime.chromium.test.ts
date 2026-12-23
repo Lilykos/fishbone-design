@@ -79,6 +79,19 @@ async function runInChrome(file: string, profile: string, done: () => boolean): 
   }
 }
 
+/**
+ * Removes a test's temp folder. Chrome's helper processes can outlive the browser process and keep writing the profile
+ * for a moment, on Linux most of all, so a removal that still fails after its retries leaves the folder to the system's
+ * temp cleanup. Throwing here would fail a test whose checks passed, and hide the real error of one whose checks failed.
+ */
+function discard(dir: string): void {
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  } catch {
+    // Left for the system to clear.
+  }
+}
+
 /** An iframe with the canvas's sandbox and the given document as its srcdoc. */
 const sandboxed = (doc: string) => `<iframe sandbox="allow-scripts" srcdoc="${doc.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></iframe>`
 
@@ -103,7 +116,7 @@ test('N2: in Chrome, no artboard or preview loads from the network, whatever the
     assert.deepEqual(seen.filter((url) => !url.startsWith('/control/')), [], 'nothing from an artboard or a preview reached the network')
   } finally {
     server.close()
-    rmSync(dir, { recursive: true, force: true })
+    discard(dir)
   }
 })
 
@@ -132,7 +145,7 @@ test('N3: in Chrome, a link or a form in an artboard does not take the frame to 
     assert.deepEqual(seen.filter((path) => !path.startsWith('/control-')), [], 'the artboard\'s link and form went nowhere')
   } finally {
     server.close()
-    rmSync(dir, { recursive: true, force: true })
+    discard(dir)
   }
 })
 
@@ -194,7 +207,7 @@ test('N4: in Chrome, a meta refresh in an artboard goes nowhere; a page that nav
     assert.deepEqual(result[4], { loads: 2, ready: 1, loaded: 1, foreign: 1 }, 'a page that navigates later: a second load, and a message without the token')
   } finally {
     server.close()
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+    discard(dir)
   }
 })
 
@@ -246,7 +259,7 @@ test('N5: in Chrome, a page shorter than its frame reports its own height, and a
     assert.ok(heights[2]! < 200, `a short page with the default margins is far shorter than the frame: ${heights[2]}`)
   } finally {
     server.close()
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+    discard(dir)
   }
 })
 
@@ -305,7 +318,7 @@ test('N6: in Chrome, a Space held in an artboard turns a drag on an element into
     assert.equal(held!.space, 1, 'the canvas is told the Space is held')
   } finally {
     server.close()
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+    discard(dir)
   }
 })
 
@@ -374,7 +387,7 @@ test('T25: in Chrome, the key that picks an IME candidate neither ends a text ed
     assert.equal(result.afterEnter, false, 'a real Enter ends the edit')
     assert.ok(result.posted.includes('editing:false'), `and says so: ${result.posted.join(', ')}`)
   } finally {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+    discard(dir)
   }
 })
 
@@ -407,6 +420,6 @@ test('T28: in Chrome, a tool key typed on a Greek layout reaches the canvas as i
     const result = JSON.parse(hit[1]!) as { keys: string[] }
     assert.deepEqual(result.keys, ['v', 'y+meta'])
   } finally {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+    discard(dir)
   }
 })
