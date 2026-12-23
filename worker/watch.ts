@@ -49,7 +49,7 @@ function open(root: string, emit: (paths: string[]) => void): { close(): void; f
   let watched = "";
   let rootWatcher: FSWatcher | null = null;
   /**
-   * A shallow watch on an empty fishbone-design/ while an older canvas is in use: the first design made in it flips
+   * A watch on an empty fishbone-design/ while an older canvas is in use: the first design made in it flips
    * designRoot, and nothing in the older folder or the workspace root says so. It only calls follow; no change is reported from it.
    */
   let probe: FSWatcher | null = null;
@@ -137,7 +137,10 @@ function open(root: string, emit: (paths: string[]) => void): { close(): void; f
     probed = want;
     if (!want) return;
     try {
-      const current = watch(fresh, () => follow());
+      // Recursive, because the design folder is made before its design.json, and only the second flips the choice.
+      const current = watch(fresh, { recursive: true }, (_event, name) => {
+        if (String(name ?? "").split(/[\\/]/).length <= 2) follow();
+      });
       current.on("error", () => {
         current.close();
         if (probe === current) probe = null;

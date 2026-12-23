@@ -103,3 +103,31 @@ test('the watch follows designRoot when the choice between an empty new folder a
     closeAll()
   }
 })
+
+test('the watch follows the new folder when its first design folder is made before its design.json (#74)', async () => {
+  const root = makeBareRoot()
+  for (const folder of ['design', 'fishbone-design']) {
+    mkdirSync(path.join(root, folder), { recursive: true })
+    writeFileSync(path.join(root, folder, 'canvas.design.json'), '{"version":1}')
+  }
+  mkdirSync(path.join(root, 'design/old'))
+  writeFileSync(path.join(root, 'design/old/design.json'), '{}')
+  let lists = 0
+  const stop = watchRoot(root, (paths) => {
+    if (summarizePaths(paths).list) lists++
+  })
+  try {
+    await wait(1000)
+    lists = 0
+    // dc.mjs create makes the folder, then writes design.json a moment later; only the second flips designRoot.
+    mkdirSync(path.join(root, 'fishbone-design/fresh'))
+    await wait(800)
+    assert.equal(lists, 0, 'an empty folder flips nothing')
+    writeFileSync(path.join(root, 'fishbone-design/fresh/design.json'), '{}')
+    await wait(1200)
+    assert.equal(lists, 1, 'the flip posts one list change')
+  } finally {
+    stop()
+    closeAll()
+  }
+})
