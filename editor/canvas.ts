@@ -255,8 +255,11 @@ interface Board {
   left: boolean;
   /** When the design was last loaded again because its page left, so a page that keeps leaving is not loaded forever. */
   leftAt: number;
-  /** What the Checks tab found on this page, and the version of the page it found it in. */
-  checks: { version: string; findings: CheckFinding[] } | null;
+  /**
+   * What the Checks tab found on this page, and the version of the page it found it in. `failed`: the page did not
+   * answer or its checks went wrong, so nothing is known; `partial`: the page was too large to check all of.
+   */
+  checks: { version: string; findings: CheckFinding[]; failed?: boolean; partial?: boolean } | null;
   /** The version the page was last asked to check, until it answers. */
   checkAsked: string | null;
   checkTimer: ReturnType<typeof setTimeout> | null;
@@ -1394,6 +1397,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       board.stalled = true;
       markLoad(board);
       boardLabel(board);
+      renderChecks();
       return;
     }
     board.leftAt = now;
@@ -1431,6 +1435,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       board.stalled = true;
       markLoad(board);
       boardLabel(board);
+      renderChecks();
     }, STALL_MS);
   }
 
@@ -4801,17 +4806,35 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       board.checkAsked = version;
       post(board, { type: "checks-run" });
       if (board.checkTimer) clearTimeout(board.checkTimer);
-      // A page that does not answer is not waited for: it counts as checked, with nothing found.
+      // A page that does not answer is not waited for, and not counted as fine either: it could not be checked.
       board.checkTimer = setTimeout(() => {
         board.checkTimer = null;
         if (board.checkAsked !== version) return;
         board.checkAsked = null;
-        board.checks = { version, findings: board.checks?.findings ?? [] };
+        board.checks = { version, findings: [], failed: true };
         queueMounts();
         renderChecks();
       }, CHECK_ANSWER_MS);
     }
     queueMounts();
+  }
+
+  /** Nothing is known about this page's current version: it did not answer, its checks broke, or it is not running. */
+  function checkFailed(board: Board): boolean {
+    const current = board.checks?.version === board.view.version;
+    if (current) return !!board.checks!.failed;
+    return board.view.html === null || board.stalled || board.left;
+  }
+
+  /** Check again loads the page afresh, which also helps one that stopped answering. */
+  function checkAgain(board: Board): void {
+    board.checks = null;
+    board.checkAsked = null;
+    if (board.checkTimer) clearTimeout(board.checkTimer);
+    board.checkTimer = null;
+    void reloadBoard(board);
+    queueMounts();
+    renderChecks();
   }
 
   /** The comment that already says this about this element, if the person added it. */
@@ -4868,7 +4891,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   async function addAllChecks(): Promise<void> {
     checksConfirming = false;
+    const owner = slug;
     for (const row of checkRows()) {
+      // Another design opened meanwhile: the rest belong to the one that was open.
+      if (slug !== owner) break;
       if (checkComment(row.board, row.finding)) continue;
       // One that fails is said once and stops the rest: the same error would repeat for each.
       if (!(await addCheckComment(row))) break;
@@ -4897,15 +4923,26 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   function renderChecks(): void {
     const rows = checkRows();
-    const checked = [...boards.values()].filter((board) => board.view.html !== null);
-    const waiting = checked.filter((board) => board.checks === null && !board.stalled);
+    const pages = [...boards.values()];
     const open = checksOpen();
-    checksCount.textContent = rows.length ? String(rows.length) : "";
+    const failed = open ? pages.filter(checkFailed) : [];
+    const waiting = open ? pages.filter((board) => board.checks === null && !checkFailed(board)) : [];
+    const partial = pages.filter((board) => board.checks?.partial);
+    // The count is what is left to deal with: a finding added as a comment no longer counts, so it goes down as the person works.
+    const todo = new Set(rows.filter((row) => !checkComment(row.board, row.finding)));
+    checksCount.textContent = todo.size ? String(todo.size) : "";
     checksTab.replaceChildren(t("checks"), checksCount);
     if (!open && !rows.length) return;
-    const todo = rows.filter((row) => !checkComment(row.board, row.finding));
-    if (!todo.length) checksConfirming = false;
-    const signature = JSON.stringify([open, waiting.length, checked.length, checksConfirming, rows.map((row) => [row.key, row.sentence, checksAdding.has(row.key), !todo.includes(row)])]);
+    if (!todo.size) checksConfirming = false;
+    const signature = JSON.stringify([
+      open,
+      waiting.length,
+      pages.length,
+      checksConfirming,
+      failed.map((board) => board.view.id),
+      partial.map((board) => board.view.id),
+      rows.map((row) => [row.key, row.sentence, checksAdding.has(row.key), !todo.has(row)]),
+    ]);
     if (signature === checksRendered) return;
     checksRendered = signature;
     const focused = checksPane.contains(doc.activeElement) ? (doc.activeElement as HTMLElement) : null;
@@ -4913,12 +4950,15 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const scrollTop = checksList.scrollTop;
     // Where the pages are, in words; a page that has answered before is re-checked without a word.
     const status: string[] = [];
-    if (waiting.length) status.push(t("checksRunning", { done: String(checked.length - waiting.length + 1), total: String(checked.length) }));
-    if (rows.length) status.push(t(rows.length === 1 ? "checksFound_one" : "checksFound_other", { count: String(rows.length) }));
-    else if (!waiting.length) status.push(t(checked.length ? "checksEmpty" : "checksNoPages"));
+    if (waiting.length) status.push(t("checksRunning", { done: String(pages.length - waiting.length + 1), total: String(pages.length) }));
+    if (todo.size) status.push(t(todo.size === 1 ? "checksFound_one" : "checksFound_other", { count: String(todo.size) }));
+    else if (rows.length) status.push(t("checksAllAdded"));
+    // "Nothing found" only where every page was looked at in full.
+    else if (!waiting.length && !failed.length) status.push(t(!pages.length ? "checksNoPages" : partial.length ? "checksEmptyPartial" : "checksEmpty"));
+    if (failed.length) status.push(t(failed.length === 1 ? "checksFailed_one" : "checksFailed_other", { count: String(failed.length) }));
     checksStatus.textContent = status.join(" · ");
     checksBar.replaceChildren(checksStatus);
-    if (todo.length) {
+    if (todo.size) {
       const all = button(t("checkAddAll"), "comment", () => ((checksConfirming = true), renderChecks(), focusChecks("confirm")), "dc-btn dc-mini dc-ghost");
       all.disabled = checksConfirming;
       all.dataset.checkKey = "all";
@@ -4927,8 +4967,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     checksAsk.replaceChildren();
     checksAsk.hidden = !checksConfirming;
     if (checksConfirming) {
-      const count = String(todo.length);
-      const one = todo.length === 1;
+      const count = String(todo.size);
+      const one = todo.size === 1;
       const asking = t(one ? "checkAddAllAsk_one" : "checkAddAllAsk_other", { count });
       const sure = el("div", "dc-checks-sure");
       sure.setAttribute("role", "group");
@@ -4945,12 +4985,29 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     for (const artboard of design?.artboards ?? []) {
       const board = boards.get(artboard.id);
       const mine = rows.filter((row) => row.board === board);
-      if (!board || !mine.length) continue;
+      const unknown = !!board && failed.includes(board);
+      const cut = !!board?.checks?.partial;
+      if (!board || (!mine.length && !unknown && !cut)) continue;
       const card = el("section", "dc-group dc-check-group");
       const heading = el("div", "dc-side-section");
-      heading.append(artboard.title, el("span", "dc-count-n", String(mine.length)));
+      heading.append(artboard.title);
+      if (mine.length) heading.append(el("span", "dc-count-n", String(mine.length)));
       card.append(heading);
-      for (const row of mine) card.append(checkItem(row, !todo.includes(row)));
+      if (unknown) {
+        // Said, and never counted as fine: nobody looked at this page.
+        const note = el("div", "dc-item dc-check-item dc-check-unknown");
+        const again = button(t("checkAgain"), null, () => checkAgain(board), "dc-btn dc-mini");
+        again.dataset.checkKey = `again:${artboard.id}`;
+        again.setAttribute("aria-label", t("checkAgainLabel", { title: artboard.title }));
+        again.disabled = board.reloading;
+        const actions = el("div", "dc-check-actions");
+        actions.append(again);
+        note.append(el("span", "dc-check-unknown-text", t("checkFailedNote")), actions);
+        card.append(note);
+      } else if (cut) {
+        card.append(el("div", "dc-check-note", t("checkPartialNote")));
+      }
+      for (const row of mine) card.append(checkItem(row, !todo.has(row)));
       checksList.append(card);
     }
     checksList.scrollTop = scrollTop;
@@ -5041,7 +5098,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       case "checks":
         // Only an answer to a question the canvas asked counts.
         if (board.checkAsked === null) break;
-        board.checks = { version: board.checkAsked, findings: message.findings };
+        board.checks = message.failed
+          ? { version: board.checkAsked, findings: [], failed: true }
+          : { version: board.checkAsked, findings: message.findings, ...(message.partial ? { partial: true } : {}) };
         board.checkAsked = null;
         if (board.checkTimer) clearTimeout(board.checkTimer);
         board.checkTimer = null;

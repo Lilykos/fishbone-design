@@ -150,8 +150,17 @@ export const fromRuntimeSchema = z.discriminatedUnion("type", [
   z.object({ ...base, type: z.literal("uneditable"), reason: z.enum(["no-text", "svg"]) }),
   /** Text editing started or ended; the canvas holds reloads of the page meanwhile. */
   z.object({ ...base, type: z.literal("editing"), on: z.boolean() }),
-  /** What the Checks tab's checks found on this page, the worst first. */
-  z.object({ ...base, type: z.literal("checks"), findings: z.array(checkFindingSchema).max(MAX_CHECK_FINDINGS) }),
+  /**
+   * What the Checks tab's checks found on this page, the worst first. `partial`: the page was too large to look at all of
+   * in the time the checks have; `failed`: a check went wrong, so the findings say nothing about the page.
+   */
+  z.object({
+    ...base,
+    type: z.literal("checks"),
+    findings: z.array(checkFindingSchema).max(MAX_CHECK_FINDINGS),
+    partial: z.boolean().optional(),
+    failed: z.boolean().optional(),
+  }),
   /** A click on a link to another page of the design, e.g. `checkout.html`. */
   z.object({ ...base, type: z.literal("navigate"), file: z.string().max(200) }),
 ]);

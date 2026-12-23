@@ -1,10 +1,12 @@
 // T14 in a real browser: the Checks tab's three checks, run by the injected runtime on real pages in headless Chrome.
 // One outer page holds a sandboxed frame per case (the canvas's own sandbox and srcdoc), asks each to run its checks as
-// the canvas does, and writes what came back into its DOM for `--dump-dom`; the answers are then read through the same
-// schema the canvas uses. Needs Google Chrome (or CHROME_PATH); without it the test says so and passes.
+// the canvas does, and posts what came back to a local server; the answers are then read through the same schema the
+// canvas uses. Needs Google Chrome (or CHROME_PATH); without it the test says so and passes.
 import { assert, test } from 'orca/testing'
 import { execFile } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fromRuntimeSchema, type CheckFinding } from '../shared/runtime-protocol.ts'
@@ -15,19 +17,45 @@ const CHROME = [process.env.CHROME_PATH, '/Applications/Google Chrome.app/Conten
 
 const PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
 
+type Report = { findings: CheckFinding[]; partial?: boolean; failed?: boolean }
+
 /** Loads each page in a frame `width` px wide, runs its checks, and returns the findings the canvas would accept (or the raw message if it would not). */
 async function checkPages(pages: Array<{ html: string; width?: number }>): Promise<Array<CheckFinding[] | 'rejected' | 'silent'>> {
+  return (await checkReports(pages)).map((report) => (typeof report === 'string' ? report : report.findings))
+}
+
+/** The same, with the whole report: whether the page was checked in full, and whether a check went wrong. */
+async function checkReports(pages: Array<{ html: string; width?: number }>): Promise<Array<Report | 'rejected' | 'silent'>> {
   const token = 'tok1'
   const docs = pages.map((page) => buildSrcdoc(page.html, token))
-  const outer = `<!doctype html><html><body><pre id="result">[]</pre><script>
+  // The answers come back to a local server as they arrive: Chrome runs in real time, so a page that is slow to start is
+  // waited for (a --dump-dom in virtual time could be taken before the frames had answered).
+  let answers: Array<Record<string, unknown> | null> = pages.map(() => null)
+  const server = createServer((request, response) => {
+    let body = ''
+    request.on('data', (chunk) => (body += chunk))
+    request.on('end', () => {
+      try {
+        answers = JSON.parse(body)
+      } catch {
+        // A partial post; the next one has all of it.
+      }
+      response.end()
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const port = (server.address() as AddressInfo).port
+  const outer = `<!doctype html><html><body><script>
     var docs = ${JSON.stringify(docs).replace(/</g, '\\u003c')}, widths = ${JSON.stringify(pages.map((page) => page.width ?? 800))};
     var frames = [], answers = docs.map(function () { return null });
     addEventListener('message', function (e) {
       var i = frames.findIndex(function (f) { return f.contentWindow === e.source });
       if (i < 0 || !e.data || e.data.mark !== 'design-canvas/1') return;
-      // The page's own load can wait on images in the virtual time this run uses, so the checks start at ready.
       if (e.data.type === 'ready') frames[i].contentWindow.postMessage({ mark: 'design-canvas/1', type: 'checks-run' }, '*');
-      if (e.data.type === 'checks') { answers[i] = e.data; document.getElementById('result').textContent = JSON.stringify(answers); }
+      if (e.data.type === 'checks') {
+        answers[i] = e.data;
+        fetch('http://127.0.0.1:${port}/', { method: 'POST', mode: 'no-cors', body: JSON.stringify(answers) });
+      }
     });
     docs.forEach(function (doc, i) {
       var f = document.createElement('iframe');
@@ -42,28 +70,24 @@ async function checkPages(pages: Array<{ html: string; width?: number }>): Promi
   try {
     const file = join(dir, 'checks.html')
     writeFileSync(file, outer)
-    // Chrome can dump the page before every frame has answered (it is slow to start on a busy machine), so a dump with a
-    // silent page is taken again, a few times at most.
-    let dumped = ''
-    const answered = () => {
-      const match = /<pre id="result">([\s\S]*?)<\/pre>/.exec(dumped)?.[1] ?? '[]'
-      return (match.match(/"type":&quot;checks&quot;|"type":"checks"/g) ?? []).length >= pages.length
+    const chrome = execFile(CHROME!, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${join(dir, 'profile')}`, `file://${file}`])
+    try {
+      for (let waited = 0; answers.some((answer) => !answer) && waited < 45_000; waited += 100) await new Promise((resolve) => setTimeout(resolve, 100))
+    } finally {
+      // Chrome writes its profile until it is gone, so the folder is removed only after it has exited.
+      const exited = new Promise((resolve) => chrome.once('exit', resolve))
+      chrome.kill()
+      await exited
     }
-    for (let attempt = 0; attempt < 4 && !answered(); attempt++) {
-      dumped = await new Promise<string>((resolve) =>
-        execFile(CHROME!, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${join(dir, 'profile')}`, '--virtual-time-budget=8000', '--dump-dom', `file://${file}`], { timeout: 60_000, maxBuffer: 32 << 20 }, (_error, stdout) => resolve(String(stdout))),
-      )
-    }
-    const text = /<pre id="result">([\s\S]*?)<\/pre>/.exec(dumped)?.[1] ?? '[]'
-    const answers = JSON.parse(text.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')) as Array<Record<string, unknown> | null>
     return pages.map((_, i) => {
       const answer = answers[i]
       if (!answer) return 'silent'
       const parsed = fromRuntimeSchema.safeParse({ mark: 'design-canvas/1', ...answer })
       if (!parsed.success && process.env.DEBUG_CHECKS) console.log(JSON.stringify(parsed.error.issues).slice(0, 1500))
-      return parsed.success && parsed.data.type === 'checks' ? parsed.data.findings : 'rejected'
+      return parsed.success && parsed.data.type === 'checks' ? parsed.data : 'rejected'
     })
   } finally {
+    server.close()
     try {
       rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
     } catch {
@@ -176,4 +200,51 @@ test('T14: at most 50 findings, and a page that goes wrong in a check still answ
   const [many] = await checkPages([{ html: `<body>${`<img src="${PIXEL}" width="9" height="9">`.repeat(80)}</body>` }])
   assert.ok(Array.isArray(many))
   assert.equal((many as CheckFinding[]).length, 50)
+})
+
+test('T14: the contrast arithmetic matches known pairs, and see-through text, backgrounds and faded boxes are blended as painted', async () => {
+  if (!CHROME) return
+  const [result] = await checkPages([
+    {
+      html: `<body style="margin:0;background:#fff;font:16px sans-serif">
+        <p style="color:#777">Grey 777</p>
+        <p style="color:#767676">Grey 767676</p>
+        <p style="color:#8f8f8f;font-size:24px">Large at 3.2</p>
+        <p style="color:#8f8f8f">Small at 3.2</p>
+        <p style="color:rgba(0,0,0,.5)">Half-black text</p>
+        <div style="opacity:.5"><p style="color:#000">Faded box</p></div>
+        <p style="background:#000;color:#fff;opacity:.5">Faded dark card</p>
+        <div style="background:#000;opacity:.5"><p style="color:#fff;background:#000">Inside a faded card</p></div>
+      </body>`,
+    },
+  ])
+  assert.ok(Array.isArray(result), `the report passes the schema: ${String(result)}`)
+  const found = words(result as CheckFinding[], 'contrast') as Extract<CheckFinding, { kind: 'contrast' }>[]
+  const byText = (text: string) => found.find((finding) => finding.text === text)
+  const grey = byText('Grey 777')
+  assert.ok(grey && grey.ratio >= 4.47 && grey.ratio < 4.49, `#777 on white is 4.48 to 1 and fails: ${grey?.ratio}`)
+  assert.ok(!byText('Grey 767676'), '#767676 on white is 4.54 to 1 and passes')
+  assert.ok(!byText('Large at 3.2'), 'large text at 3.2 to 1 passes the 3 to 1 it needs')
+  assert.equal(byText('Small at 3.2')?.needed, 4.5)
+  for (const faded of ['Half-black text', 'Faded box', 'Faded dark card', 'Inside a faded card']) {
+    const finding = byText(faded)
+    // Each reaches the screen as mid grey (#808080) and white: about 3.95 to 1. Fading only the text of the dark card would say 5.3 and pass it.
+    assert.ok(finding, `${faded} is found`)
+    assert.ok(finding.ratio > 3.9 && finding.ratio < 4, `${faded} is about 3.95 to 1: ${finding.ratio}`)
+  }
+})
+
+test('T14: a huge page is checked for a short while only, answers, and says it was checked in part', async () => {
+  if (!CHROME) return
+  const deep = `${'<div>'.repeat(3000)}<span style="color:#ccc">Deep and faint</span>${'</div>'.repeat(3000)}`
+  const [huge, nested] = await checkReports([
+    // More texts than the checks look at (the time limit itself is not waited for here).
+    { html: `<style>p{color:#ccc;width:100px;margin:0;overflow:hidden;white-space:nowrap}</style><body style="font:12px sans-serif">${Array.from({ length: 4500 }, (_, i) => `<p>Faint line ${i} that is too long</p>`).join('')}</body>` },
+    { html: `<body>${deep}</body>` },
+  ])
+  assert.ok(typeof huge === 'object', `the huge page answered with a valid report: ${String(huge)}`)
+  assert.equal(huge.partial, true, 'it says it was checked in part')
+  assert.ok(!huge.failed)
+  assert.equal(huge.findings.length, 50)
+  assert.ok(typeof nested === 'object' && !nested.failed, `deep nesting answers and does not break a check: ${JSON.stringify(nested).slice(0, 200)}`)
 })

@@ -139,7 +139,8 @@ test('T14: Add as comment makes one comment through the comment path and the row
   assert.deepEqual(c.$$('.dc-check-actions').map((node) => node.textContent), ['Added', 'Add as comment'])
   assert.equal(c.fake.state.comments.at(-1)!.status, 'pending', 'it waits to be sent like any comment')
   assert.equal(c.byName('Review').textContent, 'Review3', 'it is a comment in Review now')
-  assert.equal(c.byName('Checks').textContent, 'Checks2', 'the tab stays on Checks')
+  assert.equal(c.byName('Checks').textContent, 'Checks1', 'the count is what is left to deal with, and the tab stays on Checks')
+  assert.equal(status(c)!.endsWith('1 thing to look at'), true, 'it says what is left')
   assert.equal(c.byName('Checks').getAttribute('aria-selected'), 'true')
 })
 
@@ -230,4 +231,76 @@ test('T14: the Checks tab works from the keyboard and names its controls', async
   tab.focus()
   press(c, tab, 'Home')
   assert.equal(c.byName('Review').getAttribute('aria-selected'), 'true')
+})
+
+/** Runs `body` with the canvas's 10 s wait for a page's answer cut to a moment. */
+async function quickAnswerWait(body: () => Promise<void>): Promise<void> {
+  const real = globalThis.setTimeout
+  globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => real(fn, ms === 10_000 ? 10 : ms, ...rest)) as typeof setTimeout
+  try {
+    await body()
+  } finally {
+    globalThis.setTimeout = real
+  }
+}
+
+test('T14: a page that does not answer is said to be unchecked, never counted as fine, and can be checked again', async () => {
+  await quickAnswerWait(async () => {
+    const { c, posts } = await open()
+    ready(c, 'home')
+    ready(c, 'pricing')
+    fromPage(c, 'pricing', { type: 'checks', findings: [] })
+    await c.settle(60)
+    assert.equal(status(c), '1 page could not be checked', 'not "Nothing found"')
+    const group = c.$$('.dc-check-group').find((node) => node.textContent!.startsWith('Home'))!
+    assert.ok(group, 'the page that did not answer has its own group')
+    assert.ok(group.textContent!.includes('could not be checked'))
+    const again = c.byName('Check Home again')
+    assert.equal(again.textContent, 'Check again')
+    // An answer that comes after the wait no longer counts: the canvas stopped asking.
+    fromPage(c, 'home', { type: 'checks', findings: [] })
+    assert.equal(status(c), '1 page could not be checked')
+    click(again)
+    await c.settle(60)
+    const frame = c.$('[data-board="home"] iframe') as HTMLIFrameElement
+    ;(frame.contentWindow as unknown as { postMessage: (message: Post) => void }).postMessage = (message) => void posts.home!.push(message)
+    const before = posts.home!.filter((p) => p.type === 'checks-run').length
+    ready(c, 'home')
+    assert.equal(posts.home!.filter((p) => p.type === 'checks-run').length, before + 1, 'the page is loaded again and asked again')
+    assert.equal(status(c)!.startsWith('Checking page 2 of 2'), true)
+    fromPage(c, 'home', { type: 'checks', findings: [contrast] })
+    assert.equal(status(c), '1 thing to look at')
+    assert.equal(c.$('.dc-check-unknown'), null)
+  })
+})
+
+test('T14: a page whose checks went wrong is unchecked, and one too large to check in full says so', async () => {
+  const { c } = await open()
+  ready(c, 'home')
+  ready(c, 'pricing')
+  fromPage(c, 'home', { type: 'checks', findings: [contrast], failed: true })
+  fromPage(c, 'pricing', { type: 'checks', findings: [], partial: true })
+  assert.deepEqual(rows(c), [], 'what a broken check sent is not listed')
+  assert.equal(status(c), '1 page could not be checked')
+  assert.ok(c.$('.dc-check-note')!.textContent!.includes('too large to check in full'))
+  click(c.byName('Check Home again'))
+  await c.settle(60)
+  const frame = c.$('[data-board="home"] iframe') as HTMLIFrameElement
+  ;(frame.contentWindow as unknown as { postMessage: (message: Post) => void }).postMessage = () => undefined
+  ready(c, 'home')
+  fromPage(c, 'home', { type: 'checks', findings: [] })
+  assert.equal(status(c), 'Nothing found in the part that could be checked.', 'not the all-clear while a page was only partly checked')
+})
+
+test('T14: once every finding is a comment the tab has no count and says so', async () => {
+  const { c } = await open()
+  ready(c, 'home')
+  ready(c, 'pricing')
+  fromPage(c, 'home', { type: 'checks', findings: [contrast] })
+  fromPage(c, 'pricing', { type: 'checks', findings: [] })
+  assert.equal(c.byName('Checks').textContent, 'Checks1')
+  click(c.$$('.dc-check-actions button')[0]!)
+  await c.settle(50)
+  assert.equal(c.byName('Checks').textContent, 'Checks')
+  assert.equal(status(c), 'Everything found is added as a comment')
 })

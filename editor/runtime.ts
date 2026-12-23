@@ -984,9 +984,10 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     } else if (data.type === "tweak-show") {
       tweakShown = typeof data.name === "string" && /^--[A-Za-z0-9_-]{1,60}$/.test(data.name) ? data.name : null;
     } else if (data.type === "checks-run") {
-      var found = [];
-      try { found = runChecks(); } catch (e) { found = []; }
-      post({ type: "checks", findings: found });
+      // A check that throws says so: an empty report would tell the person the page is fine when nobody looked.
+      var result;
+      try { result = runChecks(); } catch (e) { result = { findings: [], partial: true, failed: true }; }
+      post({ type: "checks", findings: result.findings, partial: result.partial, failed: !!result.failed });
     } else if (data.type === "checks-show") {
       var shownEl = find({ dcId: typeof data.dcId === "string" ? data.dcId : "", path: typeof data.path === "string" ? data.path : "" });
       if (checkTimer) clearTimeout(checkTimer);

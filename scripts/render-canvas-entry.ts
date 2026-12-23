@@ -165,10 +165,10 @@ const byLabel = (label: string) => [...document.querySelectorAll("button")].find
     else if (step === "checkfake") {
       // Findings as the pages would report them, for a list with something in it.
       const at = (path: string, text: string, tag = "p") => ({ path, tag, text, html: `<${tag}>${text}</${tag}>`, rect: { x: 40, y: 300, width: 300, height: 24 } });
-      const send = (id: string, findings: unknown[]) => {
+      const send = (id: string, findings: unknown[], extra: Record<string, unknown> = {}) => {
         const frame = document.querySelector(`[data-board="${id}"] iframe`) as HTMLIFrameElement | null;
         const token = /var TOKEN = "([A-Za-z0-9]*)";/.exec(frame?.srcdoc ?? "")?.[1] ?? "";
-        window.dispatchEvent(new MessageEvent("message", { data: { mark: "design-canvas/1", token, type: "checks", findings, fake: true }, source: frame?.contentWindow }));
+        window.dispatchEvent(new MessageEvent("message", { data: { mark: "design-canvas/1", token, type: "checks", findings, ...extra, fake: true }, source: frame?.contentWindow }));
       };
       send("home", [
         { kind: "contrast", text: "Sign up", ratio: 2.93, needed: 4.5, picked: at("body > a:nth-of-type(1)", "Sign up", "a") },
@@ -177,7 +177,8 @@ const byLabel = (label: string) => [...document.querySelectorAll("button")].find
       ]);
       send("mobile", [{ kind: "overflow-x", over: 156, page: 546, view: 390, label: "Choose Keeper", picked: at("body > button:nth-of-type(1)", "Choose Keeper", "button") }]);
       send("pricing", []);
-      send("tablet", []);
+      // One page whose check went wrong, to show an artboard that could not be checked.
+      send("tablet", [], { failed: true });
     } else if (step === "checkadd") document.querySelector<HTMLElement>(".dc-check-actions .dc-btn")?.click();
     else if (step === "checkall") byLabel("Add all as comments")?.click();
     else if (step === "sendmenu") click('[data-testid="design-canvas-send-menu"]');

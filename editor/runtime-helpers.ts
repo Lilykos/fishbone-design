@@ -60,18 +60,35 @@ export const FAN_OUT_PINS_SRC = String.raw`function fanOutPins(spots, scale, pag
  * The Checks tab's three checks, run on what the browser computed (T14): text contrast against WCAG AA, images with
  * no description, and content that runs past the artboard or is cut off by its box. It needs `describe` and `isOurs`
  * from the runtime, so it is spliced into the runtime's own scope (tests load it there, in a real page). It returns
- * at most 50 findings, the worst first; the canvas writes the sentences, so what leaves the page is only facts.
+ * at most 50 findings, the worst first, and whether it ran out of time before it looked at everything; the canvas
+ * writes the sentences, so what leaves the page is only facts.
  */
 export const CHECKS_SRC = String.raw`function runChecks() {
   var MAX = 50;
+  // The checks run on the page's own thread: a huge page is checked for this long and no longer, so it stays usable,
+  // and the report says it is partial.
+  var BUDGET_MS = 1500;
+  var deadline = Date.now() + BUDGET_MS;
+  var partial = false;
   var out = [];
   var probe = null;
+  // The most the canvas takes for a size in px; a page far wider than that is still reported, at that size.
+  var MOST_PX = 100000;
+
+  function late() {
+    if (!partial && Date.now() > deadline) partial = true;
+    return partial;
+  }
+  function px(value) {
+    return Math.max(0, Math.min(MOST_PX, Math.round(value) || 0));
+  }
 
   function oneLine(text) {
     return String(text || "").replace(/[\u0000-\u001f\u007f-\u009f\s]+/g, " ").trim();
   }
   function label(text, max) {
-    var flat = oneLine(text);
+    // Only the start is ever shown; a box holding the whole page's text is not flattened to the end.
+    var flat = oneLine(String(text || "").slice(0, max * 20));
     return flat.length > max ? flat.slice(0, max - 1) + "…" : flat;
   }
   function add(score, finding, el) {
@@ -80,6 +97,8 @@ export const CHECKS_SRC = String.raw`function runChecks() {
     info.html = info.html.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, " ");
     info.text = oneLine(info.text);
     info.path = oneLine(info.path);
+    // A path the canvas would refuse (an element thousands of levels deep) would make it refuse the whole report.
+    if (info.path.length > 2000) return;
     finding.picked = info;
     finding.score = score;
     out.push(finding);
@@ -117,36 +136,53 @@ export const CHECKS_SRC = String.raw`function runChecks() {
     return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
   }
 
-  function visible(el) {
+  // What is known about each element's ancestors, so deep nesting is walked once and not once per text.
+  var shownUp = new Map();
+  function shownWithAncestors(el) {
+    // Up to the first ancestor already known (no recursion: a page can nest deeper than the stack goes).
+    var chain = [];
+    var shown = true;
     for (var at = el; at && at.nodeType === 1; at = at.parentElement) {
-      var cs = getComputedStyle(at);
-      if (cs.display === "none" || cs.visibility === "hidden" || cs.visibility === "collapse") return false;
-      if (parseFloat(cs.opacity) === 0) return false;
-      if (at.hasAttribute("hidden") && cs.display === "none") return false;
+      var known = shownUp.get(at);
+      if (known !== undefined) { shown = known; break; }
+      chain.push(at);
     }
+    for (var i = chain.length - 1; i >= 0; i--) {
+      var cs = getComputedStyle(chain[i]);
+      shown = shown && cs.display !== "none" && parseFloat(cs.opacity) !== 0;
+      shownUp.set(chain[i], shown);
+    }
+    return shown;
+  }
+  function visible(el) {
+    var cs = getComputedStyle(el);
+    // visibility is inherited, so the element's own value already says what its ancestors' does.
+    if (cs.visibility === "hidden" || cs.visibility === "collapse" || !shownWithAncestors(el)) return false;
     var r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
   }
 
-  /** The colour behind an element: the nearest opaque colour up the ancestors with the see-through ones blended on it; null where it cannot be told. */
-  function backdrop(el) {
-    var layers = [];
-    var opacity = 1;
-    var floor = null;
+  /**
+   * The text's colour and its background's as they reach the screen: a pixel of each is painted up through every
+   * ancestor as the browser does, each background under it and each ancestor's opacity fading what it holds, ending on
+   * the page's own white. So a see-through background is blended, and an opacity on the element or an ancestor fades
+   * the text and whatever background lies inside it alike. Null where a picture or a gradient shows behind: not guessed.
+   */
+  function onScreen(el, fg) {
+    var text = fg;
+    var back = { r: 0, g: 0, b: 0, a: 0 };
     for (var at = el; at && at.nodeType === 1; at = at.parentElement) {
       var cs = getComputedStyle(at);
-      if (cs.backgroundImage && cs.backgroundImage !== "none") return null;
+      // An image under a background that is already solid is covered by it; one under a see-through one shows.
+      if (back.a < 1 && cs.backgroundImage && cs.backgroundImage !== "none") return null;
       var bg = parseColor(cs.backgroundColor);
       if (!bg) return null;
-      if (bg.a >= 1) { floor = bg; break; }
-      // An ancestor's fade only dims the text where the colour behind it is not inside that ancestor's own box.
-      if (at !== el) opacity *= parseFloat(cs.opacity);
-      if (bg.a > 0) layers.push(bg);
+      if (bg.a > 0) { text = over(text, bg); back = over(back, bg); }
+      var fade = parseFloat(cs.opacity);
+      if (fade < 1) { text.a *= fade; back.a *= fade; }
     }
-    // No opaque colour up the tree: the page's own white.
-    var color = floor || { r: 255, g: 255, b: 255, a: 1 };
-    for (var i = layers.length - 1; i >= 0; i--) color = over(layers[i], color);
-    return { color: color, opacity: opacity };
+    var white = { r: 255, g: 255, b: 255, a: 1 };
+    return { text: over(text, white), back: over(back, white) };
   }
 
   /** What is drawn under the text that is not the text's own ancestry: an image, a video or someone's background. Not guessed at. */
@@ -172,14 +208,16 @@ export const CHECKS_SRC = String.raw`function runChecks() {
 
   function checkContrast() {
     var walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
-    var seen = [];
+    var done = new Set();
     var node;
     var n = 0;
-    while ((node = walker.nextNode()) && n++ < 4000) {
+    while ((node = walker.nextNode()) && !late()) {
+      // Past this many texts the rest is not looked at, and the report says so.
+      if (++n > 4000) { partial = true; break; }
       var el = node.parentElement;
-      if (!el || seen.indexOf(el) >= 0 || !/\S/.test(node.data)) continue;
+      if (!el || done.has(el) || !/\S/.test(node.data)) continue;
       if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|TITLE)$/i.test(el.tagName) || isOurs(el)) continue;
-      seen.push(el);
+      done.add(el);
       // Disabled controls are exempt from the standard; hidden text is not on the page.
       if (el.closest(":disabled,[aria-disabled='true'],[inert]") || !visible(el)) continue;
       var cs = getComputedStyle(el);
@@ -187,18 +225,16 @@ export const CHECKS_SRC = String.raw`function runChecks() {
       if (cs.backgroundClip === "text" || cs.webkitBackgroundClip === "text") continue;
       var fg = parseColor(cs.webkitTextFillColor || cs.color);
       if (!fg || fg.a === 0) continue;
-      var back = backdrop(el);
-      if (!back || coveredByOther(el, node)) continue;
-      fg.a *= back.opacity * parseFloat(cs.opacity);
-      var seenColor = over(fg, back.color);
-      var ratio = ratioOf(seenColor, back.color);
+      var seen = onScreen(el, fg);
+      if (!seen || coveredByOther(el, node)) continue;
+      var ratio = ratioOf(seen.text, seen.back);
       var size = parseFloat(cs.fontSize) || 16;
       var bold = parseInt(cs.fontWeight, 10) >= 700 || cs.fontWeight === "bold";
       var needed = size >= 24 || (size >= 18.66 && bold) ? 3 : 4.5;
       if (ratio >= needed) continue;
       var text = label(el.textContent, 60);
       if (!text) continue;
-      add(50 + (1 - ratio / needed) * 50, { kind: "contrast", text: text, ratio: Math.round(ratio * 100) / 100, needed: needed }, el);
+      add(50 + (1 - ratio / needed) * 50, { kind: "contrast", text: text, ratio: Math.floor(ratio * 100) / 100, needed: needed }, el);
     }
   }
 
@@ -222,7 +258,7 @@ export const CHECKS_SRC = String.raw`function runChecks() {
   }
   function checkAlt() {
     var els = document.querySelectorAll("img,input[type=image i],[role=img i]");
-    for (var i = 0; i < els.length && out.length < 400; i++) {
+    for (var i = 0; i < els.length && out.length < 400 && !late(); i++) {
       var el = els[i];
       if (isOurs(el) || el.closest("[aria-hidden='true']")) continue;
       var tag = el.tagName.toLowerCase();
@@ -247,6 +283,23 @@ export const CHECKS_SRC = String.raw`function runChecks() {
 
   // ---- Overflow ----
   function clipsX(cs) { return /(hidden|clip|auto|scroll)/.test(cs.overflowX); }
+  // Whether a box up to the page scrolls or clips sideways, kept per element so deep nesting is walked once.
+  var heldAt = new Map();
+  function heldUp(el) {
+    var de = document.documentElement;
+    var chain = [];
+    var held = false;
+    for (var at = el; at && at !== document.body && at !== de; at = at.parentElement) {
+      var known = heldAt.get(at);
+      if (known !== undefined) { held = known; break; }
+      chain.push(at);
+    }
+    for (var i = chain.length - 1; i >= 0; i--) {
+      held = held || clipsX(getComputedStyle(chain[i]));
+      heldAt.set(chain[i], held);
+    }
+    return held;
+  }
   function checkSideways() {
     var de = document.documentElement;
     var view = de.clientWidth || window.innerWidth;
@@ -254,7 +307,8 @@ export const CHECKS_SRC = String.raw`function runChecks() {
     if (!view || wide <= view + 1) return;
     var all = (document.body || de).getElementsByTagName("*");
     var found = [];
-    for (var i = 0; i < all.length && i < 6000; i++) {
+    if (all.length > 6000) partial = true;
+    for (var i = 0; i < all.length && i < 6000 && !late(); i++) {
       var el = all[i];
       if (isOurs(el) || /^(SCRIPT|STYLE|HEAD|META|LINK|TITLE)$/i.test(el.tagName)) continue;
       var r = el.getBoundingClientRect();
@@ -263,29 +317,29 @@ export const CHECKS_SRC = String.raw`function runChecks() {
       var cs = getComputedStyle(el);
       if (cs.display === "none" || cs.position === "fixed") continue;
       // Something between it and the page that scrolls or clips it keeps it from widening the page.
-      var held = false;
-      for (var up = el.parentElement; up && up !== document.body && up !== de; up = up.parentElement) {
-        if (clipsX(getComputedStyle(up))) { held = true; break; }
-      }
-      if (!held) found.push({ el: el, past: past });
+      if (!heldUp(el.parentElement)) found.push({ el: el, past: past });
     }
+    // Only the furthest few are named, so the containment below is worked out among those and not among thousands.
+    found.sort(function (a, b) { return b.past - a.past; });
+    found = found.slice(0, 300);
     // The innermost element that sticks out is the culprit; the boxes around it only follow.
     var culprits = found.filter(function (a) {
       return !found.some(function (b) { return b !== a && a.el.contains(b.el) && b.past >= a.past - 1; });
     });
     culprits.sort(function (a, b) { return b.past - a.past; });
     if (!culprits.length) {
-      add(100, { kind: "overflow-x", over: Math.round(wide - view), page: Math.round(wide), view: Math.round(view), label: "" }, document.body || de);
+      add(100, { kind: "overflow-x", over: px(wide - view), page: px(wide), view: px(view), label: "" }, document.body || de);
       return;
     }
     for (var c = 0; c < culprits.length && c < 3; c++) {
       var shown = culprits[c];
-      add(100 + Math.min(shown.past, 100), { kind: "overflow-x", over: Math.round(shown.past), page: Math.round(wide), view: Math.round(view), label: label(shown.el.textContent, 40) || shown.el.tagName.toLowerCase() }, shown.el);
+      add(100 + Math.min(shown.past, 100), { kind: "overflow-x", over: px(shown.past), page: px(wide), view: px(view), label: label(shown.el.textContent, 40) || shown.el.tagName.toLowerCase() }, shown.el);
     }
   }
   function checkCutOff() {
     var all = (document.body || document.documentElement).getElementsByTagName("*");
-    for (var i = 0; i < all.length && i < 6000; i++) {
+    if (all.length > 6000) partial = true;
+    for (var i = 0; i < all.length && i < 6000 && !late(); i++) {
       var el = all[i];
       if (isOurs(el) || el === document.body || /^(SCRIPT|STYLE|SVG|IMG|VIDEO|CANVAS|SELECT|TEXTAREA|INPUT)$/i.test(el.tagName)) continue;
       var cs = getComputedStyle(el);
@@ -303,14 +357,15 @@ export const CHECKS_SRC = String.raw`function runChecks() {
       var cutY = hideY ? el.scrollHeight - el.clientHeight : 0;
       if (cutX <= 1 && cutY <= 1) continue;
       var byX = cutX > 1 && cutX >= cutY;
-      add(30 + Math.min(byX ? cutX : cutY, 20), { kind: "clipped", text: label(own, 60), cut: Math.round(byX ? cutX : cutY), axis: byX ? "x" : "y" }, el);
+      add(30 + Math.min(byX ? cutX : cutY, 20), { kind: "clipped", text: label(own, 60), cut: px(byX ? cutX : cutY), axis: byX ? "x" : "y" }, el);
     }
   }
 
+  // The quick ones first, so a page that uses up the time still has them looked at.
   checkSideways();
-  checkContrast();
   checkAlt();
+  checkContrast();
   checkCutOff();
   out.sort(function (a, b) { return b.score - a.score; });
-  return out.slice(0, MAX).map(function (f) { delete f.score; return f; });
+  return { findings: out.slice(0, MAX).map(function (f) { delete f.score; return f; }), partial: partial };
 }`;
