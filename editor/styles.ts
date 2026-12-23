@@ -353,6 +353,29 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-popover-head > .dc-mini { flex: none; margin: -4px 0; }
 .dc-popover-head > .dc-mini:first-of-type { margin-left: auto; }
 .dc-popover-body { white-space: pre-wrap; margin: 4px 0 8px; }
+/* Pictures on a comment: thumbnails in the composer, the popover and the thread; a click shows one larger. */
+.dc-pics { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
+.dc-popover > .dc-pics:not(:last-child) { margin-bottom: 8px; }
+.dc-pic { position: relative; }
+.dc-pic-open { width: 56px; height: 56px; padding: 0; border: 0; border-radius: 6px; overflow: hidden; background: color-mix(in srgb, var(--dc-fg) 6%, var(--dc-bg));
+  box-shadow: inset 0 0 0 1px var(--dc-border); cursor: zoom-in; display: grid; place-items: center; color: var(--dc-muted); }
+.dc-pic-open img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dc-pic-open svg { width: 18px; height: 18px; }
+.dc-pic-open.dc-pic-broken { cursor: default; }
+.dc-pic-open:focus-visible { outline: 2px solid Highlight; outline-offset: 1px; }
+.dc-pic-x.dc-btn.dc-icon.dc-mini { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 50%; background: var(--dc-opaque); color: var(--dc-fg);
+  box-shadow: 0 0 0 1px var(--dc-border), 0 1px 3px rgba(0,0,0,.25); }
+.dc-pic-x svg { width: 11px; height: 11px; }
+.dc-pic-x[data-tip]::after { display: none; }
+.dc-pic-msg { margin-top: 6px; color: var(--dc-danger); font-size: 12px; line-height: 16px; }
+.dc-pic-msg:empty { display: none; }
+.dc-pic-over .dc-textarea { box-shadow: inset 0 0 0 1px var(--dc-ring), 0 0 0 2px color-mix(in srgb, var(--dc-ring) 35%, transparent); }
+.dc-item > .dc-item-pics { margin: 0; padding: 0 10px 8px 28px; }
+.dc-item-pics .dc-pic-open { width: 40px; height: 40px; }
+.dc-lightbox { display: flex; align-items: center; justify-content: center; }
+.dc-lightbox-card { position: relative; max-width: 100%; max-height: 100%; display: flex; min-height: 0; }
+.dc-lightbox-card img { display: block; max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; object-fit: contain; border-radius: 6px; background: var(--dc-opaque); box-shadow: var(--dc-floating); }
+.dc-lightbox-close.dc-btn.dc-icon { position: absolute; top: 8px; right: 8px; background: var(--dc-opaque); color: var(--dc-fg); box-shadow: var(--dc-floating); }
 /* A reopened comment: the earlier exchange above the agent's latest note, and the reply field with Reopen under a resolved one. */
 .dc-exchange { color: var(--dc-muted); }
 .dc-exchange-line { overflow-wrap: anywhere; }

@@ -48,7 +48,7 @@ drop the prefix and use \`node .canvas/dc.mjs\` instead. Each prints JSON and ex
 
 - \`${folder}/<slug>/design.json\`: the design's manifest.
 - \`${folder}/<slug>/<artboard>.html\`: one self-contained HTML page per artboard.
-- \`${folder}/<slug>/comments.json\`: the user's comments, written by the canvas. Only mark comments resolved (below).
+- \`${folder}/<slug>/comments.json\`: the user's comments, written by the canvas. Only mark comments resolved (below). Images attached to comments are in \`${folder}/<slug>/.comments/\`; read them, don't change them.
 - \`${folder}/<slug>/${TWEAKS_FILE}\` and \`${TWEAKS_CSS}\`: the tweak values the user set, written by the canvas. Don't edit them.
 - \`${folder}/canvas.design.json\`: opens the canvas in Orca. Leave it as it is.
 - \`${folder}/<slug>/.requests/\`: what the canvas asked you, one file per request.
@@ -122,7 +122,8 @@ Comments arrive as a message listing each comment's number, artboard, the elemen
 mark the comments resolved with \`${CLI} resolve\`, with one line per comment on what you changed
 for it. A comment marked "Area" is on a box the user drew, which may hold several elements or none: it gives the
 box's left, top, width and height in px from the page's top-left, and the element under the box's centre. Change what
-is inside that box. A comment that lists an "Earlier exchange" was reopened by the user after you resolved it: the lines are
+is inside that box. A comment may come with images the person attached (each "Image:" line gives a path from the workspace root): open and look at them, they show what is meant.
+A comment that lists an "Earlier exchange" was reopened by the user after you resolved it: the lines are
 what you said and what they answered, oldest first, so fix what is still wrong rather than starting over. Don't edit comments.json by hand.
 `;
 }

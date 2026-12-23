@@ -8,7 +8,7 @@ import type { TweakValues } from "../shared/tweaks";
 import type { ArtboardView, DesignView } from "../shared/views";
 import type { CanvasApi } from "./canvas";
 import { newDesignPrompt } from "../shared/prompts";
-import { uploadImage } from "../shared/starters";
+import { uploadImage, uploadParts } from "../shared/starters";
 import { t } from "./i18n";
 
 export type Requester = (name: string, input: unknown) => Promise<any>;
@@ -198,9 +198,20 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = {}, 
       return { ...meta, artboards };
     },
     getDesignVersion: async (slug) => (await call("dc.version", { slug })).version,
-    addComment: async (slug, body, anchor: Anchor) => (await call("dc.comment.add", { slug, body, anchor })).comment,
-    updateComment: async (slug, id, patch: { body?: string; status?: CommentStatus }) =>
-      (await call("dc.comment.update", { slug, id, ...patch })).comment,
+    addComment: async (slug, body, anchor: Anchor, images = []) => {
+      // The pictures go first, in parts; the worker checks each and names its file once the comment has an id.
+      const uploads = await Promise.all(images.map((file) => uploadParts(file, (name, input) => call(name, input))));
+      return (await call("dc.comment.add", { slug, body, anchor, ...(uploads.length ? { uploads } : {}) })).comment;
+    },
+    updateComment: async (slug, id, patch: { body?: string; status?: CommentStatus; addImages?: File[]; removeImages?: string[] }) => {
+      const { addImages = [], removeImages = [], ...rest } = patch;
+      const uploads = await Promise.all(addImages.map((file) => uploadParts(file, (name, input) => call(name, input))));
+      return (await call("dc.comment.update", { slug, id, ...rest, ...(uploads.length ? { uploads } : {}), ...(removeImages.length ? { removeImages } : {}) })).comment;
+    },
+    async commentImage(slug, image) {
+      const { text, last } = await readChunks((offset, transfer) => call("dc.comment.image", { slug, image, offset, ...(transfer ? { transfer } : {}) }));
+      return { type: last.type as string, base64: text };
+    },
     reopenComment: async (slug, id, reply) => (await call("dc.comment.reopen", { slug, id, ...(reply ? { reply } : {}) })).comment,
     deleteComment: async (slug, id) => {
       await call("dc.comment.delete", { slug, id });

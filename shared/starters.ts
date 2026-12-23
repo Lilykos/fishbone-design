@@ -65,10 +65,16 @@ export async function bytesToBase64(file: Blob): Promise<string> {
   return btoa(binary);
 }
 
-/** Sends a picked image to the worker in parts (Orca refuses a message over 1 MiB) and returns the stored image's name. */
-export async function uploadImage(file: Blob, send: (name: string, input: Record<string, unknown>) => Promise<any>): Promise<string> {
+/** Sends an image to the worker in parts (Orca refuses a message over 1 MiB) and returns the upload's id, for the request that uses it. */
+export async function uploadParts(file: Blob, send: (name: string, input: Record<string, unknown>) => Promise<any>): Promise<string> {
   const base64 = await bytesToBase64(file);
   const { id } = await send("dc.image.begin", {});
   for (let at = 0; at < base64.length; at += CHUNK) await send("dc.image.part", { id, part: base64.slice(at, at + CHUNK) });
+  return id as string;
+}
+
+/** Sends a picked image to the worker in parts and returns the stored image's name. */
+export async function uploadImage(file: Blob, send: (name: string, input: Record<string, unknown>) => Promise<any>): Promise<string> {
+  const id = await uploadParts(file, send);
   return (await send("dc.image.commit", { id })).image as string;
 }

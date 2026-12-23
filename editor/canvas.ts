@@ -1,5 +1,5 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
-import { type Anchor, type Comment, type CommentStatus, DESIGN_DIR, type DesignKind, isOpen, type MoveStyle, type Rect, type TextTarget, type ThreadEntry } from "../shared/design";
+import { type Anchor, type Comment, COMMENT_IMAGE_LIMIT, COMMENT_IMAGE_TYPES, commentImageProblem, type CommentStatus, DESIGN_DIR, type DesignKind, isOpen, type MoveStyle, type Rect, type TextTarget, type ThreadEntry } from "../shared/design";
 import { applyTweaksPrompt, commentsPrompt, fixDesignPrompt, tweaksPrompt } from "../shared/prompts";
 import { agentKindName } from "../shared/agent-name";
 import type { DefaultAgent } from "../shared/settings";
@@ -87,8 +87,12 @@ export interface CanvasApi {
   cover?(slug: string): Promise<{ text: string; width: number } | null>;
   getDesign(slug: string): Promise<DesignView>;
   getDesignVersion(slug: string): Promise<string>;
-  addComment(slug: string, body: string, anchor: Anchor): Promise<Comment>;
-  updateComment(slug: string, id: string, patch: { body?: string; status?: CommentStatus }): Promise<Comment>;
+  /** `images` are the pictures the person attached; the worker checks and stores them with the comment. */
+  addComment(slug: string, body: string, anchor: Anchor, images?: File[]): Promise<Comment>;
+  /** `addImages` and `removeImages` (file names the comment lists) change its pictures with the rest of the patch. */
+  updateComment(slug: string, id: string, patch: { body?: string; status?: CommentStatus; addImages?: File[]; removeImages?: string[] }): Promise<Comment>;
+  /** One of a comment's pictures, as base64 with its type, for showing as a data: image. Absent where the host cannot. */
+  commentImage?(slug: string, image: string): Promise<{ type: string; base64: string }>;
   /** A resolved comment goes back to not sent; `reply` answers the agent's note. */
   reopenComment(slug: string, id: string, reply?: string): Promise<Comment>;
   deleteComment(slug: string, id: string): Promise<void>;
@@ -127,7 +131,7 @@ export interface CanvasApi {
   /** The design as a zip to share, and the name to save it under. */
   exportDesign(slug: string): Promise<{ fileName: string; base64: string }>;
   /** Unpacks an exported design (a zip, in base64) into this workspace. */
-  importDesign(base64: string): Promise<{ slug: string; title: string; kept: string[] }>;
+  importDesign(base64: string): Promise<{ slug: string; title: string; kept: string[]; droppedImages?: number }>;
   /** Asks the user for a zip to import; null when they cancel. */
   pickZip(): Promise<Blob | null>;
 }
@@ -270,8 +274,16 @@ type Popover =
       crumbs: string[];
       /** Orca: what the person typed, kept while they step between parent and child. */
       draft: string;
+      /** The pictures attached so far, kept the same way. */
+      pics: PicDraft;
     }
-  | { kind: "existing"; id: string; boardId: string; viewport: { x: number; y: number; width: number; height: number }; editing: boolean };
+  | { kind: "existing"; id: string; boardId: string; viewport: { x: number; y: number; width: number; height: number }; editing: boolean; pics?: PicDraft };
+
+/** The pictures of a comment being written or edited: files to add, and the names of the comment's own that the person took off. */
+interface PicDraft {
+  files: File[];
+  removed: string[];
+}
 
 /** One collator for the design menu: building one per sort is slow with hundreds of designs. */
 const COLLATOR = new Intl.Collator(undefined, { sensitivity: "base" });
@@ -1862,6 +1874,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       text.append(note);
     }
     item.append(hit);
+    // Beside the button, not in it: a thumbnail is a button of its own.
+    const pictures = pictureRow(comment, "dc-pics dc-item-pics");
+    if (pictures) item.append(pictures);
     if (comment.status === "resolved") item.append(reopenControls(comment, "dc-reopen-row"));
     // Long bodies are clamped to three lines; the selected comment and "Show more" open them.
     const long = comment.body.length > 160 || comment.body.split("\n").length > 3;
@@ -2181,10 +2196,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   function draftAtRisk(): boolean {
     if (!popover) return false;
     const { state, node } = popover;
-    if (state.kind === "new") return state.draft.trim() !== "";
+    if (state.kind === "new") return state.draft.trim() !== "" || state.pics.files.length > 0;
     if (!state.editing) return false;
     const comment = comments.find((candidate) => candidate.id === state.id);
     const area = node.querySelector("textarea");
+    if (state.pics && (state.pics.files.length > 0 || state.pics.removed.length > 0)) return true;
     return !!comment && !!area && area.value.trim() !== "" && area.value !== comment.body;
   }
 
@@ -2206,10 +2222,131 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     setTimeout(() => node.querySelector("textarea")?.focus(), 0);
   }
 
+  // ---- Pictures on comments ----------------------------------------------------------------
+
+  /** A comment's pictures as data: URLs, read from the worker in chunks, kept for a while so reopening a popover does not read them again. */
+  const imageCache = new Map<string, Promise<string>>();
+  const IMAGE_CACHE_MAX = 24;
+  function commentImageSrc(owner: string, name: string): Promise<string> {
+    const key = `${owner}/${name}`;
+    let found = imageCache.get(key);
+    if (!found) {
+      found = (api.commentImage ? api.commentImage(owner, name) : Promise.reject(new Error("No way to read images"))).then(({ type, base64 }) => `data:${type};base64,${base64}`);
+      found.catch(() => imageCache.delete(key));
+      imageCache.set(key, found);
+      for (const oldest of imageCache.keys()) {
+        if (imageCache.size <= IMAGE_CACHE_MAX) break;
+        imageCache.delete(oldest);
+      }
+    }
+    return found;
+  }
+
+  /** A picked or pasted file as a data: URL, for its thumbnail before anything is sent. */
+  const fileUrls = new WeakMap<File, Promise<string>>();
+  function fileSrc(file: File): Promise<string> {
+    let found = fileUrls.get(file);
+    if (!found) {
+      found = new Promise<string>((resolve, reject) => {
+        const reader = new win!.FileReader();
+        reader.onload = () => (typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Not readable")));
+        reader.onerror = () => reject(new Error("Not readable"));
+        reader.readAsDataURL(file);
+      });
+      fileUrls.set(file, found);
+    }
+    return found;
+  }
+
+  let lightbox: HTMLDivElement | null = null;
+  let releaseLightbox = () => {};
+
+  function closeLightbox(): void {
+    const gone = lightbox;
+    lightbox = null;
+    releaseLightbox();
+    releaseLightbox = () => {};
+    if (!gone) return;
+    gone.classList.add("dc-leaving");
+    gone.toggleAttribute("inert", true);
+    setTimeout(() => gone.remove(), 100);
+  }
+
+  /** A picture shown larger over the canvas: Escape, the close button or a click outside it puts it away. */
+  function openLightbox(src: string, label: string): void {
+    closeLightbox();
+    const veil = el("div", "dc-modal dc-lightbox");
+    veil.dataset.testid = "design-canvas-lightbox";
+    const card = el("div", "dc-lightbox-card");
+    card.setAttribute("role", "dialog");
+    card.setAttribute("aria-modal", "true");
+    card.setAttribute("aria-label", t("imageDialog"));
+    const img = el("img");
+    img.src = src;
+    img.alt = label;
+    const close = button(t("close"), "close", closeLightbox, "dc-btn dc-icon dc-lightbox-close");
+    card.append(img, close);
+    veil.append(card);
+    veil.addEventListener("pointerdown", (event) => {
+      event.stopPropagation();
+      if (event.target === veil) closeLightbox();
+    });
+    veil.addEventListener("wheel", (event) => event.stopPropagation());
+    root.append(veil);
+    lightbox = veil;
+    releaseLightbox = holdModal(veil, card, closeLightbox);
+    close.focus();
+  }
+
+  /** One thumbnail: a button that opens the picture larger. A picture that can't be read says so in place of the thumbnail. */
+  function pictureButton(src: Promise<string>, n: number, total: number): HTMLButtonElement {
+    const open = el("button", "dc-pic-open");
+    open.type = "button";
+    open.setAttribute("aria-label", t("viewImage", { n: String(n) }));
+    const img = el("img");
+    img.alt = "";
+    open.append(img);
+    src.then(
+      (url) => {
+        img.src = url;
+      },
+      () => {
+        open.classList.add("dc-pic-broken");
+        open.innerHTML = icon("image");
+        open.title = t("imageUnavailable");
+        open.setAttribute("aria-label", t("imageUnavailable"));
+        open.disabled = true;
+      },
+    );
+    open.addEventListener("click", (event) => {
+      event.stopPropagation();
+      void src.then((url) => openLightbox(url, t("imageAlt", { n: String(n), total: String(total) })), () => {});
+    });
+    return open;
+  }
+
+  /** The pictures of a saved comment, as thumbnails; null when it has none. */
+  function pictureRow(comment: Comment, className: string): HTMLElement | null {
+    const owner = slug;
+    if (!owner || !comment.images?.length) return null;
+    const row = el("div", className);
+    const total = comment.images.length;
+    comment.images.forEach((name, index) => row.append(pictureButton(commentImageSrc(owner, name), index + 1, total)));
+    return row;
+  }
+
   function submitHint(): string {
     return t(/mac|iphone|ipad/i.test(win?.navigator.platform ?? "") ? "submitHintMac" : "submitHintOther");
   }
-  function composer(initial: string, submitLabel: string, pendingLabel: string, onSubmit: (text: string) => Promise<void>, onCancel: () => void): HTMLElement {
+  function composer(
+    initial: string,
+    submitLabel: string,
+    pendingLabel: string,
+    onSubmit: (text: string) => Promise<void>,
+    onCancel: () => void,
+    /** The pictures: what the person added or took off, and the names the comment already has (a saved comment being edited). */
+    pictures: { draft: PicDraft; saved: readonly string[] },
+  ): HTMLElement {
     const wrap = el("div");
     const area = el("textarea", "dc-textarea");
     area.value = initial;
@@ -2266,8 +2403,92 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         } else onCancel();
       }
     });
-    row.append(hint, cancel, submit);
-    wrap.append(area, row);
+    // ---- Pictures: paste, drop, or the Attach image button; each shows as a thumbnail with a button that takes it off.
+    const { draft } = pictures;
+    const picker = el("input");
+    picker.type = "file";
+    picker.accept = COMMENT_IMAGE_TYPES.join(",");
+    picker.multiple = true;
+    picker.hidden = true;
+    picker.tabIndex = -1;
+    picker.setAttribute("aria-hidden", "true");
+    const strip = el("div", "dc-pics");
+    const problem = el("div", "dc-pic-msg");
+    problem.setAttribute("role", "alert");
+    const attach = button(t("attachImage"), "image", () => picker.click(), "dc-btn dc-icon");
+    const keptNames = () => pictures.saved.filter((name) => !draft.removed.includes(name));
+    function renderPictures(): void {
+      strip.innerHTML = "";
+      const names = keptNames();
+      const total = names.length + draft.files.length;
+      const add = (src: Promise<string>, n: number, drop: () => void) => {
+        const cell = el("div", "dc-pic");
+        const gone = button(t("removeImage", { n: String(n) }), "close", () => {
+          drop();
+          problem.textContent = "";
+          renderPictures();
+          attach.focus();
+        }, "dc-btn dc-icon dc-mini dc-pic-x");
+        cell.append(pictureButton(src, n, total), gone);
+        strip.append(cell);
+      };
+      const owner = slug;
+      names.forEach((name, index) => owner && add(commentImageSrc(owner, name), index + 1, () => draft.removed.push(name)));
+      draft.files.forEach((file, index) => add(fileSrc(file), names.length + index + 1, () => draft.files.splice(draft.files.indexOf(file), 1)));
+      strip.hidden = total === 0;
+      positionPopover();
+    }
+    function take(files: File[]): void {
+      problem.textContent = "";
+      for (const file of files) {
+        if (keptNames().length + draft.files.length >= COMMENT_IMAGE_LIMIT) {
+          problem.textContent = t("commentImageMax");
+          break;
+        }
+        const wrong = commentImageProblem(file);
+        if (wrong) {
+          problem.textContent = t(wrong === "type" ? "commentImageType" : wrong === "size" ? "commentImageSize" : "commentImageEmpty");
+          continue;
+        }
+        draft.files.push(file);
+      }
+      renderPictures();
+    }
+    picker.addEventListener("change", () => {
+      take(Array.from(picker.files ?? []));
+      picker.value = "";
+    });
+    const imageFiles = (transfer: DataTransfer | null) => Array.from(transfer?.files ?? []).filter((file) => file.type.startsWith("image/"));
+    // Pasted words still go to the comment; only a pasted picture is taken.
+    area.addEventListener("paste", (event) => {
+      const files = imageFiles((event as ClipboardEvent).clipboardData);
+      if (files.length === 0) return;
+      event.preventDefault();
+      take(files);
+    });
+    const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
+    wrap.addEventListener("dragover", (event) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      wrap.classList.add("dc-pic-over");
+    });
+    wrap.addEventListener("dragleave", (event) => {
+      if (!event.relatedTarget || !wrap.contains(event.relatedTarget as Node)) wrap.classList.remove("dc-pic-over");
+    });
+    wrap.addEventListener("drop", (event) => {
+      wrap.classList.remove("dc-pic-over");
+      const files = imageFiles(event.dataTransfer);
+      // A zip dropped here is still an import: the page's own drop handler takes it.
+      if (!event.dataTransfer?.files.length || Array.from(event.dataTransfer.files).some((file) => /\.zip$/i.test(file.name))) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (files.length === 0) problem.textContent = t("commentImageType");
+      else take(files);
+    });
+    renderPictures();
+    row.append(hint, attach, cancel, submit);
+    wrap.append(area, strip, problem, row, picker);
     setTimeout(() => area.focus(), 0);
     return wrap;
   }
@@ -2301,7 +2522,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       const box = composer(state.draft, t("addComment"), t("adding"), async (text) => {
           const owner = slug;
           if (!owner) return;
-          const comment = await api.addComment(owner, text, { artboardId: state.boardId, ...state.picked });
+          const comment = await api.addComment(owner, text, { artboardId: state.boardId, ...state.picked }, state.pics.files);
           if (slug !== owner) return;
           comments = [...comments, comment];
           closePopover();
@@ -2317,7 +2538,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
             }
           }
           else if (sideTab !== "comments") setSide("comments");
-        }, closePopover);
+        }, closePopover, { draft: state.pics, saved: [] });
       const area = box.querySelector("textarea");
       area?.addEventListener("input", () => {
         state.draft = area.value;
@@ -2341,26 +2562,33 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       sub.title = sub.textContent ?? "";
       node.append(head, sub);
       if (state.editing) {
+        const pics = (state.pics ??= { files: [], removed: [] });
         node.append(
           composer(comment.body, t("save"), t("saving"), async (text) => {
             const owner = slug;
             if (!owner) return;
             // An edited comment the agent already saw goes out again with the next batch.
             const patch = comment.status === "sent" ? { body: text, status: "pending" as const } : { body: text };
-            const updated = await api.updateComment(owner, comment.id, patch);
+            const updated = await api.updateComment(owner, comment.id, { ...patch, ...(pics.files.length ? { addImages: pics.files } : {}), ...(pics.removed.length ? { removeImages: pics.removed } : {}) });
             if (slug !== owner) return;
+            // A name that was taken off may be given to a new picture later: the old one must not show in its place.
+            for (const name of pics.removed) imageCache.delete(`${owner}/${name}`);
             comments = comments.map((candidate) => (candidate.id === updated.id ? updated : candidate));
             state.editing = false;
+            state.pics = undefined;
             refreshComments();
           }, () => {
             state.editing = false;
+            state.pics = undefined;
             renderPopover();
-          }),
+          }, { draft: pics, saved: comment.images ?? [] }),
         );
       } else {
         const bodyNode = el("div", "dc-popover-body", comment.body);
         bodyNode.tabIndex = 0;
         node.append(bodyNode);
+        const pictures = pictureRow(comment, "dc-pics");
+        if (pictures) node.append(pictures);
         if (comment.thread?.length) {
           const earlier = el("div", "dc-resolution dc-exchange");
           for (const entry of comment.thread) earlier.append(el("div", `dc-exchange-line dc-by-${entry.by}`, exchangeLine(entry)));
@@ -4238,8 +4466,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (!file) return;
     importing = true;
     try {
-      const { slug: imported, title, kept } = await api.importDesign(await fileToBase64(file));
-      toast(kept.length ? t("designImportedKept", { title, files: kept.join(", ") }) : t("designImported", { title }));
+      const { slug: imported, title, kept, droppedImages = 0 } = await api.importDesign(await fileToBase64(file));
+      const note = droppedImages ? t(droppedImages === 1 ? "importedImages_one" : "importedImages_other", { count: String(droppedImages) }) : "";
+      toast((kept.length ? t("designImportedKept", { title, files: kept.join(", ") }) : t("designImported", { title })) + note);
       await loadList();
       hideEmpty();
       await selectDesign(imported);
@@ -4781,7 +5010,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
             current.crumbs = message.crumbs ?? [];
             renderPopover();
           } else {
-            openPopover({ kind: "new", boardId: board.view.id, picked: message.picked, viewport: message.viewport, crumbs: message.crumbs ?? [], draft: popover?.state.kind === "new" ? popover.state.draft : "" });
+            openPopover({ kind: "new", boardId: board.view.id, picked: message.picked, viewport: message.viewport, crumbs: message.crumbs ?? [], draft: popover?.state.kind === "new" ? popover.state.draft : "", pics: popover?.state.kind === "new" ? popover.state.pics : { files: [], removed: [] } });
           }
         }
         break;
@@ -5247,6 +5476,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     },
     destroy() {
       destroyed = true;
+      closeLightbox();
       if (focusTimer) clearTimeout(focusTimer);
       focusTimer = null;
       flushMoves();

@@ -44,6 +44,8 @@ export interface ImportResult {
   slug: string;
   title: string;
   kept: string[];
+  /** How many comment images the zip held that were not images of an allowed type or size, and were left out. */
+  droppedImages?: number;
 }
 
 export type LaunchChoice = { agent?: string; nativePicker?: boolean };
@@ -63,11 +65,17 @@ declare module "orca" {
       input: DesignInput & { artboardId: string; offset: number; transfer?: string };
       output: ChunkOut & { version: string; source: string; error: string | null };
     };
-    "dc.comment.add": { input: DesignInput & { body: string; anchor: Anchor }; output: { comment: Comment } };
+    /**
+     * `uploads` are images sent in parts first (dc.image.begin and dc.image.part, answering an upload id); the worker checks each,
+     * names the file under .comments/ and lists it on the comment. `removeImages` are file names the comment has.
+     */
+    "dc.comment.add": { input: DesignInput & { body: string; anchor: Anchor; uploads?: string[] }; output: { comment: Comment } };
     "dc.comment.update": {
-      input: DesignInput & { id: string; body?: string; status?: CommentStatus };
+      input: DesignInput & { id: string; body?: string; status?: CommentStatus; uploads?: string[]; removeImages?: string[] };
       output: { comment: Comment };
     };
+    /** One of a comment's images in pieces of base64, with its type, to show as a blob: or data: image. */
+    "dc.comment.image": { input: DesignInput & { image: string; offset: number; transfer?: string }; output: ChunkOut & { type: string } };
     /** A resolved comment goes back to not sent, with an optional reply to the agent's note. */
     "dc.comment.reopen": { input: DesignInput & { id: string; reply?: string }; output: { comment: Comment } };
     "dc.comment.delete": { input: DesignInput & { id: string }; output: Record<string, never> };

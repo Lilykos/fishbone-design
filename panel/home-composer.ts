@@ -341,7 +341,9 @@ export function createComposer(deps: ComposerDeps): Composer {
       for (let at = 0; at < base64.length; at += CHUNK) await deps.request("dc.import.part", { ws, id, part: base64.slice(at, at + CHUNK) });
       const result = await deps.request("dc.import.commit", { ws, id }, { timeoutMs: 120000 });
       await deps.request("dc.open", { ws, slug: result.slug });
-      say(result.kept?.length ? t("designImportedKept", { title: result.title, files: result.kept.join(", ") }) : t("designImported", { title: result.title }));
+      const dropped = result.droppedImages ?? 0;
+      const note = dropped ? t(dropped === 1 ? "importedImages_one" : "importedImages_other", { count: String(dropped) }) : "";
+      say((result.kept?.length ? t("designImportedKept", { title: result.title, files: result.kept.join(", ") }) : t("designImported", { title: result.title })) + note);
       await deps.imported();
     } catch (error) {
       message.textContent = describeFailure(error);
