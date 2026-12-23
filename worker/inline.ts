@@ -170,6 +170,8 @@ export async function inlineHtml(
   allowedRoot: string,
   options: {
     collect?: boolean;
+    /** Narrows `allowedRoot` further: a file it refuses is left as the page names it, unread. */
+    allow?: (file: string) => boolean;
     /** Files whose contents are given: a reference that resolves to one of these paths (not followed through links) reads these bytes, as a snapshot's page uses its own tweaks.css. */
     overrides?: ReadonlyMap<string, Buffer>;
   } = {},
@@ -205,6 +207,7 @@ export async function inlineHtml(
         return null;
       }
     }
+    if (options.allow && !options.allow(file)) return null;
     files.add(file);
     if (collect && (!needBytes || expanded.has(file))) return null;
     if (collect) expanded.add(file);

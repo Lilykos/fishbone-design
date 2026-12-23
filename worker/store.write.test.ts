@@ -2,7 +2,7 @@ import { assert, test } from 'orca/testing'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { makeBareRoot, makeRoot } from '../tests/helpers.ts'
-import { addComment, ConflictError, deleteComment, reopenComment, resolveComments, markSent, editText, initCanvas, moveElement, readComments, rememberDesignAgent, trashDesign, viewArtboard } from './store.ts'
+import { addComment, ConflictError, deleteComment, reopenComment, resolveComments, markSent, editText, initCanvas, moveElement, readComments, resizeArtboard, rememberDesignAgent, trashDesign, viewArtboard } from './store.ts'
 import { CLI_ASSET } from './cli-asset.ts'
 import { splitDeclarations } from './html-patch.ts'
 
@@ -195,4 +195,40 @@ test('T07: a comments.json from 1.0.0 (no thread) is read, and a resolved commen
   const reopened = await reopenComment(root, 'minimal', added.id, undefined, 3)
   assert.equal(reopened.status, 'pending')
   assert.equal('thread' in reopened, false)
+})
+
+const manifestPath = (root: string) => path.join(root, 'fishbone-design/minimal/design.json')
+
+test('resizeArtboard writes only the artboard\'s width and leaves the rest of design.json as it was', async () => {
+  const root = makeRoot(['minimal'])
+  // Written as the plugin writes it, so everything but the width can be compared as text.
+  const first = JSON.parse(readFileSync(manifestPath(root), 'utf8'))
+  writeFileSync(manifestPath(root), `${JSON.stringify(first, null, 2)}\n`)
+  const before = readFileSync(manifestPath(root), 'utf8')
+  const was = first.artboards[0].width
+  await resizeArtboard(root, 'minimal', first.artboards[0].id, 834)
+  const after = readFileSync(manifestPath(root), 'utf8')
+  assert.equal(after, before.replace(`"width": ${was}`, '"width": 834'))
+  assert.notEqual(after, before)
+})
+
+test('resizeArtboard refuses an unknown artboard and a width outside 160 to 4096, and writes nothing', async () => {
+  const root = makeRoot(['minimal'])
+  const before = readFileSync(manifestPath(root), 'utf8')
+  const id = JSON.parse(before).artboards[0].id
+  await assert.rejects(resizeArtboard(root, 'minimal', 'nope', 400), /No artboard nope/)
+  for (const width of [159, 4097, 0, -5, 400.5, Number.NaN]) await assert.rejects(resizeArtboard(root, 'minimal', id, width), /160 to 4096/)
+  assert.equal(readFileSync(manifestPath(root), 'utf8'), before)
+  await resizeArtboard(root, 'minimal', id, 160)
+  await resizeArtboard(root, 'minimal', id, 4096)
+  assert.equal(JSON.parse(readFileSync(manifestPath(root), 'utf8')).artboards[0].width, 4096)
+})
+
+test('resizeArtboard keeps a pinned position, a fixed height and the group', async () => {
+  const root = makeRoot(['minimal'])
+  const manifest = JSON.parse(readFileSync(manifestPath(root), 'utf8'))
+  manifest.artboards[0] = { ...manifest.artboards[0], height: 700, x: 40, y: 50, group: 'Flow' }
+  writeFileSync(manifestPath(root), JSON.stringify(manifest))
+  await resizeArtboard(root, 'minimal', manifest.artboards[0].id, 500)
+  assert.deepEqual(JSON.parse(readFileSync(manifestPath(root), 'utf8')).artboards[0], { ...manifest.artboards[0], width: 500 })
 })

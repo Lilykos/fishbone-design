@@ -248,7 +248,9 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
   background: var(--dc-bg); color: var(--dc-fg); box-shadow: inset 0 0 0 1px var(--dc-border); }
 .dc-changed::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--dc-warning-ink); flex: none; }
 .dc-board-name { font: inherit; font-weight: 500; color: var(--dc-fg); background: none; border: 0; padding: 0; margin: 0; cursor: inherit; border-radius: 3px; }
-.dc-board-name:focus-visible, .dc-board-reload:focus-visible { outline: 2px solid Highlight; outline-offset: 1px; }
+.dc-board-name:focus-visible, .dc-board-reload:focus-visible, .dc-board-size:focus-visible { outline: 2px solid Highlight; outline-offset: 1px; }
+.dc-board-size { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; border-radius: 3px; }
+.dc-board-size:hover, .dc-board-size[aria-expanded="true"] { color: var(--dc-fg); text-decoration: underline; text-underline-offset: 2px; }
 .dc-root[data-mode="move"] .dc-board-label::before { content: ""; flex: none; align-self: center; width: 6px; height: 9px; opacity: .6;
   background: radial-gradient(circle, currentColor 0.9px, transparent 1.2px) 0 0 / 3px 3px; }
 .dc-board-status { display: inline-flex; align-items: center; gap: 6px; color: var(--dc-warning-ink); }
@@ -270,6 +272,19 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-root[data-mode="move"] .dc-board-label { cursor: move; }
 .dc-root[data-mode="hand"] .dc-board-label { cursor: grab; }
 /* The focus ring fades in and out: canvas.ts drops .dc-focus 300 ms before the outline is gone. */
+/* The width handle: a strip over the right edge that keeps its size on screen at any zoom, with a grip that shows on hover and focus. */
+.dc-board-resize { position: absolute; top: 0; bottom: 0; right: calc(-8px / var(--dc-zoom, 1)); width: calc(16px / var(--dc-zoom, 1)); z-index: 2;
+  cursor: ew-resize; touch-action: none; display: grid; place-items: center; outline: none; }
+.dc-board-resize[hidden] { display: none; }
+.dc-board-resize::before { content: ""; width: calc(6px / var(--dc-zoom, 1)); height: min(calc(48px / var(--dc-zoom, 1)), 40%); border-radius: 999px;
+  background: var(--dc-accent); box-shadow: 0 0 0 calc(1.5px / var(--dc-zoom, 1)) var(--dc-bg); opacity: 0; transition: opacity 120ms ease; }
+.dc-board:hover .dc-board-resize::before, .dc-board-resize:focus-visible::before, .dc-board.dc-resizing .dc-board-resize::before { opacity: 1; }
+.dc-board-resize:focus-visible::after { content: ""; position: absolute; inset: 0 calc(5px / var(--dc-zoom, 1)); border-radius: 2px; outline: 2px solid Highlight; outline-offset: calc(2px / var(--dc-zoom, 1)); }
+.dc-board-readout { position: absolute; top: 0; left: calc(100% + 12px / var(--dc-zoom, 1)); transform-origin: 0 0; transform: scale(calc(1 / var(--dc-zoom, 1))); z-index: 2;
+  padding: 2px 8px; border-radius: 6px; font-size: 12px; line-height: 18px; font-weight: 600; white-space: nowrap; pointer-events: none;
+  background: var(--dc-surface); color: var(--dc-fg); box-shadow: inset 0 0 0 1px var(--dc-border), 0 2px 8px rgba(0,0,0,.18); }
+.dc-board-readout[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) { .dc-board-resize::before { transition: none; } }
 .dc-board-frame { outline: 2px solid transparent; outline-offset: 2px; transition: outline-color 300ms ease; }
 .dc-board.dc-focus .dc-board-frame { outline-color: var(--dc-accent); }
 /* The look at the pages before a round: boards that differ from now keep a warm ring and say so; nothing else on them is live. */
@@ -357,6 +372,29 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-popover-head > .dc-mini { flex: none; margin: -4px 0; }
 .dc-popover-head > .dc-mini:first-of-type { margin-left: auto; }
 .dc-popover-body { white-space: pre-wrap; margin: 4px 0 8px; }
+/* Pictures on a comment: thumbnails in the composer, the popover and the thread; a click shows one larger. */
+.dc-pics { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
+.dc-popover > .dc-pics:not(:last-child) { margin-bottom: 8px; }
+.dc-pic { position: relative; }
+.dc-pic-open { width: 56px; height: 56px; padding: 0; border: 0; border-radius: 6px; overflow: hidden; background: color-mix(in srgb, var(--dc-fg) 6%, var(--dc-bg));
+  box-shadow: inset 0 0 0 1px var(--dc-border); cursor: zoom-in; display: grid; place-items: center; color: var(--dc-muted); }
+.dc-pic-open img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dc-pic-open svg { width: 18px; height: 18px; }
+.dc-pic-open.dc-pic-broken { cursor: default; }
+.dc-pic-open:focus-visible { outline: 2px solid Highlight; outline-offset: 1px; }
+.dc-pic-x.dc-btn.dc-icon.dc-mini { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 50%; background: var(--dc-opaque); color: var(--dc-fg);
+  box-shadow: 0 0 0 1px var(--dc-border), 0 1px 3px rgba(0,0,0,.25); }
+.dc-pic-x svg { width: 11px; height: 11px; }
+.dc-pic-x[data-tip]::after { display: none; }
+.dc-pic-msg { margin-top: 6px; color: var(--dc-danger); font-size: 12px; line-height: 16px; }
+.dc-pic-msg:empty { display: none; }
+.dc-pic-over .dc-textarea { box-shadow: inset 0 0 0 1px var(--dc-ring), 0 0 0 2px color-mix(in srgb, var(--dc-ring) 35%, transparent); }
+.dc-item > .dc-item-pics { margin: 0; padding: 0 10px 8px 28px; }
+.dc-item-pics .dc-pic-open { width: 40px; height: 40px; }
+.dc-lightbox { display: flex; align-items: center; justify-content: center; }
+.dc-lightbox-card { position: relative; max-width: 100%; max-height: 100%; display: flex; min-height: 0; }
+.dc-lightbox-card img { display: block; max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; object-fit: contain; border-radius: 6px; background: var(--dc-opaque); box-shadow: var(--dc-floating); }
+.dc-lightbox-close.dc-btn.dc-icon { position: absolute; top: 8px; right: 8px; background: var(--dc-opaque); color: var(--dc-fg); box-shadow: var(--dc-floating); }
 /* A reopened comment: the earlier exchange above the agent's latest note, and the reply field with Reopen under a resolved one. */
 .dc-exchange { color: var(--dc-muted); }
 .dc-exchange-line { overflow-wrap: anywhere; }

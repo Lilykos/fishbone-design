@@ -8,7 +8,7 @@ import { sendIntentSlug } from "./handoff";
 import { newDesignTarget, openSendSheet, RESUME, sheetModel } from "./send-sheet";
 import { pinColor, readSettings } from "../shared/settings";
 import { type AgentStatus, mountCanvas } from "./canvas";
-import { pickZip, saveZip } from "./files";
+import { pickZip, saveFile } from "./files";
 import { paintSkeleton } from "./skeleton";
 import { t } from "./i18n";
 import type { ThemeColors } from "./styles";
@@ -172,7 +172,7 @@ async function boot(): Promise<void> {
       return confirmed && noSnapshot ? "no-snapshot" : confirmed;
     },
     // A Save As the person cancels throws cancelled(): no "Exported", and no error either.
-    saveFile: (fileName, bytes) => saveZip(orca.files, fileName, bytes),
+    saveFile: (fileName, bytes, mimeType) => saveFile(orca.files, fileName, bytes, mimeType ?? "application/zip"),
     pickZip,
   });
 

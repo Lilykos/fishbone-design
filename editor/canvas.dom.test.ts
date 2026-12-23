@@ -1285,8 +1285,8 @@ test('the Send menu closes on Escape and the More menu offers the design actions
   press(c, c.$('.dc-popup')!, 'Escape')
   assert.equal(c.$('.dc-popup'), null)
   click(c.byName('More'))
-  assert.deepEqual(c.$$('.dc-popup .dc-menu-pick').map((b) => b.textContent!.trim()), ['Rename', 'Export', 'Import design…', 'New design', 'Layout guides (Shift+G)', 'Delete'])
-  click(c.$$('.dc-popup .dc-menu-pick')[4]!)
+  assert.deepEqual(c.$$('.dc-popup .dc-menu-pick').map((b) => b.textContent!.trim()), ['Rename', 'Export', 'Export as HTML', 'Import design…', 'New design', 'Layout guides (Shift+G)', 'Delete'])
+  click(c.$$('.dc-popup .dc-menu-pick')[5]!)
   assert.equal(c.byName('Layout guides (Shift+G)').getAttribute('aria-pressed'), 'true')
 })
 

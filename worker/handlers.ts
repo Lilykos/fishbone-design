@@ -20,9 +20,10 @@ import { registerHome } from "./home";
 import { createInbox } from "./inbox";
 import { BoundedCache, Transfers, UploadBuffer } from "./chunks";
 import { newDesignPrompt } from "../shared/prompts";
-import { designKindSchema } from "../shared/design";
+import { COMMENT_IMAGE_LIMIT, COMMENT_IMAGE_MAX_BYTES, commentImageSchema, designKindSchema } from "../shared/design";
 import { checkUrl, URL_MAX } from "../shared/starters";
-import { claimImage, createImageUploads, discardImage, ImageError, isImageName, requireImage, storeImage } from "./images";
+import { claimImage, createImageUploads, discardImage, isImageName, requireImage, storeImage } from "./images";
+import { checkImage, ImageProblem } from "./sniff";
 import { assertInsideDesign, designDir, PathError } from "./paths";
 import { listSnapshots, restoreSnapshot, SnapshotError, snapshotPage, snapshotView } from "./snapshots";
 import { migrateOnOpen } from "./migrate";
@@ -54,7 +55,7 @@ function coded(code: string, message: string): Error {
 
 function translate(error: unknown): unknown {
   if (error instanceof store.ConflictError) return coded("conflict", error.message);
-  if (error instanceof PathError || error instanceof ImageError || error instanceof SnapshotError) return coded("invalid_params", error.message);
+  if (error instanceof PathError || error instanceof ImageProblem || error instanceof SnapshotError) return coded("invalid_params", error.message);
   if (error instanceof HostCodeError) return coded(error.code, error.message);
   if (error instanceof z.ZodError) return coded("invalid_params", error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; "));
   return error;
@@ -109,6 +110,10 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
   const exports = new Transfers<{ fileName: string }>({ ttlMs: CACHE_TTL_MS, maxSize: EXPORT_TRANSFER_CHARS, now: deps.now }, { fileName: "" });
   const uploads = new UploadBuffer();
   const imageUploads = createImageUploads();
+  const commentImages = new Transfers<{ type: string }>({ ttlMs: CACHE_TTL_MS, maxSize: EXPORT_TRANSFER_CHARS, now: deps.now }, { type: "" });
+  /** Images sent in parts, each taken once and checked on its bytes: the type and the size are the worker's finding, not the frame's. */
+  const takeImages = (ids: readonly string[] | undefined) => (ids ?? []).map((id) => checkImage(imageUploads.take(id), COMMENT_IMAGE_MAX_BYTES));
+  const uploadIds = z.array(z.string().max(64)).max(COMMENT_IMAGE_LIMIT).optional();
   const unwatch = new Map<string, () => void>();
   // A removed workspace's panel watch is stopped and forgotten, so no watcher is kept for a workspace that is gone.
   const removed = orca.events.on("workspace.removed", (event) => {
@@ -232,15 +237,25 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
     return { restored: artboards.length, before };
   });
 
-  handle("dc.comment.add", design.extend({ body: z.string().trim().min(1).max(4000), anchor: anchorSchema }), async ({ slug, body, anchor }, root) => ({
-    comment: await store.addComment(root, slug, body, anchor, deps.now()),
-  }));
+  handle(
+    "dc.comment.add",
+    design.extend({ body: z.string().trim().min(1).max(4000), anchor: anchorSchema, uploads: uploadIds }),
+    async ({ slug, body, anchor, uploads: ids }, root) => ({
+      comment: await store.addComment(root, slug, body, anchor, deps.now(), takeImages(ids)),
+    }),
+  );
 
   handle(
     "dc.comment.update",
-    design.extend({ id: z.string(), body: z.string().trim().min(1).max(4000).optional(), status: commentStatusSchema.optional() }),
-    async ({ ws: workspaceId, slug, id, body, status }, root) => {
-      const comment = await store.editComment(root, slug, id, { body, status }, deps.now());
+    design.extend({
+      id: z.string(),
+      body: z.string().trim().min(1).max(4000).optional(),
+      status: commentStatusSchema.optional(),
+      uploads: uploadIds,
+      removeImages: z.array(commentImageSchema).max(COMMENT_IMAGE_LIMIT).optional(),
+    }),
+    async ({ ws: workspaceId, slug, id, body, status, uploads: ids, removeImages }, root) => {
+      const comment = await store.editComment(root, slug, id, { body, status, addImages: takeImages(ids), removeImages }, deps.now());
       // A comment the person resolves themselves isn't one the agent resolved.
       if (status === "resolved") await inbox.ownResolved(workspaceId, slug, id).catch(() => {});
       return { comment };
@@ -251,6 +266,13 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
     "dc.comment.reopen",
     design.extend({ id: z.string(), reply: z.string().trim().max(1000).optional() }),
     async ({ slug, id, reply }, root) => ({ comment: await store.reopenComment(root, slug, id, reply || undefined, deps.now()) }),
+  );
+
+  handle("dc.comment.image", design.extend({ image: commentImageSchema, offset, transfer }), async ({ slug, image, offset: at, transfer: id }, root) =>
+    commentImages.piece(id, at, async () => {
+      const { bytes, type } = await store.readCommentImage(root, slug, image);
+      return { text: bytes.toString("base64"), meta: { type } };
+    }),
   );
 
   handle("dc.comment.delete", design.extend({ id: z.string() }), async ({ slug, id }, root) => {
@@ -293,6 +315,16 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
     },
   );
 
+  handle(
+    "dc.resizeArtboard",
+    design.extend({ artboardId: slugSchema, width: z.number().int().min(160).max(4096) }),
+    async ({ ws: workspaceId, slug, artboardId, width }, root) => {
+      await store.resizeArtboard(root, slug, artboardId, width);
+      await inbox.ownWrite(workspaceId, root, slug, "design.json").catch(() => {});
+      return {};
+    },
+  );
+
   handle("dc.saveTweaks", design.extend({ values: z.record(z.string(), tweakValueSchema) }), async ({ ws: workspaceId, slug, values }, root) => {
     const saved = await store.saveTweaks(root, slug, values);
     await inbox.ownWrite(workspaceId, root, slug, "tweaks").catch(() => {});
@@ -311,6 +343,13 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
     exports.piece(id, at, async () => {
       const { fileName, zip } = await store.exportDesign(root, slug);
       return { text: zip.toString("base64"), meta: { fileName } };
+    }),
+  );
+
+  handle("dc.exportHtml", design.extend({ offset, transfer }), async ({ slug, offset: at, transfer: id }, root) =>
+    exports.piece(id, at, async () => {
+      const { fileName, html } = await store.exportDesignHtml(root, slug);
+      return { text: html, meta: { fileName } };
     }),
   );
 

@@ -144,6 +144,9 @@ export function makeComment(n: number, status: Comment['status'], body: string, 
   }
 }
 
+/** A 1 × 1 PNG, what the fake worker answers for any comment image. */
+export const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+
 export interface FakeState {
   slug: string
   title: string
@@ -245,18 +248,26 @@ export function makeFake(overrides: Partial<FakeState> = {}): Fake {
     listDesigns: async () => (await record('listDesigns'), { initialized: true, designs: summaries(), version: `l${state.version}` }),
     getDesign: async (slug) => (await record('getDesign', slug), view()),
     getDesignVersion: async (slug) => (await record('getDesignVersion', slug), `d${state.version}`),
-    addComment: async (slug, body, anchor) => {
-      await record('addComment', slug, body, anchor)
-      const comment: Comment = { ...makeComment(state.comments.length + 1, 'pending', body), id: `c-new${state.comments.length + 1}`, anchor }
+    addComment: async (slug, body, anchor, images = []) => {
+      await record('addComment', slug, body, anchor, images)
+      const id = `c-new${state.comments.length + 1}`
+      const comment: Comment = { ...makeComment(state.comments.length + 1, 'pending', body), id, anchor, ...(images.length ? { images: images.map((_, index) => `${id}-${index + 1}.png`) } : {}) }
       state.comments = [...state.comments, comment]
       return comment
     },
     updateComment: async (slug, id, patch) => {
       await record('updateComment', slug, id, patch)
       const found = state.comments.find((c) => c.id === id)!
-      const next = { ...found, ...patch }
+      const { addImages = [], removeImages = [], ...rest } = patch
+      const images = [...(found.images ?? []).filter((name) => !removeImages.includes(name)), ...addImages.map((_, index) => `${id}-${9 - index}.png`)]
+      const next = { ...found, ...rest, ...(images.length ? { images } : {}) }
+      if (!images.length) delete next.images
       state.comments = state.comments.map((c) => (c.id === id ? next : c))
       return next
+    },
+    commentImage: async (slug, image) => {
+      await record('commentImage', slug, image)
+      return { type: 'image/png', base64: PIXEL }
     },
     reopenComment: async (slug, id, reply) => {
       await record('reopenComment', slug, id, reply)
@@ -301,6 +312,10 @@ export function makeFake(overrides: Partial<FakeState> = {}): Fake {
       return { values, versions: {} }
     },
     moveArtboard: async (...args) => record('moveArtboard', ...args),
+    resizeArtboard: async (slug, artboardId, width) => {
+      await record('resizeArtboard', slug, artboardId, width)
+      state.artboards = state.artboards.map((a) => (a.id === artboardId ? { ...a, width } : a))
+    },
     sendToAgent: async ({ text, kind, summary, terminalId, slug }, onConfirm) => (onConfirm?.(), record('sendToAgent', text, kind, summary, terminalId, slug)),
     sendAgents: async () => ({
       rows: [
@@ -316,6 +331,8 @@ export function makeFake(overrides: Partial<FakeState> = {}): Fake {
     renameDesign: async (...args) => record('renameDesign', ...args),
     deleteDesign: async (slug) => (await record('deleteDesign', slug), '.trash/x'),
     exportDesign: never('exportDesign') as CanvasApi['exportDesign'],
+    exportDesignHtml: async (slug) => (await record('exportDesignHtml', slug), { fileName: `${state.title}.html`, html: '<!DOCTYPE html><title>x</title>' }),
+    saveFile: async (fileName, bytes, mimeType) => void (await record('saveFile', fileName, bytes, mimeType)),
     importDesign: never('importDesign') as CanvasApi['importDesign'],
     pickZip: async () => (await record('pickZip'), null),
   }

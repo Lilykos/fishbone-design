@@ -44,6 +44,29 @@ const areaBox = { x: 360, y: 150, width: 320, height: 180 };
 const areaComment = { ...makeComment(3, "pending", "This corner feels too busy: fewer things competing with the heading.", "pricing"), id: "c-ar3", anchor: { ...anchor("pricing", "Choose your ritual"), region: areaBox } };
 // "reopen": a resolved comment with an earlier exchange, to see the reply field and Reopen.
 const reopenable = { ...makeComment(4, "resolved", "Make the cards the same height.", "pricing"), id: "c-re4", anchor: anchor("pricing", "Choose your ritual"), sentAt: at(20), resolvedAt: at(15), resolution: "Cards now share one height; the long one wraps at 4 lines.", thread: [{ by: "agent" as const, text: "Set the cards to 320px high.", at: at(60) }, { by: "you" as const, text: "Too tall on mobile, make it fit the text.", at: at(40) }] };
+// "pics": comments with attached images (the unsent one has two, the resolved one has one), drawn here instead of read from the worker.
+const pics = scene.includes("pics");
+if (pics) {
+  Object.assign(unsent, { images: ["c-9a4-1.png", "c-9a4-2.png"] });
+  Object.assign(inflight, { images: ["c-9a4-1.png", "c-9a4-2.png"] });
+  Object.assign(sent, { images: ["c-4b7-1.png"] });
+}
+/** A small picture to stand in for an image: a bar and two blocks in colours chosen by `seed`. */
+function sketch(seed: number, width = 320, height = 200): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const paint = canvas.getContext("2d")!;
+  const hues = [["#e8eef7", "#3b6fd4", "#c9d3e6"], ["#f7efe4", "#c4622d", "#e6d3bd"], ["#e9f3ec", "#2f7d4f", "#c7dfce"]][seed % 3]!;
+  paint.fillStyle = hues[0]!;
+  paint.fillRect(0, 0, width, height);
+  paint.fillStyle = hues[1]!;
+  paint.fillRect(width * 0.08, height * 0.1, width * 0.84, height * 0.16);
+  paint.fillStyle = hues[2]!;
+  paint.fillRect(width * 0.08, height * 0.4, width * 0.4, height * 0.5);
+  paint.fillRect(width * 0.52, height * 0.4, width * 0.4, height * 0.5);
+  return canvas;
+}
 const revising = scene.includes("revising");
 // "snaprounds": History offers See before and Restore on round 1; "seebefore" opens the read-only look at the pages before it
 // (the pricing page was different then and the mobile page is gone), "restoreask" asks the Restore question in the round and
@@ -101,6 +124,7 @@ fake.api.homeDesigns = async () => ({
 });
 const covers: Record<string, [string, number]> = { "quiet-leaf": [desktop, 1280], savor: [pricing, 1280], emails: [tablet, 768] };
 fake.api.cover = async (slug) => ({ text: covers[slug]![0], width: covers[slug]![1] });
+fake.api.commentImage = async (_slug, image) => ({ type: "image/png", base64: sketch(image.length + Number(image.at(-5))).toDataURL("image/png").split(",")[1]! });
 fake.api.sendAgents = async () => ({
   rows: [
     { terminalId: "t0330", title: "Claude", agent: "claude", state: "waiting", sessionId: "s1" },
@@ -179,6 +203,16 @@ const byLabel = (label: string) => [...document.querySelectorAll("button")].find
     else if (step === "seebefore") click("[data-snapshot]");
     else if (step === "restoreask") byLabel("Restore the pages from before round 1")?.click();
     else if (step === "lookrestoreask") byLabel("Restore these pages")?.click();
+    // T08: the size menu of the Mobile artboard; the width handle focused; the home artboard's edge held and dragged to near Tablet.
+    else if (step === "sizemenu") (document.querySelector('[data-board="mobile"] .dc-board-resize') as HTMLElement).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    else if (step === "focushandle") (document.querySelector('[data-board="home"] .dc-board-resize') as HTMLElement | null)?.focus();
+    else if (step === "dragwidth") {
+      const handle = document.querySelector('[data-board="home"] .dc-board-resize') as HTMLElement;
+      handle.focus();
+      // Three Right keys: 830 px, which the drag would have snapped to Tablet.
+      for (let i = 0; i < 3; i++) handle.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      document.querySelector('[data-board="home"]')?.classList.add("dc-resizing");
+    } else if (step === "wait") await wait(600);
     else if (step === "fit") (document.querySelector(".dc-btn.dc-icon:not(.dc-head-zoom)[aria-label^='Fit'], .dc-btn.dc-icon:not(.dc-head-zoom)[data-tip^='Fit']") as HTMLElement | null)?.click();
     else if (step === "focussend") (document.querySelector('[data-testid="design-canvas-send"]') as HTMLElement | null)?.focus();
     else if (step === "escape") document.querySelector(".dc-sheet")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -190,7 +224,29 @@ const byLabel = (label: string) => [...document.querySelectorAll("button")].find
       // The canvas takes a message only with the token it gave this load of the page, which the page's document carries.
       const token = /var TOKEN = "([A-Za-z0-9]*)";/.exec(frame?.srcdoc ?? "")?.[1] ?? "";
       window.dispatchEvent(new MessageEvent("message", { data: { mark: "design-canvas/1", type: "pick", token, picked, viewport: picked.rect, crumbs: ["body", "h1"] }, source: frame?.contentWindow }));
-    } else if (step === "reopenpin") {
+    } else if (step === "attach") {
+      // Three pictures picked into the open new-comment popover.
+      const made = await Promise.all([0, 1, 2].map(async (n) => new File([await new Promise<Blob>((done) => sketch(n).toBlob((blob) => done(blob!), "image/png"))], `reference-${n + 1}.png`, { type: "image/png" })));
+      const transfer = new DataTransfer();
+      for (const file of made) transfer.items.add(file);
+      const picker = document.querySelector<HTMLInputElement>('[data-testid="design-canvas-popover"] input[type="file"]')!;
+      picker.files = transfer.files;
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+      const words = document.querySelector<HTMLTextAreaElement>('[data-testid="design-canvas-popover"] textarea')!;
+      words.value = "Make the plan cards look like these references.";
+      words.dispatchEvent(new Event("input", { bubbles: true }));
+    } else if (step === "attachbad") {
+      const picker = document.querySelector<HTMLInputElement>('[data-testid="design-canvas-popover"] input[type="file"]')!;
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([new Uint8Array(20)], "logo.svg", { type: "image/svg+xml" }));
+      picker.files = transfer.files;
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    } else if (step === "picspin") {
+      const frame = document.querySelector('[data-board="pricing"] iframe') as HTMLIFrameElement | null;
+      const token = /var TOKEN = "([A-Za-z0-9]*)";/.exec(frame?.srcdoc ?? "")?.[1] ?? "";
+      window.dispatchEvent(new MessageEvent("message", { data: { mark: "design-canvas/1", token, type: "pin", id: "c-9a4", viewport: { x: 360, y: 40, width: 400, height: 60 } }, source: frame?.contentWindow }));
+    } else if (step === "lightbox") click(".dc-popover .dc-pic-open");
+    else if (step === "reopenpin") {
       const frame = document.querySelector('[data-board="pricing"] iframe') as HTMLIFrameElement | null;
       const token = /var TOKEN = "([A-Za-z0-9]*)";/.exec(frame?.srcdoc ?? "")?.[1] ?? "";
       window.dispatchEvent(new MessageEvent("message", { data: { mark: "design-canvas/1", token, type: "pin", id: "c-re4", viewport: { x: 360, y: 40, width: 400, height: 60 } }, source: frame?.contentWindow }));
