@@ -2,7 +2,7 @@
 import { lstatSync, opendirSync, readdirSync, type Dir } from "node:fs";
 import { readdir, readFile, realpath, rename } from "node:fs/promises";
 import path from "node:path";
-import { CANVAS_ENTRY, CANVAS_FILE, DESIGN_DIR, LEGACY_DESIGN_DIRS, MANIFEST_FILE, README_FILE, REQUESTS_DIR, TRASH_DIR } from "../shared/design";
+import { BRIEFS_DIR, CANVAS_ENTRY, CANVAS_FILE, DESIGN_DIR, LEGACY_DESIGN_DIRS, MANIFEST_FILE, README_FILE, REQUESTS_DIR, TRASH_DIR } from "../shared/design";
 import { GUIDE_START, LEGACY_GUIDE_STARTS } from "./guide";
 import type { KeptReason } from "../shared/protocol";
 
@@ -96,7 +96,7 @@ async function onlyCanvasMaterial(folder: string): Promise<boolean> {
   for (const entry of await readdir(folder, { withFileTypes: true })) {
     const full = path.join(folder, entry.name);
     if (entry.isFile() && [CANVAS_ENTRY, CANVAS_FILE, ".DS_Store"].includes(entry.name)) continue;
-    if (entry.isDirectory() && [".canvas", TRASH_DIR, REQUESTS_DIR].includes(entry.name)) continue;
+    if (entry.isDirectory() && [".canvas", TRASH_DIR, REQUESTS_DIR, BRIEFS_DIR].includes(entry.name)) continue;
     if (entry.isFile() && entry.name === README_FILE) {
       const text = await readFile(full, "utf8").catch(() => "");
       if ([GUIDE_START, ...LEGACY_GUIDE_STARTS].some((start) => text.startsWith(start))) continue;

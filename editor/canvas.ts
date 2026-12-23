@@ -10,6 +10,7 @@ import type { SendRequest } from "./api";
 import { short } from "../panel/home-dom";
 import { stateOfRow } from "../panel/home-lines";
 import type { CommentRound, CommentRounds, DesignState, WorkspaceStatus } from "../shared/inbox";
+import { createStarters } from "../shared/starters-ui";
 import { createKindControl, DEFAULT_KIND, KIND_PLACEHOLDER_KEY, promptKind, type StartKind } from "../shared/kinds";
 import type { ArtboardView, DesignList, DesignSummary, DesignView } from "../shared/views";
 import {
@@ -116,7 +117,7 @@ export interface CanvasApi {
   /** Opens the design's design.json in an editor tab; absent where the host cannot. */
   openManifest?(slug: string): Promise<void>;
   /** Sets the workspace up for the canvas and asks the agent for a new design. */
-  startDesign(brief: string, kind?: DesignKind): Promise<void>;
+  startDesign(brief: string, kind?: DesignKind, source?: { image?: File; url?: string }): Promise<void>;
   /** Gives a design a new title. */
   renameDesign(slug: string, title: string): Promise<void>;
   /** Moves a design to design/.trash/ and returns where it went. */
@@ -4329,25 +4330,46 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         area.placeholder = t(KIND_PLACEHOLDER_KEY[next]);
       },
     });
+    // Something to start from besides words: a template fills the brief, a screenshot or an address rides along with it.
+    const starters = createStarters({
+      t,
+      brief: {
+        value: () => area.value,
+        set: (text) => {
+          area.value = text;
+          lastBrief = text;
+        },
+        focus: () => area.focus(),
+      },
+      setKind: (next) => kinds.set(next),
+      changed: () => setBusy(submit.getAttribute("aria-busy") === "true"),
+      idPrefix: "dc-new",
+    });
+    starters.attach(card);
     const row = el("div", "dc-row");
     const submit = button(t("startDesign"), "sparkles", () => void go(), "dc-btn dc-primary");
     const idle = [...submit.childNodes];
     function setBusy(busy: boolean): void {
-      submit.disabled = busy || !area.value.trim();
+      submit.disabled = busy || (!area.value.trim() && !starters.hasSource());
       submit.setAttribute("aria-busy", String(busy));
       submit.replaceChildren(...(busy ? [el("span", "dc-spin"), doc.createTextNode(t("startDesignBusy"))] : idle));
     }
     async function go(): Promise<void> {
       const brief = area.value.trim();
-      if (!brief || submit.disabled) return;
+      if (submit.disabled) return;
+      // An address that cannot be used is said at its field, before anything is sent.
+      if (!starters.checkUrl()) return;
+      const image = starters.image();
+      const url = starters.url();
       setBusy(true);
       try {
-        await api.startDesign(brief, promptKind(kinds.value()));
+        await api.startDesign(brief, promptKind(kinds.value()), { ...(image ? { image } : {}), ...(url ? { url } : {}) });
         setExpecting(new Set(list?.designs.map((summary) => summary.slug) ?? []), brief);
         lastBrief = "";
         closeModal();
         toast(t("startedDesign"));
         area.value = "";
+        starters.clear();
       } catch (error) {
         fail(error);
       } finally {
@@ -4364,7 +4386,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     });
     if (inModal) row.append(el("span", "dc-hint", submitHint()), button(t("cancel"), null, closeModal), submit);
     else row.append(el("span", "dc-hint", submitHint()), button(t("importDesign"), "upload", () => void importFromFile(), "dc-btn dc-ghost"), submit);
-    card.append(kinds.node, area, row);
+    card.append(kinds.node, area, starters.node, row);
     setBusy(false);
     if (inModal) {
       // Where the brief goes, by the same agent choice as the send sheet.

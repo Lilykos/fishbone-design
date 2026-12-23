@@ -1,5 +1,5 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
-import { CLI_FILE, type Comment, DESIGN_DIR, type DesignKind, type Manifest } from "./design";
+import { BRIEFS_DIR, CLI_FILE, type Comment, DESIGN_DIR, type DesignKind, type Manifest } from "./design";
 
 /** How an agent runs the canvas CLI from the workspace root (Orca: Paseo gave agents tools instead). */
 export const CLI = `node ${DESIGN_DIR}/${CLI_FILE}`;
@@ -78,13 +78,39 @@ export function markCreate(text: string, requestId: string): string {
   return text.replaceAll(CREATE_COMMAND, `${CREATE_COMMAND} --request ${requestId}`);
 }
 
+/** What a new design starts from besides the brief: a stored screenshot (its name in design/.briefs/) and/or a web address. */
+export interface StartSource {
+  image?: string;
+  url?: string;
+}
+
+/** The lines that tell the agent about the screenshot and the web address. Both are untrusted, so each stays on one line. */
+function sourceLines(source: StartSource, hasBrief: boolean): string[] {
+  const lines: string[] = [];
+  if (source.image) {
+    lines.push(
+      "",
+      `Start from the screenshot at ${DESIGN_DIR}/${BRIEFS_DIR}/${oneLine(source.image, 80)}. Look at the image first and recreate what it shows as artboards${hasBrief ? ", then apply the brief above to it" : ""}.`,
+    );
+  }
+  if (source.url) {
+    lines.push(
+      "",
+      `Start from this web page: ${oneLine(source.url, 2000)}`,
+      "Open that address yourself if you have a way to (a browser or fetch tool) and base the design on what you find there. If you can't reach it, say so and work from the brief alone.",
+    );
+  }
+  return lines;
+}
+
 /** The message that starts a new design. */
-export function newDesignPrompt(brief: string, kind?: DesignKind): string {
+export function newDesignPrompt(brief: string, kind?: DesignKind, source: StartSource = {}): string {
+  const words = brief.trim();
   return [
     "Create a new design on fishbone Design:",
-    "",
-    brief.trim(),
+    ...(words ? ["", words] : []),
     ...(kind ? ["", `Make it a ${KIND_NAMES[kind]} (kind "${kind}").`] : []),
+    ...sourceLines(source, words !== ""),
     "",
     `Read ${GUIDE_PATH} for the conventions, set the design up with \`${CREATE_COMMAND}\` (the guide shows the JSON; put it in a file and pass @file.json, or pipe it to -, rather than quoting it), then write each artboard as a complete, self-contained HTML page with local CSS and assets only. Give the elements I might comment on a data-dc-id. When the request leaves room for interpretation, show 2 or 3 variants as artboards in one group. Finish with \`${CLI} validate\`.`,
   ].join("\n");

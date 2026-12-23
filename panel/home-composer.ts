@@ -4,6 +4,8 @@ import { CHUNK } from "../shared/protocol";
 import { describeFailure } from "../editor/errors";
 import { t } from "../editor/i18n";
 import { newDesignPrompt } from "../shared/prompts";
+import { createStarters } from "../shared/starters-ui";
+import { uploadImage } from "../shared/starters";
 import { KIND_PLACEHOLDER_KEY, promptKind, START_KINDS, type StartKind } from "../shared/kinds";
 import type { Settings } from "../shared/settings";
 import { agentKindName } from "../shared/agent-name";
@@ -87,6 +89,21 @@ export function createComposer(deps: ComposerDeps): Composer {
     for (const [value, input] of radios) input.checked = value === kind;
     brief.placeholder = t(KIND_PLACEHOLDER_KEY[kind]);
   };
+
+  // ---- Something to start from: a template, a screenshot, a web address ----
+  const starters = createStarters({
+    t,
+    brief: { value: () => brief.value, set: (text) => (brief.value = text), focus: () => brief.focus() },
+    setKind(next) {
+      kind = next;
+      kindTouched = true;
+      syncKind();
+    },
+    changed: () => syncActions(),
+    idPrefix: "f",
+  });
+  briefField.append(starters.node);
+  starters.attach(node);
 
   // ---- Who draws it, and go ----
   const agentSelect = el("select");
@@ -222,7 +239,7 @@ export function createComposer(deps: ComposerDeps): Composer {
   let starting = false;
   function syncActions(): void {
     const ws = deps.workspace();
-    create.disabled = starting || loadingAgents || !ws || !agentSelect.value || !brief.value.trim();
+    create.disabled = starting || loadingAgents || !ws || !agentSelect.value || (!brief.value.trim() && !starters.hasSource());
     importButton.disabled = !ws;
     create.setAttribute("aria-busy", String(starting));
     wsHint.textContent = deps.workspaceCount() === 0 ? t("panelNoWorkspace") : !ws ? t("panelChooseWorkspace") : "";
@@ -233,7 +250,11 @@ export function createComposer(deps: ComposerDeps): Composer {
     const text = brief.value.trim();
     const ws = deps.workspace();
     if (create.disabled || !ws) return;
+    // An address that cannot be used is said at the field, before anything is sent.
+    if (!starters.checkUrl()) return;
     const choice = agentSelect.value;
+    const file = starters.image();
+    const url = starters.url();
     starting = true;
     createText.textContent = choice === "running" ? t("panelSending")
       : choice === pickAgent ? t("sendSheetPicking") : t("panelStarting", { agent: agentLabel(choice) });
@@ -241,23 +262,29 @@ export function createComposer(deps: ComposerDeps): Composer {
     message.textContent = "";
     const known = deps.knownSlugs(ws);
     let label = optionLabel(choice);
+    let image: string | undefined;
+    const source = (): { image?: string; url?: string } => ({ ...(image ? { image } : {}), ...(url ? { url } : {}) });
     try {
       // Remembering the workspace for next time never stops a request.
       await orca.storage.set("home:lastWs", ws).catch(() => {});
       if (choice === "running" && running) {
         await deps.request("dc.init", { ws });
-        await deps.request("dc.send", { ws, kind: "new", text: newDesignPrompt(text, promptKind(kind)), terminalId: running.terminalId }, { timeoutMs: 120000 });
+        // The screenshot is stored when Create is pressed, not before: nothing is kept for a composer that is closed.
+        if (file) image = await uploadImage(file, (name, input) => deps.request(name, { ws, ...input }, { timeoutMs: 120000 }));
+        await deps.request("dc.send", { ws, kind: "new", text: newDesignPrompt(text, promptKind(kind), source()), terminalId: running.terminalId, ...(image ? { image } : {}) }, { timeoutMs: 120000 });
       } else {
         const { defaultAgent } = deps.settings();
         const launchChoice = choice === pickAgent
           ? { nativePicker: true, ...(defaultAgent === "ask" ? {} : { agent: defaultAgent }) }
           : { agent: choice };
-        const result = await deps.request("dc.start", { ws, brief: text, ...(promptKind(kind) ? { kind: promptKind(kind) } : {}), ...launchChoice }, { timeoutMs: 120000 });
+        if (file) image = await uploadImage(file, (name, input) => deps.request(name, { ws, ...input }, { timeoutMs: 120000 }));
+        const result = await deps.request("dc.start", { ws, brief: text, ...(promptKind(kind) ? { kind: promptKind(kind) } : {}), ...source(), ...launchChoice }, { timeoutMs: 120000 });
         if (result?.cancelled) return;
         if (result?.agent) label = agentLabel(result.agent);
       }
     } catch (error) {
-      // Nothing went out: the brief stays, and Create can be pressed again.
+      // Nothing went out: the brief stays, and Create can be pressed again. A stored screenshot nobody used is removed (the worker does too; this covers a request it refused before it began).
+      if (image) void deps.request("dc.image.discard", { ws, image }).catch(() => {});
       message.textContent = describeFailure(error);
       return;
     } finally {
@@ -268,6 +295,7 @@ export function createComposer(deps: ComposerDeps): Composer {
     // The agent has the brief. What follows can fail on its own; it says the request went out and what else did not work,
     // and the brief is not left in the box as if Create should be pressed again (review U4).
     brief.value = "";
+    starters.clear();
     syncActions();
     let problem: StartProblem | undefined;
     // With "Open the canvas on create" off, the canvas isn't opened, so it has nothing to expect either.
@@ -285,7 +313,7 @@ export function createComposer(deps: ComposerDeps): Composer {
         problem = { text: t("panelSentOpenFailed", { agent: label, error: describeFailure(error) }), openCanvas: true };
       }
     }
-    deps.started({ ws, brief: text, known, agent: label, ...(problem ? { problem } : {}) });
+    deps.started({ ws, brief: text || (url ?? t("starterShotQuote")), known, agent: label, ...(problem ? { problem } : {}) });
   }
   create.addEventListener("click", () => void startDesign());
   brief.addEventListener("input", syncActions);

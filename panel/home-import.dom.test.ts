@@ -14,7 +14,7 @@ const pick = (home: Home, picker: HTMLInputElement, name: string) => {
 
 test('after an import the picker is emptied, so the same zip can be picked and imported again', async () => {
   const home = await loadHome(Window, { designs: [design('landing', 'Landing page')], focused: 'w1' })
-  const picker = home.$('input[type="file"]') as HTMLInputElement
+  const picker = home.$('input[type="file"][accept*="zip"]') as HTMLInputElement
   pick(home, picker, 'landing.zip')
   await home.dom.settle(50)
   assert.equal(home.requests.filter((r) => r.name === 'dc.import.begin').length, 1, 'the zip is imported')

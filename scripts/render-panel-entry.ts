@@ -84,7 +84,9 @@ const status = (): WorkspaceStatus => {
 };
 
 // The scenes: "stale" reads fine once, then the worker stops answering; "menu" opens the settings menu; "new" the new-design card;
-// "drawing" has Claude drawing a design (the banner, the Working card and the checklist).
+// "drawing" has Claude drawing a design (the banner, the Working card and the checklist). After "new", the starters: "words" types
+// a brief, "tpl" opens the template list, "ask" picks a template over typed words (the question), "shot" attaches a screenshot,
+// "url" opens the address field with a wrong address typed.
 let failing = false;
 const listeners = new Map<string, (payload?: unknown) => void>();
 (globalThis as unknown as Record<string, unknown>).orca = {
@@ -121,7 +123,37 @@ await wait(500);
 for (const step of scene.split("+")) {
   if (step === "menu") (document.querySelector(".ctl .ib:last-child, .ctl button:last-child") as HTMLElement | null)?.click();
   else if (step === "new") (document.querySelector(".btn.new") as HTMLElement | null)?.click();
-  else if (step === "stale") {
+  else if (step === "words") {
+    const box = document.querySelector<HTMLTextAreaElement>("#f-brief")!;
+    box.value = "A pricing page for a small tea shop, calm and warm";
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  } else if (step === "tpl") document.querySelector<HTMLElement>(".composer .sx-row .sx-btn")?.click();
+  else if (step === "ask") document.querySelectorAll<HTMLElement>(".composer .sx-item")[2]?.click();
+  else if (step === "shot") {
+    const canvas = document.createElement("canvas");
+    canvas.width = 96;
+    canvas.height = 60;
+    const paint = canvas.getContext("2d")!;
+    paint.fillStyle = "#e8eef7";
+    paint.fillRect(0, 0, 96, 60);
+    paint.fillStyle = "#3b6fd4";
+    paint.fillRect(8, 8, 80, 10);
+    paint.fillStyle = "#c9d3e6";
+    paint.fillRect(8, 26, 36, 26);
+    paint.fillRect(52, 26, 36, 26);
+    const blob = await new Promise<Blob>((done) => canvas.toBlob((made) => done(made!), "image/png"));
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([blob], "checkout-screen-current-version.png", { type: "image/png" }));
+    const picker = document.querySelector<HTMLInputElement>('.composer .sx input[type="file"]')!;
+    picker.files = transfer.files;
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+  } else if (step === "url") {
+    document.querySelectorAll<HTMLElement>(".composer .sx-row .sx-btn")[2]?.click();
+    const field = document.querySelector<HTMLInputElement>(".composer .sx-input")!;
+    field.value = "example.com/pricing";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.dispatchEvent(new Event("blur"));
+  } else if (step === "stale") {
     failing = true;
     listeners.get("dc.changed")?.();
     await wait(700);

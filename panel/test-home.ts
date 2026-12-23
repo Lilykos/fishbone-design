@@ -132,6 +132,9 @@ export async function loadHome(WindowCtor: WindowClass, initial: Partial<HomeSta
         if (name === 'dc.artboard') return { chunk: `<!doctype html><html><head></head><body><p>${(input as { artboardId: string }).artboardId}</p></body></html>`, offset: 0, total: 0, done: true, version: 'v1', source: '', error: null }
         // A design's cover: a page with a script of its own, so a test can tell whether a thumbnail would run it.
         if (name === 'dc.cover') return { chunk: COVER, offset: 0, total: 0, done: true, version: 'v1', width: 800, height: 600, error: null }
+        // A picture goes in parts and comes back as the name the worker chose.
+        if (name === 'dc.image.begin') return { id: 'up-1' }
+        if (name === 'dc.image.commit') return { image: '1766484000000-0123456789ab.png', bytes: 1 }
         if (name === 'dc.stop') return state.blocked === undefined ? { stopped: state.stopped } : { stopped: false, blocked: true, workspace: state.blocked || null }
         return {}
       },

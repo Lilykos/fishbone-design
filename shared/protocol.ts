@@ -93,6 +93,15 @@ declare module "orca" {
     "dc.import.part": { input: WsInput & { id: string; part: string }; output: Record<string, never> };
     "dc.import.commit": { input: WsInput & { id: string }; output: ImportResult };
     "dc.watch": { input: WsInput; output: Record<string, never> };
+    /**
+     * A picture arrives like a zip import: begin, parts of base64, commit. The worker checks the size and that the bytes are
+     * a PNG, JPEG, WebP or GIF, names the file itself (design/.briefs/<image>) and answers that name. Unused ones are swept.
+     */
+    "dc.image.begin": { input: WsInput; output: { id: string } };
+    "dc.image.part": { input: WsInput & { id: string; part: string }; output: Record<string, never> };
+    "dc.image.commit": { input: WsInput & { id: string }; output: { image: string; bytes: number } };
+    /** Removes a stored image that no request used yet (a start that failed or was cancelled). */
+    "dc.image.discard": { input: WsInput & { image: string }; output: Record<string, never> };
   }
   interface PluginPanelEvents {
     /** Files under design/ changed: which designs, and whether the list of designs may have. */
@@ -121,7 +130,8 @@ declare module "orca" {
     /** Opens the design's design.json in an editor tab of Orca. */
     "dc.openManifest": { input: DesignInput; output: Record<string, never> };
     "dc.send": {
-      input: WsInput & { slug?: string; kind: RequestKind; text: string; terminalId?: string };
+      /** `image`: the stored screenshot the text names (a new design's), kept once the request is delivered, removed if it is not. */
+      input: WsInput & { slug?: string; kind: RequestKind; text: string; terminalId?: string; image?: string };
       output: { terminalId: string; request: string };
     };
     "dc.launch": {
@@ -129,7 +139,8 @@ declare module "orca" {
       output: LaunchResult;
     };
     "dc.start": {
-      input: WsInput & LaunchChoice & { brief: string; kind?: string };
+      /** `brief` may be empty when there is a screenshot or an address; `image` is a stored image's name, `url` an http(s) address. */
+      input: WsInput & LaunchChoice & { brief: string; kind?: string; image?: string; url?: string };
       output: LaunchResult;
     };
   }

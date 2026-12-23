@@ -1,6 +1,8 @@
 // The panel's stylesheet. Colours come from the fishbone tokens (panel/fishbone-tokens.css, loaded first), which read
 // Orca's --orca-* variables; working is --fb-info, needs you --fb-warning, done --fb-success (UI guide §3.2). Only the
 // pin colour is the person's own (a setting).
+import { startersCss } from "../shared/starters-ui";
+
 export const css = `
 :root { color-scheme: light dark; --oc-pin: #c2512f; --img-ring: rgba(0, 0, 0, .1); }
 html.dark { --img-ring: rgba(255, 255, 255, .1); }
@@ -315,4 +317,6 @@ html.dark .mi:hover, html.dark .mi:focus { background: color-mix(in srgb, var(--
   .design.fresh { animation: fade 120ms linear both; }
   .enter { animation: fade 150ms linear both; animation-delay: 0ms; }
 }
+
+${startersCss({ fg: "var(--fb-fg)", muted: "var(--fb-fg-muted)", line: "var(--fb-divider)", hover: "var(--fb-surface-1)", press: "var(--fb-surface-2)", bg: "var(--fb-bg)", ring: "var(--fb-ring)", danger: "var(--fb-danger-ink)" })}
 `;

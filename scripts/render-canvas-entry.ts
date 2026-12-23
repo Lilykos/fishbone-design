@@ -118,6 +118,40 @@ const byLabel = (label: string) => [...document.querySelectorAll("button")].find
   for (const step of scene.split("+")) {
     if (step === "more") byLabel("More")?.click();
     else if (step === "picker") click(".dc-picker");
+    // The new-design card and its starters: "newcard" opens it, then "cwords" types a brief, "ctpl" opens the template list, "cshot"
+    // attaches a screenshot and "curl" opens the address field with a wrong address in it.
+    else if (step === "newcard") handle.startNew();
+    else if (step === "cwords") {
+      const box = document.querySelector<HTMLTextAreaElement>('[data-testid="design-canvas-new"] textarea')!;
+      box.value = "A pricing page for a small tea shop, calm and warm";
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    } else if (step === "ctpl") document.querySelector<HTMLElement>('[data-testid="design-canvas-new"] .sx-btn')?.click();
+    else if (step === "cask") document.querySelectorAll<HTMLElement>(".sx-item")[2]?.click();
+    else if (step === "cshot") {
+      const canvas = document.createElement("canvas");
+      canvas.width = 96;
+      canvas.height = 60;
+      const paint = canvas.getContext("2d")!;
+      paint.fillStyle = "#e8eef7";
+      paint.fillRect(0, 0, 96, 60);
+      paint.fillStyle = "#3b6fd4";
+      paint.fillRect(8, 8, 80, 10);
+      paint.fillStyle = "#c9d3e6";
+      paint.fillRect(8, 26, 36, 26);
+      paint.fillRect(52, 26, 36, 26);
+      const blob = await new Promise<Blob>((done) => canvas.toBlob((made) => done(made!), "image/png"));
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([blob], "checkout-screen-current-version.png", { type: "image/png" }));
+      const picker = document.querySelector<HTMLInputElement>('[data-testid="design-canvas-new"] .sx input[type="file"]')!;
+      picker.files = transfer.files;
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    } else if (step === "curl") {
+      document.querySelectorAll<HTMLElement>('[data-testid="design-canvas-new"] .sx-btn')[2]?.click();
+      const field = document.querySelector<HTMLInputElement>('[data-testid="design-canvas-new"] .sx-input')!;
+      field.value = "example.com/pricing";
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      field.dispatchEvent(new Event("blur"));
+    }
     else if (step === "sendmenu") click('[data-testid="design-canvas-send-menu"]');
     else if (step === "sheet") click('[data-testid="design-canvas-send"]');
     // The request itself, as the agent will read it, opened: the send sheet's exact text.
