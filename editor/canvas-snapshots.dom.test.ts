@@ -3,7 +3,7 @@
 import { Window } from 'happy-dom'
 import { assert, afterEach, test } from 'orca/testing'
 import { t } from './i18n.ts'
-import { makeComment, mountFake, type Mounted, press, unmount } from './test-dom.ts'
+import { makeComment, mountFake, type Mounted, press, TWEAKS, unmount } from './test-dom.ts'
 import type { SnapshotView } from '../shared/protocol.ts'
 import type { SnapshotInfo } from '../shared/snapshots.ts'
 
@@ -95,9 +95,14 @@ test('T13: See before shows the bar, marks the pages that differ, and turns off 
   // Pricing differs from now, FAQ is not in the design now, Home is as it is.
   const marked = c.$$('.dc-board.dc-differs').map((b) => b.dataset.board)
   assert.deepEqual(marked.sort(), ['faq', 'pricing'])
-  assert.equal(c.$('.dc-board[data-board="faq"] .dc-board-differs')!.textContent, t('lookBoardGone'))
-  assert.equal(c.$('.dc-board[data-board="pricing"] .dc-board-differs')!.textContent, t('lookBoardDiffers'))
-  assert.equal(c.$('.dc-board[data-board="home"] .dc-board-differs'), null)
+  // The tag sits in the board's label, which keeps its size at any zoom, and names the page to a screen reader.
+  const tag = (id: string) => c.$(`.dc-board[data-board="${id}"] .dc-board-label .dc-changed`) as HTMLElement
+  assert.equal(tag('faq').textContent, t('lookBoardGone'))
+  assert.equal(tag('faq').hidden, false)
+  assert.equal(tag('faq').getAttribute('aria-label'), t('lookBoardGoneLabel', { title: 'FAQ' }))
+  assert.equal(tag('pricing').textContent, t('lookBoardDiffers'))
+  assert.equal(tag('pricing').hidden, false)
+  assert.equal(tag('home').hidden, true)
   assert.match(bar(c).textContent!, new RegExp(t('lookDiffers_other', { count: '2' })))
   // Off: the Move and Comment tools, the send button and the tweaks.
   assert.equal(c.root.dataset.mode, 'hand', 'the tool is Hand, which only pans')
@@ -137,7 +142,8 @@ test('T13: Back to now, Escape and switching design leave the look, and the page
   assert.equal(c.root.classList.contains('dc-looking'), false)
   assert.equal((c.$('[data-tool="move"]') as HTMLButtonElement).disabled, false)
   assert.deepEqual(c.$$('.dc-board').map((b) => b.dataset.board).sort(), ['home', 'pricing'])
-  assert.equal(c.$$('.dc-board-differs').length, 0)
+  assert.equal(c.$$('.dc-board.dc-differs').length, 0)
+  assert.ok(c.$$('.dc-board-label .dc-changed').every((n) => n.hidden || n.textContent === t('changedTag')))
   assert.equal(c.root.dataset.mode, 'move', 'the tool in use before comes back')
   assert.ok(document.activeElement === seeBefore(c), 'focus goes back to the button that started it')
 
@@ -155,7 +161,8 @@ test('T13: Back to now, Escape and switching design leave the look, and the page
   await c.settle(40)
   assert.equal(bar(c).hidden, true, 'switching design leaves the look')
   assert.equal(c.root.classList.contains('dc-looking'), false)
-  assert.equal(c.$$('.dc-board-differs').length, 0)
+  assert.equal(c.$$('.dc-board.dc-differs').length, 0)
+  assert.ok(c.$$('.dc-board-label .dc-changed').every((n) => n.hidden || n.textContent === t('changedTag')))
 })
 
 test('T13: the poll and a reload during the look do not replace what is shown; leaving shows what they read', async () => {
@@ -199,7 +206,7 @@ test('T13: Restore asks once, with the one question and two answers, before it a
   restoreButton(c).click()
   await c.settle()
   ;(c.$('[data-testid="design-canvas-restore-confirm"]') as HTMLButtonElement).click()
-  await c.settle(40)
+  await c.settle(80)
   assert.deepEqual(c.fake.called('restoreSnapshot').map((call) => call.args), [['landing', 's1']])
   const toast = c.$('.dc-toast')!
   assert.match(toast.textContent!, new RegExp(t('restored', { n: '1' })))
@@ -241,4 +248,83 @@ test('T13: a request that went out without a snapshot tells the person', async (
   c.fake.api.onNoSnapshot?.()
   await c.settle(60)
   assert.equal(c.$('.dc-toast')!.textContent, t('noSnapshot'))
+})
+
+test('T13 review: the look has no width handle, the artboard menu offers only Export PNG, and no width or Undo is written', async () => {
+  const c = await mount()
+  seeBefore(c).click()
+  await c.settle(30)
+  for (const handle of c.$$('.dc-board-resize')) assert.equal(handle.hidden, true, 'the width handles are off')
+  // A width keyed on a handle that still had the focus is not saved into the design either.
+  const handle = c.$('[data-board="home"] .dc-board-resize')!
+  handle.dispatchEvent(new c.dom.win.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }) as unknown as Event)
+  handle.dispatchEvent(new c.dom.win.FocusEvent('blur') as unknown as Event)
+  await c.settle(30)
+  c.$('[data-board="home"] .dc-board-label')!.dispatchEvent(new c.dom.win.MouseEvent('contextmenu', { bubbles: true, cancelable: true }) as unknown as Event)
+  const items = c.$$('.dc-popup .dc-menu-pick').map((item) => item.textContent!.trim())
+  assert.deepEqual(items, [t('exportPng')])
+  press(c, c.root, 'z', { metaKey: true })
+  press(c, c.root, 'z', { metaKey: true, shiftKey: true })
+  await c.settle(30)
+  for (const name of ['resizeArtboard', 'moveElement', 'editText', 'moveArtboard']) assert.equal(c.fake.called(name).length, 0, name)
+  // Back to now: the handles and the whole menu return.
+  press(c, c.root, 'Escape')
+  press(c, c.root, 'Escape')
+  await c.settle(30)
+  assert.equal(c.$('[data-board="home"] .dc-board-resize')!.hidden, false)
+})
+
+test('T13 review: leaving Preview in the look ends in Hand, not stuck in Preview', async () => {
+  const c = await mount()
+  seeBefore(c).click()
+  await c.settle(30)
+  press(c, c.root, 'p')
+  assert.equal(c.root.dataset.mode, 'preview')
+  press(c, c.root, 'p')
+  assert.equal(c.root.dataset.mode, 'hand', 'Preview goes back to Move, which the look makes Hand')
+  assert.equal(c.$('[data-tool="hand"]')!.getAttribute('aria-pressed'), 'true')
+  assert.equal(c.$('[data-tool="move"]')!.getAttribute('aria-pressed'), 'false')
+})
+
+test('T13 review: pages that differ only in their tweak values are named in the bar', async () => {
+  const sameSources: SnapshotView = {
+    ...before,
+    manifest: { ...before.manifest, artboards: before.manifest.artboards.slice(0, 2) },
+    artboards: [page('home', 'Home', '<h1>Welcome</h1>', 's-home'), page('pricing', 'Pricing', '<h1>Pricing</h1>', 's-pricing')],
+    tweakValues: {},
+  }
+  const declared: SnapshotView = { ...sameSources, manifest: { ...sameSources.manifest, tweaks: TWEAKS } }
+  const c = await mount({ before: declared, tweakValues: { accent: '#123456' } })
+  seeBefore(c).click()
+  await c.settle(30)
+  assert.equal(c.$$('.dc-board.dc-differs').length, 0)
+  assert.match(bar(c).querySelector('.dc-look-note')!.textContent!, new RegExp(t('lookOnlyTweaks')))
+  unmount(m)
+  // The same values: nothing differs.
+  const d = await mount({ before: declared })
+  seeBefore(d).click()
+  await d.settle(30)
+  assert.match(bar(d).querySelector('.dc-look-note')!.textContent!, new RegExp(t('lookSame')))
+})
+
+test('T13 review: the pages a restore replaced have their own History row, with See before and Restore', async () => {
+  const restoredAt = new Date(2026, 0, 2, 14, 2).getTime()
+  const c = await mount({ snapshots: [info('s2', [], { kind: 'restore', label: 'Before restoring', at: restoredAt }), info('s1', ['r1.md'])] })
+  const card = c.$('[data-restored="s2"]')!
+  assert.ok(card, 'a row of its own')
+  const time = new Date(restoredAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+  assert.match(card.querySelector('.dc-side-section')!.textContent!, new RegExp(t('beforeRestoring', { time })))
+  const [see, restore] = [...card.querySelectorAll('.dc-snap button')] as HTMLButtonElement[]
+  assert.equal(see!.getAttribute('aria-label'), t('restoringSeeBeforeLabel', { time }))
+  assert.equal(restore!.getAttribute('aria-label'), t('restoringRestoreLabel', { time }))
+  see!.click()
+  await c.settle(30)
+  assert.equal(bar(c).querySelector('.dc-look-title')!.textContent, t('lookBeforeRestoring', { time }))
+  ;(c.byName(t('lookRestore'))).click()
+  await c.settle()
+  assert.equal(bar(c).querySelector('.dc-snap-ask')!.textContent, t('restoringAsk', { time }))
+  ;(bar(c).querySelector('[data-testid="design-canvas-restore-confirm"]') as HTMLButtonElement).click()
+  await c.settle(80)
+  assert.deepEqual(c.fake.called('restoreSnapshot').map((call) => call.args), [['landing', 's2']])
+  assert.match(c.$('.dc-toast')!.textContent!, new RegExp(t('restoringDone', { time })))
 })

@@ -29,6 +29,7 @@ import {
   formatValue,
   overrides,
   prune,
+  renderTweaksCss,
   type Tweak,
   type TweakValue,
   type TweakValues,
@@ -682,7 +683,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   let looking: {
     slug: string;
     id: string;
-    round: number;
+    /** The round the snapshot came before, or null for the pages a restore replaced. */
+    round: number | null;
     live: DesignView | null;
     liveTweaks: TweakValues;
     /** The newest design the poll read meanwhile, shown again when the look ends. */
@@ -690,6 +692,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     /** The tool in use before the look, which Back to now goes back to. */
     returnMode: CanvasMode;
     differs: Map<string, "differs" | "gone">;
+    /** The tweak values then and now differ: tweaks.css (part of the snapshot) is made from them, so the pages may look different. */
+    tweaksDiffer: boolean;
   } | null = null;
   let opening = false;
   /** The snapshot a Restore was asked for and is waiting to be confirmed, and whether one is running. */
@@ -1307,7 +1311,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const reloadLabel = t(stuck === "broken" ? "boardReload" : "boardReloadPage");
     // The status takes its width before the title is fitted; when it does not fit, or the artboard is too small for words, only the alert icon shows.
     const fullStatus = stuck ? LABEL_GAP + STATUS_ICON_PX + 6 + measure(statusText) + LABEL_GAP + measure(reloadLabel) + STATUS_CHROME_PX : 0;
-    const tagged = changedBoards.has(artboard.id);
+    // In the look at earlier pages the tag says how the page differs from now (the label keeps its size at any zoom); the agent's
+    // "Changed" tags are about the pages now, so they wait.
+    const lookTag = looking ? looking.differs.get(artboard.id) : undefined;
+    const tagged = looking ? !!lookTag : changedBoards.has(artboard.id);
     const reserved = (board.tweakCounts ? BADGE_SPACE : 0) + (mode === "move" ? GRIP_SPACE : 0) + (tagged ? CHANGED_SPACE : 0);
     // Orca: a label takes at least LABEL_MIN_PX, overflowing into the gap, but stops short of the next label in its row.
     const nextPx = nextLabelPx(placedNow(), artboard.id, view.zoom);
@@ -1361,6 +1368,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       nodes.badge.classList.toggle("dc-on", n > 0);
     }
     nodes.changed.hidden = !tagged || hideName || statusShape === "icon";
+    nodes.changed.textContent = t(lookTag === "gone" ? "lookBoardGone" : lookTag ? "lookBoardDiffers" : "changedTag");
+    if (lookTag) nodes.changed.setAttribute("aria-label", t(lookTag === "gone" ? "lookBoardGoneLabel" : "lookBoardDiffersLabel", { title: artboard.title }));
+    else nodes.changed.removeAttribute("aria-label");
     nodes.size.hidden = !showSize;
     nodes.size.textContent = size;
     nodes.size.setAttribute("aria-label", t("sizeMenuTip", { title: artboard.title, size }));
@@ -1676,7 +1686,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const handle = el("div", "dc-board-resize");
     handle.setAttribute("role", "slider");
     handle.tabIndex = 0;
-    handle.hidden = mode === "preview";
+    handle.hidden = mode === "preview" || !!looking;
     handle.setAttribute("aria-label", t("resizeHandle", { title: artboard.title }));
     handle.title = t("resizeHandleHint");
     handle.setAttribute("aria-valuemin", "160");
@@ -2124,6 +2134,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         shown++;
         card.append(buildItem(comment, statusName === "resolved"));
       }
+    }
+    // The pages each restore replaced: no round names them, so they are their own rows, oldest first like the rounds.
+    for (const info of restoredSnapshots().slice().reverse()) {
+      const card = threadCard("history", t("beforeRestoring", { time: clockOf(info.at) }), ago(info.at), { late: true });
+      card.dataset.restored = info.id;
+      card.append(snapshotRow(null, info));
     }
     return shown;
   }
@@ -2874,8 +2890,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   let previewReturn: CanvasMode = "move";
 
   function setMode(next: CanvasMode): void {
-    // The look at earlier pages writes and points at nothing.
-    if (looking && (next === "move" || next === "comment")) return;
+    // The look at earlier pages writes and points at nothing: Move and Comment are Hand there, so leaving Preview (which goes back to
+    // the tool it came from) still ends in a tool the look allows.
+    if (looking && (next === "move" || next === "comment")) next = "hand";
     const wasMove = mode === "move";
     const enteringPreview = next === "preview" && mode !== "preview";
     if (enteringPreview) {
@@ -2884,7 +2901,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
     mode = next;
     root.dataset.mode = mode;
-    for (const board of boards.values()) board.handle.hidden = mode === "preview";
+    for (const board of boards.values()) board.handle.hidden = mode === "preview" || !!looking;
     if (mode === "preview") closePopup();
     // The move grip takes room in each label, so the labels are fitted again.
     if (wasMove !== (mode === "move")) {
@@ -3219,7 +3236,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   async function undo(): Promise<void> {
     const owner = slug;
-    if (!owner) return;
+    // Undo changes the pages as they are now, which the look at earlier pages does not show.
+    if (!owner || looking) return;
     await flushMoves();
     const list = history(owner);
     const entry = list.undo.pop();
@@ -3229,7 +3247,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   async function redo(): Promise<void> {
     const owner = slug;
-    if (!owner) return;
+    if (!owner || looking) return;
     await flushMoves();
     const list = history(owner);
     const entry = list.redo.pop();
@@ -3383,6 +3401,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     board.resizeTimer = null;
     const owner = slug;
     if (to === null || !owner) return;
+    // The look at earlier pages shows a snapshot's widths: nothing there is saved into the design.
+    if (looking) return setBoardWidth(board, board.view.width);
     const from = board.view.width;
     setBoardWidth(board, to);
     if (to === from) return;
@@ -3456,6 +3476,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** What an artboard's menu offers. Entries for more actions are added here. */
   function boardMenuEntries(board: Board): PopupItem[] {
+    // The look at earlier pages changes nothing: a picture of the page as it was is all its menu offers.
+    if (looking) return [{ label: t("exportPng"), icon: "download", onPick: () => void exportPng(board) }];
     const current = board.view.width;
     const entries: PopupItem[] = DEVICES.map((device) => ({
       label: t(device.name),
@@ -4241,13 +4263,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** The history button: the Review tab, scrolled to the rounds. */
   function showHistory(): void {
-    if (!rounds || rounds.data.rounds.length === 0) {
+    if ((!rounds || rounds.data.rounds.length === 0) && restoredSnapshots().length === 0) {
       toast(t("historyEmpty"));
       return;
     }
     const wasOpen = sideOpen() && sideTab === "comments";
     setSide("comments");
-    const first = sideList.querySelector<HTMLElement>("[data-round]");
+    const first = sideList.querySelector<HTMLElement>("[data-round]") ?? sideList.querySelector<HTMLElement>("[data-restored] .dc-side-section");
     first?.scrollIntoView?.({ block: "start" });
     first?.focus?.({ preventScroll: true });
     // Already on screen: a brief highlight shows where it is, instead of nothing visibly happening.
@@ -4283,11 +4305,36 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     return snapshots.list.find((info) => info.requests.includes(round.request!)) ?? null;
   }
 
-  /** A round's See before and Restore, or the question a Restore asks. */
-  function snapshotRow(n: number, info: SnapshotInfo): HTMLElement {
+  /** The pages a restore replaced ("Before restoring"), which no round names: History lists them on their own, newest first. */
+  function restoredSnapshots(): SnapshotInfo[] {
+    if (!snapshots || snapshots.slug !== slug) return [];
+    return snapshots.list.filter((info) => info.kind === "restore");
+  }
+
+  /** The time of day a snapshot was taken, as "14:02". */
+  function clockOf(at: number): string {
+    return new Date(at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  }
+
+  /**
+   * What the buttons, the bar and the question say about a snapshot: `n` is the round it came before, or null for the pages
+   * a restore replaced.
+   */
+  function keptWords(n: number | null, info: SnapshotInfo): { title: string; see: string; restore: string; ask: string; done: string } {
+    if (n !== null) {
+      const round = { n: String(n) };
+      return { title: t("lookBefore", round), see: t("snapshotSeeBeforeLabel", round), restore: t("snapshotRestoreLabel", round), ask: t("restoreAsk", round), done: t("restored", round) };
+    }
+    const time = { time: clockOf(info.at) };
+    return { title: t("lookBeforeRestoring", time), see: t("restoringSeeBeforeLabel", time), restore: t("restoringRestoreLabel", time), ask: t("restoringAsk", time), done: t("restoringDone", time) };
+  }
+
+  /** A round's See before and Restore (or a "Before restoring" row's), or the question a Restore asks. */
+  function snapshotRow(n: number | null, info: SnapshotInfo): HTMLElement {
+    const words = keptWords(n, info);
     const row = el("div", "dc-snap");
     row.setAttribute("role", "group");
-    row.setAttribute("aria-label", t("snapshotActions", { n: String(n) }));
+    row.setAttribute("aria-label", words.title);
     row.addEventListener("click", (event) => event.stopPropagation());
     if (restoreAsk === info.id) {
       row.classList.add("dc-asking");
@@ -4295,7 +4342,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       return row;
     }
     const see = button(t("snapshotSeeBefore"), null, () => void startLook(n, info), "dc-btn dc-mini");
-    see.setAttribute("aria-label", t("snapshotSeeBeforeLabel", { n: String(n) }));
+    see.setAttribute("aria-label", words.see);
     see.dataset.snapshot = info.id;
     see.classList.toggle("dc-on", looking?.id === info.id);
     see.setAttribute("aria-pressed", String(looking?.id === info.id));
@@ -4303,15 +4350,15 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     see.disabled = opening;
     see.setAttribute("aria-busy", String(opening));
     const restore = button(t("snapshotRestore"), null, () => askRestore(info), "dc-btn dc-mini");
-    restore.setAttribute("aria-label", t("snapshotRestoreLabel", { n: String(n) }));
+    restore.setAttribute("aria-label", words.restore);
     restore.disabled = restoring;
     row.append(see, restore);
     return row;
   }
 
   /** The one question a Restore asks, with its two answers; the same in the round and in the bar. */
-  function restoreQuestion(n: number, info: SnapshotInfo): HTMLElement[] {
-    const text = el("span", "dc-snap-ask", t("restoreAsk", { n: String(n) }));
+  function restoreQuestion(n: number | null, info: SnapshotInfo): HTMLElement[] {
+    const text = el("span", "dc-snap-ask", keptWords(n, info).ask);
     text.id = `dc-restore-ask-${info.id}`;
     const yes = button(restoring ? t("restoring") : t("restoreAskYes"), null, () => void restoreFrom(n, info), "dc-btn dc-mini dc-primary");
     yes.setAttribute("aria-describedby", text.id);
@@ -4339,7 +4386,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     root.querySelector<HTMLElement>(`[data-snapshot="${id}"]`)?.focus();
   }
 
-  async function restoreFrom(n: number, info: SnapshotInfo): Promise<void> {
+  async function restoreFrom(n: number | null, info: SnapshotInfo): Promise<void> {
     const owner = slug;
     if (!owner || !api.restoreSnapshot || restoring) return;
     restoring = true;
@@ -4354,7 +4401,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       await loadDesign();
       loadSnapshots(owner);
       renderSide();
-      toast(t("restored", { n: String(n) }), {
+      toast(keptWords(n, info).done, {
         ok: true,
         action: { label: t("restoredUndo"), run: () => void undoRestore(owner, done.before) },
       });
@@ -4381,7 +4428,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
   }
 
-  async function startLook(n: number, info: SnapshotInfo): Promise<void> {
+  async function startLook(n: number | null, info: SnapshotInfo): Promise<void> {
     const owner = slug;
     if (!owner || !api.lookBefore || opening || !design?.manifest || looking?.id === info.id) return;
     // A comment being written would be lost behind the look.
@@ -4423,6 +4470,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         latest: looking?.latest ?? null,
         returnMode: looking ? looking.returnMode : mode,
         differs,
+        // What the pages see of the values is the CSS made from them, the same as tweaks.css.
+        tweaksDiffer:
+          renderTweaksCss(before.manifest.tweaks ?? [], before.tweakValues) !== renderTweaksCss(live?.manifest?.tweaks ?? [], looking ? looking.liveTweaks : tweakValues),
       };
       restoreAsk = null;
       design = shown;
@@ -4432,7 +4482,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       // Move and Comment write or point; the look takes neither.
       if (mode === "move" || mode === "comment") setMode("hand");
       for (const [name, node] of tools) if (name === "move" || name === "comment") node.disabled = true;
+      closePopup();
       syncBoards(shown);
+      // The width handles would save a width into the design.
+      for (const board of boards.values()) board.handle.hidden = true;
       markLooked();
       sendTweaks();
       sendTweakScan();
@@ -4449,14 +4502,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
   }
 
-  /** Marks the boards that differ from the pages now: a ring, and a word for a screen reader and for a close look. */
+  /** Marks the boards that differ from the pages now: a ring, and a tag in the label (see boardLabel), which reads at any zoom. */
   function markLooked(): void {
     for (const board of boards.values()) {
-      const kind = looking?.differs.get(board.view.id);
-      board.wrap.classList.toggle("dc-differs", !!kind);
-      board.wrap.querySelector(".dc-board-differs")?.remove();
-      if (kind) board.wrap.append(el("span", "dc-board-differs", t(kind === "gone" ? "lookBoardGone" : "lookBoardDiffers")));
+      board.wrap.classList.toggle("dc-differs", !!looking?.differs.has(board.view.id));
+      board.labelZoom = NaN;
     }
+    queueLabels();
   }
 
   /** The bar across the top while looking: what is shown, how many pages differ, and the two ways out. */
@@ -4464,19 +4516,22 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     lookBar.replaceChildren();
     lookBar.hidden = !looking;
     if (!looking) return;
-    const { round, id, differs } = looking;
-    lookBar.setAttribute("aria-label", t("lookBefore", { n: String(round) }));
-    lookBar.insertAdjacentHTML("beforeend", icon("history"));
+    const { round, id, differs, tweaksDiffer } = looking;
     const info = snapshots?.list.find((candidate) => candidate.id === id);
+    const heading = info ? keptWords(round, info).title : t("lookBefore", { n: String(round) });
+    lookBar.setAttribute("aria-label", heading);
+    lookBar.insertAdjacentHTML("beforeend", icon("history"));
     if (restoreAsk === id && info) {
       lookBar.classList.add("dc-asking");
       lookBar.append(...restoreQuestion(round, info));
       return;
     }
     lookBar.classList.remove("dc-asking");
-    const title = el("strong", "dc-look-title", t("lookBefore", { n: String(round) }));
+    const title = el("strong", "dc-look-title", heading);
     const count = differs.size;
-    const note = el("span", "dc-look-note", `${count ? t(count === 1 ? "lookDiffers_one" : "lookDiffers_other", { count: String(count) }) : t("lookSame")} · ${t("lookReadOnly")}`);
+    const pages = count ? t(count === 1 ? "lookDiffers_one" : "lookDiffers_other", { count: String(count) }) : null;
+    const what = pages ? (tweaksDiffer ? `${pages}, ${t("lookTweaksToo")}` : pages) : tweaksDiffer ? t("lookOnlyTweaks") : t("lookSame");
+    const note = el("span", "dc-look-note", `${what} · ${t("lookReadOnly")}`);
     const back = button(t("lookBackToNow"), null, () => void endLook(true), "dc-btn dc-mini");
     back.dataset.lookBack = "";
     const restore = button(t("lookRestore"), null, () => info && askRestore(info), "dc-btn dc-mini dc-primary");
@@ -4494,10 +4549,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     lookBar.hidden = true;
     lookBar.replaceChildren();
     for (const [name, node] of tools) if (name === "move" || name === "comment") node.disabled = false;
+    closePopup();
     for (const board of boards.values()) {
       board.wrap.classList.remove("dc-differs");
-      board.wrap.querySelector(".dc-board-differs")?.remove();
+      board.handle.hidden = mode === "preview";
+      board.labelZoom = NaN;
     }
+    queueLabels();
     if (mode === "hand" && was.returnMode !== "hand" && was.returnMode !== "preview") setMode(was.returnMode);
     if (show && slug === was.slug) {
       const next = was.latest ?? was.live;

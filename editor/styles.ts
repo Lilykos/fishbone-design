@@ -287,10 +287,8 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 @media (prefers-reduced-motion: reduce) { .dc-board-resize::before { transition: none; } }
 .dc-board-frame { outline: 2px solid transparent; outline-offset: 2px; transition: outline-color 300ms ease; }
 .dc-board.dc-focus .dc-board-frame { outline-color: var(--dc-accent); }
-/* The look at the pages before a round: boards that differ from now keep a warm ring and say so; nothing else on them is live. */
-.dc-looking .dc-board.dc-differs .dc-board-frame { outline: 3px solid var(--dc-warning); outline-offset: 3px; }
-.dc-board-differs { position: absolute; left: 8px; top: 8px; z-index: 1; max-width: calc(100% - 16px); padding: 1px 8px; border-radius: 999px; pointer-events: none; font-size: 12px; line-height: 18px; font-weight: 700;
-  background: color-mix(in srgb, var(--dc-warning) 22%, var(--dc-surface)); color: var(--dc-warning-ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dc-warning) 45%, transparent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The look at the pages before a round: boards that differ from now keep a warm ring, and their label's tag says how; nothing else on them is live. */
+.dc-looking .dc-board.dc-differs .dc-board-frame { outline: calc(2px / var(--dc-zoom, 1)) solid var(--dc-warning); outline-offset: calc(3px / var(--dc-zoom, 1)); }
 .dc-board-error { position: absolute; inset: 0; display: grid; place-items: center; text-align: center;
   background: color-mix(in srgb, var(--dc-fg) 4%, var(--dc-surface)); color: var(--dc-danger-ink, var(--dc-danger)); border: 1px dashed var(--dc-border); font-size: 13px; line-height: 18px;
   overflow: hidden; overflow-wrap: anywhere; }
@@ -497,6 +495,8 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-look { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; flex: none; min-height: 40px; padding: 6px 12px; font-size: 12px; line-height: 18px;
   background: color-mix(in srgb, var(--dc-info) 14%, var(--dc-bg)); color: var(--dc-info-ink); box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--dc-info) 32%, transparent); }
 .dc-look[hidden] { display: none; }
+/* What the look turns off looks off: the comments, the tweaks and the send button take no input there (inert). */
+.dc-looking .dc-item[inert], .dc-looking .dc-pane[inert], .dc-looking .dc-side-foot[inert] { opacity: .55; }
 .dc-look > svg { width: 14px; height: 14px; flex: none; }
 .dc-look-title { font-size: 13px; font-weight: 700; color: var(--dc-fg); }
 .dc-look-note { min-width: 0; }
