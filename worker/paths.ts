@@ -177,22 +177,39 @@ async function realOrNull(target: string): Promise<string | null> {
  * yet is judged by the nearest folder above it that does. Call it before reading or writing.
  */
 export async function assertInsideDesign(workspaceRoot: string, target: string): Promise<void> {
+  return insideChecker(workspaceRoot)(target);
+}
+
+/**
+ * assertInsideDesign for many targets of one workspace: the canvas folder is looked up and resolved once, so a listing of
+ * hundreds of designs does not repeat that for every file it reads. The folder is judged as it is when the checker is made.
+ */
+export function insideChecker(workspaceRoot: string): (target: string) => Promise<void> {
   const base = designRoot(workspaceRoot);
-  const resolved = path.resolve(target);
-  if (!within(base, resolved)) throw new PathError(`${target} is outside ${base}`);
-  const realBase = await realOrNull(base);
-  if (realBase === null) {
-    // Nothing is there yet, so nothing can lead out; a link to nowhere is refused.
-    if (lstatSync(base, { throwIfNoEntry: false })) throw new PathError(`${base} links to a folder that does not exist`);
-    return;
-  }
-  if (!within(await realpath(workspaceRoot), realBase)) throw new PathError(`${base} links outside its workspace`);
-  for (let at = resolved; ; at = path.dirname(at)) {
-    const real = await realOrNull(at);
-    if (real !== null) {
-      if (!within(realBase, real)) throw new PathError(`${target} links outside ${base}`);
+  let resolvedBase: Promise<{ realBase: string | null; realRoot: string | null }> | null = null;
+  const bases = () =>
+    (resolvedBase ??= (async () => {
+      const realBase = await realOrNull(base);
+      if (realBase === null) return { realBase, realRoot: null };
+      return { realBase, realRoot: await realpath(workspaceRoot) };
+    })());
+  return async (target) => {
+    const resolved = path.resolve(target);
+    if (!within(base, resolved)) throw new PathError(`${target} is outside ${base}`);
+    const { realBase, realRoot } = await bases();
+    if (realBase === null || realRoot === null) {
+      // Nothing is there yet, so nothing can lead out; a link to nowhere is refused.
+      if (lstatSync(base, { throwIfNoEntry: false })) throw new PathError(`${base} links to a folder that does not exist`);
       return;
     }
-    if (at === base) return;
-  }
+    if (!within(realRoot, realBase)) throw new PathError(`${base} links outside its workspace`);
+    for (let at = resolved; ; at = path.dirname(at)) {
+      const real = await realOrNull(at);
+      if (real !== null) {
+        if (!within(realBase, real)) throw new PathError(`${target} links outside ${base}`);
+        return;
+      }
+      if (at === base) return;
+    }
+  };
 }

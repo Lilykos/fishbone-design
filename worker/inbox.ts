@@ -6,7 +6,7 @@ import type { OrcaWorkerApi } from "orca/worker";
 import { createHash } from "node:crypto";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
-import { EMPTY_COMMENTS, MANIFEST_FILE, REQUESTS_DIR } from "../shared/design";
+import { MANIFEST_FILE, REQUESTS_DIR } from "../shared/design";
 import { t } from "../editor/i18n";
 import {
   agentDisplayName,
@@ -38,6 +38,7 @@ import { STATUS_ITEM } from "./commands";
 import { focusedWorkspace } from "./home";
 import { TWEAKS_FILE } from "../shared/tweaks";
 import { designDir, PathError } from "./paths";
+import { type DesignFacts, listFacts } from "./facts";
 import * as store from "./store";
 import { summarizePaths, watchRoot } from "./watch";
 import { resolveWorkspace, workspaceDisplayName, listWorkspaceRows, type HostCaller } from "./workspace";
@@ -78,6 +79,14 @@ async function isPlaceholder(root: string, slug: string, file: string): Promise<
     return (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
   }
 }
+
+/** One design's facts, read now (or kept from the last look when its files have not changed). */
+async function factsOf(root: string, slug: string): Promise<DesignFacts> {
+  return (await listFacts(root, [slug], false))[0]!;
+}
+
+/** Whether each page of a design is still the placeholder, kept with the facts of the files it was read from. */
+const placeholders = new WeakMap<DesignFacts, Promise<boolean[]>>();
 
 /** What the worker remembers per workspace (plugin storage, key `inbox:<ws>`). */
 interface Seen {
@@ -175,16 +184,11 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     });
   }
 
-  async function changedArtboards(root: string, slug: string, cutoff: number, own: Record<string, number>): Promise<string[]> {
-    const read = await store.readManifest(root, slug);
-    if (!read.manifest) return [];
-    const dir = designDir(root, slug);
-    // A stylesheet the pages share changes them all (the tweaks' own file doesn't count).
-    const sheets = (await readdir(dir).catch(() => [] as string[])).filter((name) => name.endsWith(".css") && name !== "tweaks.css");
-    const shared = Math.max(0, ...(await Promise.all(sheets.map((name) => mtimeOf(path.join(dir, name))))));
+  /** The artboards written since `cutoff` other than by the person. A stylesheet the pages share changes them all (the tweaks' own file doesn't count). */
+  function changedArtboards(facts: DesignFacts, cutoff: number, own: Record<string, number>): string[] {
     const changed: string[] = [];
-    for (const artboard of read.manifest.artboards) {
-      const at = Math.max(await mtimeOf(path.join(dir, artboard.file)), shared);
+    for (const artboard of facts.manifest?.artboards ?? []) {
+      const at = Math.max(facts.pageTimes.get(artboard.file) ?? 0, facts.sharedTime);
       if (at > cutoff && own[artboard.id] !== at) changed.push(artboard.id);
     }
     return changed;
@@ -211,26 +215,31 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
   }
 
   /** A design whose pages are still placeholders while no agent is drawing it was left half drawn (stopped, or the agent gave up). */
-  async function unfinishedOf(root: string, slug: string): Promise<{ unfinished?: { done: number; total: number } }> {
-    const read = await store.readManifest(root, slug);
-    if (!read.manifest || read.manifest.artboards.length === 0) return {};
-    const flags = await Promise.all(read.manifest.artboards.map((artboard) => isPlaceholder(root, slug, artboard.file)));
+  async function unfinishedOf(root: string, slug: string, facts: DesignFacts): Promise<{ unfinished?: { done: number; total: number } }> {
+    if (!facts.manifest || facts.manifest.artboards.length === 0) return {};
+    let looked = placeholders.get(facts);
+    if (!looked) {
+      // Kept with the facts, so a design whose files are unchanged is not read for its placeholders again.
+      looked = Promise.all(facts.manifest.artboards.map((artboard) => isPlaceholder(root, slug, artboard.file)));
+      placeholders.set(facts, looked);
+    }
+    const flags = await looked;
     const left = flags.filter(Boolean).length;
     return left > 0 ? { unfinished: { done: flags.length - left, total: flags.length } } : {};
   }
 
-  async function stateFor(ws: string, root: string, slug: string, seen: Seen, working: boolean, since?: number): Promise<DesignState> {
+  async function stateFor(ws: string, root: string, slug: string, facts: DesignFacts, seen: Seen, working: boolean, since?: number): Promise<DesignState> {
     const entry = seen.designs[slug];
     const cutoff = since ?? entry?.openedAt ?? seen.baseline;
-    const comments = (await store.readComments(root, slug).catch(() => EMPTY_COMMENTS)).comments;
-    const changed = await changedArtboards(root, slug, cutoff, entry?.own ?? {});
+    const comments = facts.comments;
+    const changed = changedArtboards(facts, cutoff, entry?.own ?? {});
     const reasons = {
       unsent: comments.filter((comment) => comment.status === "pending").length,
       resolved: comments.filter((comment) => comment.status === "resolved" && (comment.resolvedAt ?? 0) > cutoff && !entry?.ownResolved?.includes(comment.id)).length,
       changedArtboards: changed,
       // New: the agent drew it and the person has not looked at it finished. The canvas opening on it while it was drawn doesn't count (see `opened`).
       isNew: changed.length > 0 && (await createdAfter(root, slug, seen.baseline)) && (!entry || (await createdIn(ws)).includes(slug)),
-      ...(!working ? await unfinishedOf(root, slug) : {}),
+      ...(!working ? await unfinishedOf(root, slug, facts) : {}),
     };
     return { state: stateOf(reasons, working), reasons, lastOpenedAt: entry?.openedAt ?? null };
   }
@@ -310,7 +319,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     if (!rows.some((row) => row.agent && agentStateOf(row, now) === "working")) return null;
     const slugs = await listedSlugs(root);
     await adoptBriefed(ws, root, slugs, now);
-    const listed = await Promise.all(slugs.map(async (slug) => ({ slug, summary: await store.summarize(root, slug), updatedAt: await store.designUpdatedAt(root, slug) })));
+    const listed = (await listFacts(root, slugs)).map((facts, at) => ({ slug: slugs[at]!, summary: facts.summary, updatedAt: facts.updatedAt }));
     const found = await drawingOf(root, listed, seen, rows, now);
     if (found?.mode === "creating") await noteCreated(ws, found.slug, now);
     return found;
@@ -338,13 +347,17 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     if (listedOk) pruneOwned(ws, rows.filter((row) => row.agent).map((row) => row.terminalId).filter((id): id is string => !!id), now);
     const agent = summarizeAgents(rows, now);
     const before = touched ? cache.get(ws) : undefined;
-    const listed: Listed[] = await Promise.all(
-      slugs.map(async (slug) => {
-        const known = before?.get(slug);
-        if (known && !touched!.has(slug)) return { slug, summary: known.summary, updatedAt: known.updatedAt };
-        return { slug, summary: await store.summarize(root, slug), updatedAt: await store.designUpdatedAt(root, slug) };
-      }),
-    );
+    // A refresh after a change to some designs reads those; the others are taken from the last snapshot.
+    const reuse = (slug: string) => before?.get(slug) !== undefined && !touched!.has(slug);
+    const need = slugs.filter((slug) => !reuse(slug));
+    const read = await listFacts(root, need, need.length === slugs.length);
+    const facts = new Map(need.map((slug, at) => [slug, read[at]!]));
+    const listed: Listed[] = slugs.map((slug) => {
+      const known = before?.get(slug);
+      if (known && reuse(slug)) return { slug, summary: known.summary, updatedAt: known.updatedAt };
+      const mine = facts.get(slug)!;
+      return { slug, summary: mine.summary, updatedAt: mine.updatedAt };
+    });
     await adoptBriefed(ws, root, slugs, now);
     const found = await drawingOf(root, listed, seen, rows, now);
     // A design the agent made in this run is drawn until the run ends, even when every board exists already.
@@ -355,7 +368,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
         const working = drawing?.slug === design.slug;
         const known = before?.get(design.slug);
         if (known && !touched!.has(design.slug) && (known.state.state === "working") === working) return known;
-        return { ...design, state: await stateFor(ws, root, design.slug, seen, working) };
+        return { ...design, state: await stateFor(ws, root, design.slug, facts.get(design.slug) ?? (await factsOf(root, design.slug)), seen, working) };
       }),
     );
     cache.set(ws, new Map(designs.map((design) => [design.slug, design])));
@@ -588,12 +601,12 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
     },
     async designState(ws, root, slug, since) {
       const seen = await loadSeen(ws);
-      return stateFor(ws, root, slug, seen, (await drawingNow(ws, root, seen))?.slug === slug, since);
+      return stateFor(ws, root, slug, (await factsOf(root, slug)), seen, (await drawingNow(ws, root, seen))?.slug === slug, since);
     },
     async opened(ws, root, slug) {
       const seen = await loadSeen(ws);
       const working = (await drawingNow(ws, root, seen))?.slug === slug;
-      const before = await stateFor(ws, root, slug, seen, working);
+      const before = await stateFor(ws, root, slug, await factsOf(root, slug), seen, working);
       // The canvas open on a design while the agent draws it, for the first time, is watching it, not looking at it finished: that
       // stays new (no Changed tags, "Claude drew" in the panel) until the person opens it after the run.
       const watching = working && (await createdIn(ws, deps.now())).includes(slug);
@@ -602,7 +615,7 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
           stored.designs[slug] = { ...stored.designs[slug], openedAt: deps.now() };
         });
       }
-      const after = await stateFor(ws, root, slug, await loadSeen(ws), working);
+      const after = await stateFor(ws, root, slug, await factsOf(root, slug), await loadSeen(ws), working);
       orca.panels.post("dc.state", { ws, slug, state: after });
       void refresh(ws);
       return before;

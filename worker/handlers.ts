@@ -24,6 +24,7 @@ import { designKindSchema } from "../shared/design";
 import { assertInsideDesign, designDir, PathError } from "./paths";
 import { migrateOnOpen } from "./migrate";
 import * as store from "./store";
+import { listFacts } from "./facts";
 import { recheckRoot, summarizePaths, watchRoot } from "./watch";
 import { designHome, HostCodeError, isLocalRow, listWorkspaceRows, resolveRoot, resolveWorkspace, workspaceDisplayName, type HostCaller } from "./workspace";
 
@@ -168,7 +169,7 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
 
   handle("dc.list", ws, async (_input, root) => {
     const [initialized, slugs, version] = await Promise.all([store.isInitialized(root), store.listSlugs(root), store.listVersion(root)]);
-    const designs = await Promise.all(slugs.map((slug) => store.summarize(root, slug)));
+    const designs = (await listFacts(root, slugs)).map((facts) => facts.summary);
     if (initialized) await store.refreshGuide(root, deps.cli).catch(() => {});
     return { initialized, designs, version };
   });
