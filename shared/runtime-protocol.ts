@@ -1,6 +1,6 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
 import { z } from "../vendor/zod.js";
-import { commentStatusSchema, editTextSchema, isOneLine, moveStyleSchema, rectSchema, type TextTarget, textTargetSchema } from "./design";
+import { commentStatusSchema, editTextSchema, isOneLine, moveStyleSchema, rectSchema, regionSchema, type TextTarget, textTargetSchema } from "./design";
 
 /** Every message carries this marker, so the canvas ignores whatever else a design posts. */
 export const PROTOCOL_MARK = "design-canvas/1";
@@ -24,6 +24,8 @@ export const pickedSchema = z.object({
   html: z.string().max(1200).refine((html) => !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/.test(html), "No control characters other than line breaks and tabs"),
   /** In page coordinates. */
   rect: rectSchema,
+  /** A box the person dragged: the area the comment is on, in page px. The fields above are the element under its centre. */
+  region: regionSchema.optional(),
 });
 export type Picked = z.infer<typeof pickedSchema>;
 
@@ -34,6 +36,8 @@ export const pinSchema = z.object({
   dcId: z.string().optional(),
   path: z.string(),
   rect: rectSchema,
+  /** An area comment: the pin sits at its top-left corner, and its outline shows while the comment is selected. */
+  region: regionSchema.optional(),
 });
 export type Pin = z.infer<typeof pinSchema>;
 

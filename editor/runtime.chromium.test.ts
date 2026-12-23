@@ -425,6 +425,87 @@ test('T28: in Chrome, a tool key typed on a Greek layout reaches the canvas as i
   }
 })
 
+test('T05: in Chrome, a drag in Comment mode reports the box in page px at any zoom, a click still picks the element, and Escape cancels the drag', async () => {
+  if (!CHROME) {
+    console.log('skipped: no Chrome to load the documents in (set CHROME_PATH)')
+    return
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'dc-t05-'))
+  try {
+    // The page does what a person does with the Comment tool on: presses, drags and lets go on the page, in one step after another.
+    const driver = `<script>
+      var posted = [];
+      window.addEventListener('message', function (e) {
+        if (e.source !== window || !e.data || e.data.mark !== 'design-canvas/1') return;
+        posted.push({ type: e.data.type, tag: e.data.picked && e.data.picked.tag, dcId: e.data.picked && e.data.picked.dcId, region: e.data.picked && e.data.picked.region, key: e.data.key });
+      });
+      function tell(message) { window.dispatchEvent(new MessageEvent('message', { data: Object.assign({ mark: 'design-canvas/1' }, message), source: window })) }
+      function ptr(target, type, x, y) { target.dispatchEvent(new PointerEvent(type, { pointerId: 1, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y, bubbles: true, cancelable: true })) }
+      function click(target, x, y) { target.dispatchEvent(new MouseEvent('click', { button: 0, clientX: x, clientY: y, bubbles: true, cancelable: true })) }
+      function drag(target, from, to, then) {
+        ptr(target, 'pointerdown', from[0], from[1]);
+        ptr(target, 'pointermove', (from[0] + to[0]) / 2, (from[1] + to[1]) / 2);
+        ptr(target, 'pointermove', to[0], to[1]);
+        if (then) then();
+        ptr(target, 'pointerup', to[0], to[1]);
+        click(target, to[0], to[1]);
+      }
+      var steps = [];
+      var mid = function () { return document.getElementById('mid') };
+      // Zoom 1: a box of 300 x 200 page px from (100, 50); the element under its centre (250, 150) is #mid.
+      steps.push(function () { tell({ type: 'mode', mode: 'comment' }); tell({ type: 'zoom', zoom: 1 }); posted.length = 0; drag(mid(), [100, 50], [400, 250]) });
+      // Backwards, from the bottom-right: the same box.
+      steps.push(function () { posted.push({ type: 'next' }); drag(mid(), [400, 250], [100, 50]) });
+      // Zoom 0.5: 6 screen px are 12 page px. A 10 px move is no box (the click picks), a 400 x 200 page px drag is.
+      steps.push(function () { posted.push({ type: 'next' }); tell({ type: 'zoom', zoom: 0.5 }); drag(mid(), [100, 100], [110, 100]) });
+      steps.push(function () { posted.push({ type: 'next' }); drag(mid(), [100, 50], [500, 250]) });
+      // Zoom 2: 6 screen px are 3 page px, so a 5 px drag is a box; but under 8 x 8 page px it counts as a click.
+      steps.push(function () { posted.push({ type: 'next' }); tell({ type: 'zoom', zoom: 2 }); drag(mid(), [100, 100], [105, 105]) });
+      steps.push(function () { posted.push({ type: 'next' }); drag(mid(), [100, 100], [160, 130]) });
+      // A plain click picks the element, as before.
+      steps.push(function () { posted.push({ type: 'next' }); tell({ type: 'zoom', zoom: 1 }); ptr(mid(), 'pointerdown', 150, 100); ptr(mid(), 'pointerup', 150, 100); click(mid(), 150, 100) });
+      // Escape during the drag: no pick, the canvas hears no key, and the click after the release picks nothing either.
+      steps.push(function () { posted.push({ type: 'next' }); drag(mid(), [100, 50], [400, 250], function () { mid().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) }) });
+      // And the tool still works afterwards.
+      steps.push(function () { posted.push({ type: 'next' }); click(mid(), 150, 100) });
+      // Not in Move: the same drag picks nothing.
+      steps.push(function () { posted.push({ type: 'next' }); tell({ type: 'mode', mode: 'move' }); drag(mid(), [100, 50], [400, 250]) });
+      var at = 0;
+      var timer = setInterval(function () {
+        if (at < steps.length) { steps[at++](); return; }
+        clearInterval(timer);
+        document.body.insertAdjacentHTML('beforeend', '<pre id="result">' + JSON.stringify(posted) + '</pre>');
+      }, 100);
+    </script>`
+    const page = `<body style="margin:0"><div id="mid" data-dc-id="mid" style="position:absolute;left:0;top:0;width:700px;height:500px;background:#eee"><h1 style="margin:0">Hello</h1></div>${driver}</body>`
+    const file = join(dir, 'area.html')
+    writeFileSync(file, buildSrcdoc(page, 'tok'))
+    const dumped = await dumpInChrome(file, join(dir, 'profile'))
+    const hit = /<pre id="result">(\[[^<]*\])<\/pre>/.exec(dumped)
+    assert.ok(hit, 'the page reported its result')
+    type Posted = { type: string; tag?: string; dcId?: string; region?: { x: number; y: number; width: number; height: number }; key?: string }
+    const all = JSON.parse(hit[1]!) as Posted[]
+    // The messages of each step, between the markers.
+    const steps: Posted[][] = [[]]
+    for (const message of all) message.type === 'next' ? steps.push([]) : steps[steps.length - 1]!.push(message)
+    const picks = (step: Posted[]) => step.filter((message) => message.type === 'pick')
+    assert.deepEqual(picks(steps[0]!).map((p) => p.region), [{ x: 100, y: 50, width: 300, height: 200 }], 'zoom 1: the box in page px, and one pick (the click after the drag adds none)')
+    assert.equal(picks(steps[0]!)[0]!.dcId, 'mid', 'the other fields are the element under the box centre')
+    assert.deepEqual(picks(steps[1]!).map((p) => p.region), [{ x: 100, y: 50, width: 300, height: 200 }], 'dragged backwards: the same box')
+    assert.deepEqual(picks(steps[2]!).map((p) => p.region), [undefined], 'zoom 0.5: 10 page px are 5 screen px, which is a click')
+    assert.deepEqual(picks(steps[3]!).map((p) => p.region), [{ x: 100, y: 50, width: 400, height: 200 }], 'zoom 0.5: the box is in page px, not screen px')
+    assert.deepEqual(picks(steps[4]!).map((p) => p.region), [undefined], 'a box under 8 x 8 page px is a click, at any zoom')
+    assert.deepEqual(picks(steps[5]!).map((p) => p.region), [{ x: 100, y: 100, width: 60, height: 30 }], 'zoom 2: a short drag in page px is a box')
+    assert.deepEqual(picks(steps[6]!).map((p) => [p.region, p.tag]), [[undefined, 'div']], 'a plain click picks the element, as before')
+    assert.deepEqual(picks(steps[7]!), [], 'Escape cancels the drag: no pick, not even from the click that follows')
+    assert.deepEqual(steps[7]!.filter((message) => message.type === 'key'), [], 'and the canvas does not hear the Escape')
+    assert.equal(picks(steps[8]!).length, 1, 'the next click picks again')
+    assert.deepEqual(picks(steps[9]!), [], 'in the Move tool a drag draws no box')
+  } finally {
+    discard(dir)
+  }
+})
+
 test('in Chrome, a small button with a word is as wide as its word, two of them never overlap, and a small icon button stays a 22px square', async () => {
   if (!CHROME) {
     console.log('skipped: no Chrome to load the documents in (set CHROME_PATH)')

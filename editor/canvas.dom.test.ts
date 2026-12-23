@@ -247,6 +247,50 @@ test('the new-comment popover keeps the draft while stepping to the parent and b
   assert.equal((popoverNode(c)!.querySelector('textarea') as HTMLTextAreaElement).value, 'Make this bolder')
 })
 
+const region = { x: 320, y: 100, width: 320, height: 180 }
+
+test('T05: a pick with a region opens the popover for an area: the crumb says so, the parent and child steps are gone, and Add comment saves the region', async () => {
+  const c = await mount()
+  const posts: Array<{ type: string; pins?: Array<{ id: string; region?: unknown }>; selectedId?: string | null }> = []
+  const frame = c.$('[data-board="home"] iframe') as HTMLIFrameElement
+  ;(frame.contentWindow as unknown as { postMessage: (message: { type: string }) => void }).postMessage = (message) => void posts.push(message)
+  press(c, c.root, 'c')
+  fromPage(c, 'home', { type: 'pick', picked: { ...picked, region }, viewport: region, crumbs: ['body', 'main', 'h1'] })
+  const popover = popoverNode(c)!
+  assert.match(popover.querySelector('.dc-popover-where')!.textContent!, /^.+ › Area, 320 × 180$/)
+  assert.equal(popover.querySelectorAll('.dc-mini').length, 0, 'no parent or child step for a box')
+  assert.equal(c.root.querySelector('[aria-label="Select the parent element (Alt+↑)"]'), null)
+  // Alt+↑ while typing does not ask the page for a parent either.
+  const area = popover.querySelector('textarea')!
+  press(c, area, 'ArrowUp', { altKey: true })
+  assert.equal(posts.filter((p) => p.type === 'pick-step').length, 0)
+  typeInto(c, area, 'This corner is too busy')
+  click(c.byName('Add comment'))
+  await c.settle()
+  const anchor = c.fake.called('addComment')[0]!.args[2] as { tag: string; region?: unknown }
+  assert.deepEqual(anchor.region, region, 'the area is saved with the comment')
+  assert.equal(anchor.tag, 'h1', 'the other anchor fields are the element under the centre')
+  // The pin is placed from the region, and the page is told which comment is selected when it is opened again.
+  const saved = c.fake.state.comments.at(-1)!
+  fromPage(c, 'home', { type: 'ready', height: 900 })
+  fromPage(c, 'home', { type: 'pin', id: saved.id, viewport: region })
+  const last = posts.filter((p) => p.type === 'pins').at(-1)!
+  assert.deepEqual(last.pins!.find((pin) => pin.id === saved.id)!.region, region, 'the pin message carries the region, for the pin and the outline')
+  assert.equal(last.selectedId, saved.id)
+  assert.match(popoverNode(c)!.querySelector('.dc-popover-sub')!.textContent!, /Area, 320 × 180/, 'the open comment names the area too')
+  assert.ok(c.$$('.dc-item-where').some((node) => /^Area, 320 × 180 · /.test(node.textContent!)), 'and so does its card in the list')
+})
+
+test('T05: a pick without a region still has the steps, and a picked element comment has no region', async () => {
+  const c = await mount()
+  const popover = pick(c)
+  assert.equal(popover.querySelectorAll('.dc-mini').length, 2)
+  typeInto(c, popover.querySelector('textarea')!, 'Larger')
+  click(c.byName('Add comment'))
+  await c.settle()
+  assert.equal('region' in (c.fake.called('addComment')[0]!.args[2] as object), false)
+})
+
 test('adding a comment from the popover calls addComment with the draft and closes it', async () => {
   const c = await mount()
   const popover = pick(c)

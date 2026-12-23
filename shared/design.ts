@@ -104,6 +104,18 @@ export const rectSchema = z.object({
 });
 export type Rect = z.infer<typeof rectSchema>;
 
+/**
+ * An area a comment points at, in the page's own CSS px from its top-left corner. A box under 1 px has nothing to
+ * show, and nothing drawn on a page reaches past a million.
+ */
+export const regionSchema = z.object({
+  x: z.number().min(0).max(1_000_000),
+  y: z.number().min(0).max(1_000_000),
+  width: z.number().min(1).max(1_000_000),
+  height: z.number().min(1).max(1_000_000),
+});
+export type Region = z.infer<typeof regionSchema>;
+
 /** Where a comment points. Found again by `dcId`, then `path`, then the remembered position. */
 export const anchorSchema = z.object({
   artboardId: slugSchema,
@@ -118,6 +130,11 @@ export const anchorSchema = z.object({
   html: z.string().max(1200),
   /** The element's box in the page when the comment was written. */
   rect: rectSchema,
+  /**
+   * Set when the comment is on an area the person dragged out, which may hold no element or several. The fields
+   * above then describe the smallest element that contains the area's centre, so what reads an anchor still works.
+   */
+  region: regionSchema.optional(),
 });
 export type Anchor = z.infer<typeof anchorSchema>;
 

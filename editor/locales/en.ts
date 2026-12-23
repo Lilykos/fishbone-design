@@ -134,6 +134,7 @@ const en = {
   "addComment": "Add comment",
   "pickParent": "Select the parent element (Alt+↑)",
   "pickChild": "Back to the child element (Alt+↓)",
+  "areaName": "Area, {{width}} × {{height}}",
   "sendSheetTitleComments": "Send these comments",
   "sendSheetTitleBrief": "Send the brief",
   "sendSheetTitleTweaks": "Ask for tweaks",

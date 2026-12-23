@@ -22,10 +22,14 @@ export function formatComment(comment: Comment, manifest: Manifest | null): stri
   const artboard = manifest?.artboards.find((candidate) => candidate.id === anchor.artboardId);
   const where = artboard ? `${oneLine(artboard.title, 120)} (${oneLine(artboard.file, 200)})` : oneLine(anchor.artboardId, 63);
   const element = anchor.dcId ? `[data-dc-id="${oneLine(anchor.dcId, 120)}"]` : oneLine(anchor.path, 2000);
-  const lines = [
-    `#${comment.number} on ${where}`,
-    `  Element: <${oneLine(anchor.tag, 40)}> ${element}`,
-  ];
+  const lines = [`#${comment.number} on ${where}`];
+  if (anchor.region) {
+    const { x, y, width, height } = anchor.region;
+    lines.push(
+      `  Area: a box the person drew, not one element. Left ${Math.round(x)}px, top ${Math.round(y)}px, width ${Math.round(width)}px, height ${Math.round(height)}px, from the page's top-left corner`,
+      `  Element under its centre: <${oneLine(anchor.tag, 40)}> ${element}`,
+    );
+  } else lines.push(`  Element: <${oneLine(anchor.tag, 40)}> ${element}`);
   if (anchor.text) lines.push(`  Text: "${oneLine(anchor.text, 120)}"`);
   lines.push(`  Comment: ${comment.body.replace(/\n/g, "\n    ")}`);
   if (comment.status === "resolved" && comment.resolution) lines.push(`  Resolved: ${oneLine(comment.resolution, 200)}`);

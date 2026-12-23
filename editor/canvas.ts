@@ -353,8 +353,9 @@ function crumbNames(t: Translate, tags: readonly string[], picked: { tag: string
   return tags.map((tag, i) => (i === tags.length - 1 ? elementName(t, { tag, text: picked.text }) : friendlyTag(t, tag)));
 }
 
-/** What a designer calls an element: its text when it has some, else its kind ("Paragraph", "Button"). */
-function elementName(t: Translate, element: { tag: string; text?: string }): string {
+/** What a designer calls an element: its text when it has some, else its kind ("Paragraph", "Button"). A comment on an area is named by its size. */
+function elementName(t: Translate, element: { tag: string; text?: string; region?: { width: number; height: number } }): string {
+  if (element.region) return t("areaName", { width: String(Math.round(element.region.width)), height: String(Math.round(element.region.height)) });
   const text = (element.text ?? "").replace(/\s+/g, " ").trim();
   if (text) return text.length > 40 ? `${text.slice(0, 39)}…` : text;
   return friendlyTag(t, element.tag);
@@ -1727,6 +1728,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
           ...(comment.anchor.dcId ? { dcId: comment.anchor.dcId } : {}),
           path: comment.anchor.path,
           rect: comment.anchor.rect,
+          ...(comment.anchor.region ? { region: comment.anchor.region } : {}),
         }));
       post(board, { type: "pins", pins, selectedId, ...(pinPaint ? { pendingColor: pinPaint } : {}) });
     }
@@ -2211,18 +2213,20 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       const boardTitle = design?.artboards.find((candidate) => candidate.id === state.boardId)?.title ?? state.boardId;
       // The place leads as one label, as in the family mockup: the artboard, then the element ("DESKTOP, PRICING VARIANT › HEADING"). The ↑ ↓ that step to the parent or the child sit at its end, so nothing overlaps.
       const where = el("span", "dc-popover-where", `${boardTitle} › ${target}`);
-      where.title = [boardTitle, ...(state.crumbs.length ? crumbNames(t, state.crumbs, state.picked) : [target])].join(" › ");
+      where.title = [boardTitle, ...(state.crumbs.length && !state.picked.region ? crumbNames(t, state.crumbs, state.picked) : [target])].join(" › ");
       // Orca: step to the parent (↑) or back to the child (↓), also with Alt+↑/↓ while typing.
       const board = boards.get(state.boardId);
       const step = (dir: "parent" | "child") => {
         if (board) post(board, { type: "pick-step", dir });
       };
-      head.append(
-        el("b", "", t("newComment")),
-        where,
-        button(t("pickParent"), "arrowUp", () => step("parent"), "dc-btn dc-icon dc-mini"),
-        button(t("pickChild"), "arrowDown", () => step("child"), "dc-btn dc-icon dc-mini"),
-      );
+      head.append(el("b", "", t("newComment")), where);
+      // A box the person drew has no parent or child to step to.
+      if (!state.picked.region) {
+        head.append(
+          button(t("pickParent"), "arrowUp", () => step("parent"), "dc-btn dc-icon dc-mini"),
+          button(t("pickChild"), "arrowDown", () => step("child"), "dc-btn dc-icon dc-mini"),
+        );
+      }
       const box = composer(state.draft, t("addComment"), t("adding"), async (text) => {
           const owner = slug;
           if (!owner) return;
@@ -2248,7 +2252,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         state.draft = area.value;
       });
       area?.addEventListener("keydown", (event) => {
-        if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+        if (state.picked.region || !event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
         event.preventDefault();
         step(event.key === "ArrowUp" ? "parent" : "child");
       });
