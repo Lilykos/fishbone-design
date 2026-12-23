@@ -127,7 +127,7 @@ async function boot(): Promise<void> {
         if (chosen) {
           onConfirm?.();
           const target = chosen === RESUME ? {} : { terminalId: chosen };
-          const sent = await request("dc.send", { ws, ...(req.slug ? { slug: req.slug } : {}), kind: req.kind, text: req.text, ...target }, SEND_TIMEOUT);
+          const sent = await request("dc.send", { ws, ...(req.slug ? { slug: req.slug } : {}), kind: req.kind, text: req.text, ...(req.image ? { image: req.image } : {}), ...target }, SEND_TIMEOUT);
           if (typeof sent?.terminalId === "string") lastTarget = sent.terminalId;
           return true;
         }
@@ -135,7 +135,7 @@ async function boot(): Promise<void> {
       const launch = async (choice: { agent?: string; nativePicker?: boolean }): Promise<boolean> => {
         const result = req.slug
           ? await request("dc.launch", { ws, slug: req.slug, kind: req.kind, text: req.text, ...choice }, SEND_TIMEOUT)
-          : await request("dc.start", { ws, brief: req.brief ?? req.text, ...(req.designKind ? { kind: req.designKind } : {}), ...choice }, SEND_TIMEOUT);
+          : await request("dc.start", { ws, brief: req.brief ?? req.text, ...(req.designKind ? { kind: req.designKind } : {}), ...(req.image ? { image: req.image } : {}), ...(req.url ? { url: req.url } : {}), ...choice }, SEND_TIMEOUT);
         if (result?.cancelled) return false;
         if (typeof result?.terminalId === "string") lastTarget = result.terminalId;
         return true;
@@ -154,7 +154,7 @@ async function boot(): Promise<void> {
         async onSend(terminalId) {
           // RESUME: no terminal, so the worker resumes the design's recorded session first.
           const target = terminalId === RESUME ? {} : { terminalId };
-          const sent = await request("dc.send", { ws, ...(req.slug ? { slug: req.slug } : {}), kind: req.kind, text: req.text, ...target }, SEND_TIMEOUT);
+          const sent = await request("dc.send", { ws, ...(req.slug ? { slug: req.slug } : {}), kind: req.kind, text: req.text, ...(req.image ? { image: req.image } : {}), ...target }, SEND_TIMEOUT);
           if (typeof sent?.terminalId === "string") lastTarget = sent.terminalId;
         },
         async onLaunch(agent) { await launch({ agent }); },

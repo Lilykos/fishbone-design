@@ -21,6 +21,8 @@ import { createInbox } from "./inbox";
 import { BoundedCache, Transfers, UploadBuffer } from "./chunks";
 import { newDesignPrompt } from "../shared/prompts";
 import { designKindSchema } from "../shared/design";
+import { checkUrl, URL_MAX } from "../shared/starters";
+import { claimImage, createImageUploads, discardImage, ImageError, isImageName, requireImage, storeImage } from "./images";
 import { assertInsideDesign, designDir, PathError } from "./paths";
 import { migrateOnOpen } from "./migrate";
 import * as store from "./store";
@@ -32,6 +34,14 @@ const design = ws.extend({ slug: slugSchema });
 const offset = z.number().int().min(0);
 /** The snapshot a chunked read began (worker/chunks.ts Transfers); absent on its first piece. */
 const transfer = z.string().max(64).optional();
+/** A stored image's name: the only form the worker writes, so nothing else can name a path. */
+const imageName = z.string().max(64).refine(isImageName, "Not a stored image");
+/** An http(s) address on one line without credentials; the value is the normalised address. */
+const startUrl = z.string().max(URL_MAX).transform((text, context) => {
+  const checked = checkUrl(text);
+  if (!checked.ok) context.addIssue({ code: "custom", message: `Not a usable web address (${checked.problem})` });
+  return checked.ok ? checked.url : z.NEVER;
+});
 
 /** An error that reaches the frame with this code (Orca passes `code` through). */
 function coded(code: string, message: string): Error {
@@ -40,7 +50,7 @@ function coded(code: string, message: string): Error {
 
 function translate(error: unknown): unknown {
   if (error instanceof store.ConflictError) return coded("conflict", error.message);
-  if (error instanceof PathError) return coded("invalid_params", error.message);
+  if (error instanceof PathError || error instanceof ImageError) return coded("invalid_params", error.message);
   if (error instanceof HostCodeError) return coded(error.code, error.message);
   if (error instanceof z.ZodError) return coded("invalid_params", error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; "));
   return error;
@@ -94,6 +104,7 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
   );
   const exports = new Transfers<{ fileName: string }>({ ttlMs: CACHE_TTL_MS, maxSize: EXPORT_TRANSFER_CHARS, now: deps.now }, { fileName: "" });
   const uploads = new UploadBuffer();
+  const imageUploads = createImageUploads();
   const unwatch = new Map<string, () => void>();
   // A removed workspace's panel watch is stopped and forgotten, so no watcher is kept for a workspace that is gone.
   const removed = orca.events.on("workspace.removed", (event) => {
@@ -283,6 +294,18 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
     store.importDesign(root, Buffer.from(uploads.take(id), "base64"), deps.cli),
   );
 
+  // Pictures come the same way, and are stored under .briefs/ with a name the worker chooses (worker/images.ts).
+  handle("dc.image.begin", ws, async () => ({ id: imageUploads.begin() }));
+  handle("dc.image.part", ws.extend({ id: z.string(), part: z.string() }), async ({ id, part }) => {
+    imageUploads.append(id, part);
+    return {};
+  });
+  handle("dc.image.commit", ws.extend({ id: z.string() }), async ({ id }, root) => storeImage(root, imageUploads.take(id), deps.now()));
+  handle("dc.image.discard", ws.extend({ image: imageName }), async ({ image }, root) => {
+    await discardImage(root, image);
+    return {};
+  });
+
   handle("dc.watch", ws, async ({ ws: workspaceId }, root) => {
     if (!unwatch.has(workspaceId)) {
       unwatch.set(
@@ -332,9 +355,16 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
       kind: z.enum(["comments", "tweaks", "apply-tweaks", "fix", "new"]),
       text: z.string().min(1).max(200_000),
       terminalId: z.string().min(1).optional(),
+      image: imageName.optional(),
     }),
-    async ({ ws: workspaceId, slug, kind, text, terminalId }, root) =>
-      agents.send(host, { workspaceId, root, cwd: (await resolveWorkspace(host, workspaceId)).cwd, slug: slug ?? null, kind, text, terminalId }, deps.now()),
+    async ({ ws: workspaceId, slug, kind, text, terminalId, image }, root) => {
+      if (image) await requireImage(root, image);
+      // A send that fails keeps the picture: the send sheet stays open for another try with the same request. The frame
+      // removes it when the person gives up (dc.image.discard), and one nobody removed is swept after a day.
+      const sent = await agents.send(host, { workspaceId, root, cwd: (await resolveWorkspace(host, workspaceId)).cwd, slug: slug ?? null, kind, text, terminalId }, deps.now());
+      if (image) await claimImage(root, image);
+      return sent;
+    },
   );
 
   const launchChoice = { agent: z.string().min(1).max(64).optional(), nativePicker: z.boolean().optional() };
@@ -351,9 +381,21 @@ export function registerHandlers(orca: OrcaWorkerApi, deps: HandlerDeps = { now:
 
   handle(
     "dc.start",
-    ws.extend({ brief: z.string().trim().min(1).max(20_000), kind: designKindSchema.optional(), ...launchChoice }),
-    async ({ ws: workspaceId, brief, kind, ...choice }, root, signal) =>
-      agents.start(host, { ...choice, workspaceId, root, cwd: (await resolveWorkspace(host, workspaceId)).cwd, text: newDesignPrompt(brief, kind), signal, cli: deps.cli }, deps.now()),
+    ws
+      .extend({ brief: z.string().trim().max(20_000), kind: designKindSchema.optional(), image: imageName.optional(), url: startUrl.optional(), ...launchChoice })
+      // Words, a screenshot or an address is enough; one of them is needed.
+      .refine((input) => input.brief !== "" || input.image !== undefined || input.url !== undefined, { message: "brief: Say what the design should be, or add a screenshot or an address", path: ["brief"] }),
+    async ({ ws: workspaceId, brief, kind, image, url, ...choice }, root, signal) => {
+      if (image) await requireImage(root, image);
+      // A start that fails keeps the picture for another try from the send sheet, as dc.send does.
+      const result = await agents.start(
+        host,
+        { ...choice, workspaceId, root, cwd: (await resolveWorkspace(host, workspaceId)).cwd, text: newDesignPrompt(brief, kind, { image, url }), signal, cli: deps.cli },
+        deps.now(),
+      );
+      if (image) await (result.cancelled ? discardImage(root, image) : claimImage(root, image)).catch(() => {});
+      return result;
+    },
   );
 
   // Where the agent is, what it is drawing, and what needs the person (see shared/inbox.ts).

@@ -19,6 +19,8 @@ export const promptKind = (kind: StartKind): DesignKind | undefined => (kind ===
 export interface KindControl {
   node: HTMLElement;
   value(): StartKind;
+  /** Picks a kind from code (a template that fits one); `onChange` is told like for a click. */
+  set(kind: StartKind): void;
 }
 
 /** One segmented control (Wireframe · High fidelity · Other). `className` is the host's own segment style. */
@@ -52,5 +54,13 @@ export function createKindControl(options: {
     }
   }
   sync();
-  return { node, value: () => current };
+  return {
+    node,
+    value: () => current,
+    set(kind) {
+      current = kind;
+      sync();
+      options.onChange?.(kind);
+    },
+  };
 }

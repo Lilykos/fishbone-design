@@ -8,6 +8,7 @@ import type { TweakValues } from "../shared/tweaks";
 import type { ArtboardView, DesignView } from "../shared/views";
 import type { CanvasApi } from "./canvas";
 import { newDesignPrompt } from "../shared/prompts";
+import { uploadImage } from "../shared/starters";
 import { t } from "./i18n";
 
 export type Requester = (name: string, input: unknown) => Promise<any>;
@@ -21,6 +22,9 @@ export interface SendRequest {
   brief?: string;
   /** The design kind picked for a new design (the prompt already names it). */
   designKind?: DesignKind;
+  /** A new design's stored screenshot (its name under design/.briefs/) and web address; the worker keeps the image once the request is delivered. */
+  image?: string;
+  url?: string;
   /** What the send sheet shows in place of `text`, in the person's words. */
   summary?: string;
   /** The agent the person picked beside the Send button; the sheet opens with it chosen. */
@@ -142,6 +146,7 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = {}, 
       kind: request.kind,
       text: request.text,
       ...(request.terminalId ? { terminalId: request.terminalId } : {}),
+      ...(request.image ? { image: request.image } : {}),
     });
   }
 
@@ -219,9 +224,26 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = {}, 
     async openManifest(slug) {
       await call("dc.openManifest", { slug });
     },
-    async startDesign(brief, designKind) {
+    async startDesign(brief, designKind, source = {}) {
       await call("dc.init");
-      await deliver({ text: newDesignPrompt(brief, designKind), kind: "new", slug: null, brief, designKind, summary: brief });
+      // The screenshot is stored when Create is pressed; whatever happens to the request after, an image it did not use is removed.
+      const image = source.image ? await uploadImage(source.image, (name, input) => call(name, input)) : undefined;
+      const url = source.url;
+      try {
+        await deliver({
+          text: newDesignPrompt(brief, designKind, { ...(image ? { image } : {}), ...(url ? { url } : {}) }),
+          kind: "new",
+          slug: null,
+          brief,
+          designKind,
+          summary: brief || url || t("starterShotQuote"),
+          ...(image ? { image } : {}),
+          ...(url ? { url } : {}),
+        });
+      } catch (error) {
+        if (image) await call("dc.image.discard", { image }).catch(() => {});
+        throw error;
+      }
     },
     renameDesign: async (slug, title) => {
       await call("dc.rename", { slug, title });

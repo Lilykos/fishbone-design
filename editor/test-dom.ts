@@ -293,7 +293,7 @@ export function makeFake(overrides: Partial<FakeState> = {}): Fake {
       preferred: null,
       nativePicker: state.nativePicker,
     }),
-    startDesign: async (brief, kind) => record('startDesign', brief, kind),
+    startDesign: async (brief, kind, source) => record('startDesign', brief, kind, source),
     sendTarget: async () => 'New Claude in Playground',
     openManifest: async (slug) => record('openManifest', slug),
     renameDesign: async (...args) => record('renameDesign', ...args),

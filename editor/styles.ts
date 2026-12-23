@@ -1,6 +1,7 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
 import { COMMENT_CURSOR } from "./cursors";
 import { PIN_COLORS } from "../shared/pin-colors";
+import { startersCss } from "../shared/starters-ui";
 
 /** The colors the canvas chrome uses; main.ts reads them from Orca's --orca-* variables. */
 export interface ThemeColors {
@@ -605,4 +606,7 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
   .dc-root .dc-popover, .dc-root .dc-menu, .dc-root .dc-sheet, .dc-root .dc-modal > .dc-card, .dc-root .dc-toast:not(.dc-toast-swap) { animation-name: dc-fade; animation-duration: 120ms; animation-timing-function: linear; }
   .dc-root .dc-toast.dc-leaving, .dc-root .dc-modal.dc-leaving { animation-name: dc-fade-out; }
 }
+${startersCss({ fg: "var(--dc-fg)", muted: "var(--dc-muted)", line: "var(--dc-border)", hover: "color-mix(in srgb, var(--dc-fg) 6%, transparent)", press: "color-mix(in srgb, var(--dc-fg) 12%, transparent)", bg: "var(--dc-bg)", ring: "var(--dc-ring)", danger: "var(--dc-danger-ink)" })}
+.dc-card > .sx { margin-top: 8px; }
+.dc-card > .sx + .dc-target { margin-top: 8px; }
 `;

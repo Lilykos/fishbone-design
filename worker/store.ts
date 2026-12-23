@@ -23,6 +23,7 @@ import {
   manifestSchema,
   type MoveStyle,
   README_FILE,
+  BRIEFS_DIR,
   REQUESTS_DIR,
   slugSchema,
   type TextTarget,
@@ -817,7 +818,7 @@ function safeSegments(name: string): string[] | null {
 }
 
 /** Folders under design/ that are not designs and that an import must not write into. */
-const RESERVED = new Set([TRASH_DIR, CANVAS_FILE, README_FILE]);
+const RESERVED = new Set([TRASH_DIR, BRIEFS_DIR, CANVAS_FILE, README_FILE]);
 
 /**
  * The shared files (paths relative to design/) that a staged design's pages refer to, directly or through
