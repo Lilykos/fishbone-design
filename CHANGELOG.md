@@ -2,6 +2,47 @@
 
 ## Unreleased
 
+**New on the canvas**
+
+- **Comment on an area:** in Comment mode, drag a box on an artboard to comment on that part of the page, empty
+  space included. A click still picks an element. The pin sits at the box's corner, and the agent is told the box in
+  px and the element under its middle.
+- **Images on comments:** paste, drop or attach up to three images (PNG, JPEG, WebP or GIF, 5 MB each) in the comment
+  box. They show as thumbnails in the box and under Review, and the agent's request names each file so it can look
+  at it. They travel with the design's zip.
+- **Reopen with a reply:** a resolved comment has a Reopen button and a one-line reply field. The comment goes back
+  to not sent with its number and pin, and the next request carries what the agent said it did and what you answered.
+- **Checks tab:** a third tab beside Review and Tweaks lists text with too little contrast, images without a
+  description, pages that scroll sideways at their artboard's width and text cut off by its box. Each finding shows
+  its element on the artboard and can be added as a comment, one at a time or all at once. A page that could not be
+  checked says so and is never counted as fine.
+- **Artboard width:** drag an artboard's right edge, or click its size, to see the page at another width. Mobile,
+  Tablet and Desktop are one click away, the keyboard works on the handle, and Undo brings the old width back.
+- **See before and Restore:** the pages are kept just before each request that changes a design. History shows
+  **See before** on each round, a read-only look at the pages as they were with the ones that differ marked, and
+  **Restore**, which first keeps the pages as they are now so it can be undone. The newest 20 rounds are kept, in
+  the design's `.snapshots/` folder.
+- **Export:** **Export PNG** in an artboard's menu (its size label, or a right-click) saves a 2x picture of the whole
+  artboard. **Export as HTML** in the design's menu saves the design as one file that opens in any browser and
+  prints one artboard per page, which is how to get a PDF.
+
+**New designs**
+
+- **Start from a template, a screenshot or a URL:** a row under the brief, in the panel and on the canvas. A template
+  fills the brief with a few sentences to edit. A screenshot (PNG, JPEG or WebP, up to 8 MB) is saved in
+  `fishbone-design/.briefs/` and the agent is told to look at it first. A web address is passed to the agent to open
+  itself; the plugin never fetches it.
+
+**Fixed**
+
+- **Canvas folder:** the panel and the drawing banner keep up when the designs move between `fishbone-design/` and
+  an older canvas folder, without restarting (#74).
+- **Checklist previews:** while an agent draws, only the artboard whose page or stylesheet changed loads its small
+  preview again (#91).
+- **Zip import:** an archive with two files or folders whose names differ only by capital letters or accent encoding
+  is refused before anything is written, with a message that names them (#92).
+- **Large workspaces:** a workspace with hundreds of designs lists in about a tenth of a second, where it took about
+  a second.
 - **Small buttons with a word:** the Cancel and Delete buttons of the delete question in the design menu no longer
   draw on top of each other, Try again on the load-error banner no longer runs under its close button, and Show more
   on a long comment is as wide as its words.
