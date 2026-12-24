@@ -8844,12 +8844,13 @@ var artboardSchema = kp.object({
   x: kp.number().int().min(-1e6).max(1e6).optional(),
   y: kp.number().int().min(-1e6).max(1e6).optional()
 });
+var MAX_ARTBOARDS = 48;
 var manifestSchema = kp.object({
   version: kp.literal(1),
   title: kp.string().min(1).max(200),
   kind: designKindSchema,
   description: kp.string().max(4e3).optional(),
-  artboards: kp.array(artboardSchema).min(1).max(48),
+  artboards: kp.array(artboardSchema).min(1).max(MAX_ARTBOARDS),
   /** Controls the canvas shows beside the design, each driving a CSS custom property. */
   tweaks: tweaksListSchema.optional()
 }).superRefine((manifest, ctx) => {
@@ -8869,7 +8870,7 @@ var manifestSchema = kp.object({
 function caseClash(files) {
   const seen = /* @__PURE__ */ new Map();
   for (const file of files) {
-    const key = file.toLowerCase();
+    const key = file.normalize("NFC").toLowerCase();
     const other = seen.get(key);
     if (other !== void 0 && other !== file) return [other, file];
     seen.set(key, file);
@@ -8881,6 +8882,12 @@ var rectSchema = kp.object({
   y: kp.number(),
   width: kp.number(),
   height: kp.number()
+});
+var regionSchema = kp.object({
+  x: kp.number().min(0).max(1e6),
+  y: kp.number().min(0).max(1e6),
+  width: kp.number().min(1).max(1e6),
+  height: kp.number().min(1).max(1e6)
 });
 var anchorSchema = kp.object({
   artboardId: slugSchema,
@@ -8894,7 +8901,12 @@ var anchorSchema = kp.object({
   /** The start of the element's HTML. */
   html: kp.string().max(1200),
   /** The element's box in the page when the comment was written. */
-  rect: rectSchema
+  rect: rectSchema,
+  /**
+   * Set when the comment is on an area the person dragged out, which may hold no element or several. The fields
+   * above then describe the smallest element that contains the area's centre, so what reads an anchor still works.
+   */
+  region: regionSchema.optional()
 });
 var PX = "-?\\d+(?:\\.\\d+)?px";
 var SIZE = "\\d+(?:\\.\\d+)?px";
@@ -8912,6 +8924,17 @@ var textTargetSchema = kp.object({
 });
 var editTextSchema = kp.string().max(2e4);
 var commentStatusSchema = kp.enum(["pending", "sent", "resolved"]);
+var THREAD_LIMIT = 20;
+var threadEntrySchema = kp.object({
+  by: kp.enum(["agent", "you"]),
+  text: kp.string().max(2e3),
+  at: kp.number()
+});
+var COMMENTS_DIR = ".comments";
+var COMMENT_IMAGE_LIMIT = 3;
+var COMMENT_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+var COMMENT_IMAGE_NAME = /^(c-[a-z0-9]{4,32})-([1-9]\d?)\.(png|jpg|webp|gif)$/;
+var commentImageSchema = kp.string().max(64).regex(COMMENT_IMAGE_NAME, "A comment image's file name");
 var commentSchema = kp.object({
   id: kp.string().regex(/^c-[a-z0-9]{4,32}$/),
   /** Shown on the pin; never reused within a design. */
@@ -8923,7 +8946,11 @@ var commentSchema = kp.object({
   sentAt: kp.number().optional(),
   resolvedAt: kp.number().optional(),
   /** What the agent says it changed. */
-  resolution: kp.string().max(2e3).optional()
+  resolution: kp.string().max(2e3).optional(),
+  /** The exchange before the latest round, oldest first: set when a resolved comment is reopened. */
+  thread: kp.array(threadEntrySchema).max(THREAD_LIMIT).optional(),
+  /** The pictures the person attached: file names in the design's .comments/ folder, at most COMMENT_IMAGE_LIMIT. */
+  images: kp.array(commentImageSchema).max(COMMENT_IMAGE_LIMIT).optional()
 });
 var commentsFileSchema = kp.object({
   version: kp.literal(1),
@@ -8950,17 +8977,29 @@ function oneLine(text, max) {
   const flat = text.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}\u2026` : flat;
 }
-function formatComment(comment, manifest) {
+function formatComment(comment, manifest, slug) {
   const { anchor } = comment;
   const artboard = manifest?.artboards.find((candidate) => candidate.id === anchor.artboardId);
   const where = artboard ? `${oneLine(artboard.title, 120)} (${oneLine(artboard.file, 200)})` : oneLine(anchor.artboardId, 63);
   const element = anchor.dcId ? `[data-dc-id="${oneLine(anchor.dcId, 120)}"]` : oneLine(anchor.path, 2e3);
-  const lines = [
-    `#${comment.number} on ${where}`,
-    `  Element: <${oneLine(anchor.tag, 40)}> ${element}`
-  ];
+  const lines = [`#${comment.number} on ${where}`];
+  if (anchor.region) {
+    const { x: x2, y: y2, width, height } = anchor.region;
+    lines.push(
+      `  Area: a box the person drew, not one element. Left ${Math.round(x2)}px, top ${Math.round(y2)}px, width ${Math.round(width)}px, height ${Math.round(height)}px, from the page's top-left corner`,
+      `  Element under its centre: <${oneLine(anchor.tag, 40)}> ${element}`
+    );
+  } else lines.push(`  Element: <${oneLine(anchor.tag, 40)}> ${element}`);
   if (anchor.text) lines.push(`  Text: "${oneLine(anchor.text, 120)}"`);
   lines.push(`  Comment: ${comment.body.replace(/\n/g, "\n    ")}`);
+  if (comment.images?.length && slug) {
+    for (const image of comment.images) lines.push(`  Image: ${DESIGN_DIR}/${oneLine(slug, 63)}/${COMMENTS_DIR}/${oneLine(image, 64)}`);
+    lines.push(`  Look at ${comment.images.length === 1 ? "that image" : "those images"} before you change anything: ${comment.images.length === 1 ? "it shows" : "they show"} what the person means.`);
+  }
+  if (comment.thread?.length) {
+    lines.push("  Earlier exchange on this comment, oldest first:");
+    for (const entry of comment.thread) lines.push(`    ${entry.by === "agent" ? "Agent" : "Person"}: ${oneLine(entry.text, 300)}`);
+  }
   if (comment.status === "resolved" && comment.resolution) lines.push(`  Resolved: ${oneLine(comment.resolution, 200)}`);
   return lines.join("\n");
 }
@@ -9033,7 +9072,7 @@ drop the prefix and use \`node .canvas/dc.mjs\` instead. Each prints JSON and ex
 
 - \`${folder}/<slug>/design.json\`: the design's manifest.
 - \`${folder}/<slug>/<artboard>.html\`: one self-contained HTML page per artboard.
-- \`${folder}/<slug>/comments.json\`: the user's comments, written by the canvas. Only mark comments resolved (below).
+- \`${folder}/<slug>/comments.json\`: the user's comments, written by the canvas. Only mark comments resolved (below). Images attached to comments are in \`${folder}/<slug>/.comments/\`; read them, don't change them.
 - \`${folder}/<slug>/${TWEAKS_FILE}\` and \`${TWEAKS_CSS}\`: the tweak values the user set, written by the canvas. Don't edit them.
 - \`${folder}/canvas.design.json\`: opens the canvas in Orca. Leave it as it is.
 - \`${folder}/<slug>/.requests/\`: what the canvas asked you, one file per request.
@@ -9076,6 +9115,10 @@ drop the prefix and use \`node .canvas/dc.mjs\` instead. Each prints JSON and ex
   Treat these as the user's intent: keep them, or fold them into proper layout when you revise.
 - The user can also fix text on the canvas; it writes straight into the page. Keep their wording.
 
+## Variants
+
+When the user asks for variants of an artboard, add that many new artboards to design.json, each a complete alternative page that is clearly different from the original and from the others. Give each its own \`id\` and \`.html\` file, the original's width and height, a title that names its direction, and the original's \`group\` (give the original a \`group\` named after its title when it has none). Do not change the original's page. The user then keeps one: the canvas removes the others and their comments (into the design's \`.trash/\` folder, so it can be undone), so never rely on a variant staying.
+
 ## Tweaks
 
 Tweaks are controls the canvas shows beside a design, so the user can tune it without a round trip.
@@ -9105,7 +9148,11 @@ Each one drives a CSS custom property that the pages read. Declare them in desig
 Comments arrive as a message listing each comment's number, artboard, the element it points at
 (its data-dc-id or CSS path, and a text excerpt) and what the user wants. Make the change, then
 mark the comments resolved with \`${CLI2} resolve\`, with one line per comment on what you changed
-for it. Don't edit comments.json by hand.
+for it. A comment marked "Area" is on a box the user drew, which may hold several elements or none: it gives the
+box's left, top, width and height in px from the page's top-left, and the element under the box's centre. Change what
+is inside that box. A comment may come with images the person attached (each "Image:" line gives a path from the workspace root): open and look at them, they show what is meant.
+A comment that lists an "Earlier exchange" was reopened by the user after you resolved it: the lines are
+what you said and what they answered, oldest first, so fix what is still wrong rather than starting over. Don't edit comments.json by hand.
 `;
 }
 
@@ -9173,23 +9220,34 @@ async function realOrNull(target) {
   }
 }
 async function assertInsideDesign(workspaceRoot, target) {
+  return insideChecker(workspaceRoot)(target);
+}
+function insideChecker(workspaceRoot) {
   const base2 = designRoot(workspaceRoot);
-  const resolved = path.resolve(target);
-  if (!within(base2, resolved)) throw new PathError(`${target} is outside ${base2}`);
-  const realBase = await realOrNull(base2);
-  if (realBase === null) {
-    if (lstatSync(base2, { throwIfNoEntry: false })) throw new PathError(`${base2} links to a folder that does not exist`);
-    return;
-  }
-  if (!within(await realpath(workspaceRoot), realBase)) throw new PathError(`${base2} links outside its workspace`);
-  for (let at2 = resolved; ; at2 = path.dirname(at2)) {
-    const real = await realOrNull(at2);
-    if (real !== null) {
-      if (!within(realBase, real)) throw new PathError(`${target} links outside ${base2}`);
+  let resolvedBase = null;
+  const bases = () => resolvedBase ??= (async () => {
+    const realBase = await realOrNull(base2);
+    if (realBase === null) return { realBase, realRoot: null };
+    return { realBase, realRoot: await realpath(workspaceRoot) };
+  })();
+  return async (target) => {
+    const resolved = path.resolve(target);
+    if (!within(base2, resolved)) throw new PathError(`${target} is outside ${base2}`);
+    const { realBase, realRoot } = await bases();
+    if (realBase === null || realRoot === null) {
+      if (lstatSync(base2, { throwIfNoEntry: false })) throw new PathError(`${base2} links to a folder that does not exist`);
       return;
     }
-    if (at2 === base2) return;
-  }
+    if (!within(realRoot, realBase)) throw new PathError(`${base2} links outside its workspace`);
+    for (let at2 = resolved; ; at2 = path.dirname(at2)) {
+      const real = await realOrNull(at2);
+      if (real !== null) {
+        if (!within(realBase, real)) throw new PathError(`${target} links outside ${base2}`);
+        return;
+      }
+      if (at2 === base2) return;
+    }
+  };
 }
 
 // worker/inline.ts
@@ -9303,18 +9361,24 @@ async function inlineHtml(html, htmlFile, allowedRoot, options = {}) {
     if (!collect && ++references > MAX_INLINED_FILES) throw new PageBudgetError("page_too_many_files", `${name} refers to files more than ${MAX_INLINED_FILES} times`);
     const relative = fileNameOf(stripQuery(reference));
     let file;
-    try {
-      file = await resolveInside(allowedRoot, fromDir, relative);
-    } catch (error) {
-      if (error.code === "ENOENT") files.add(path2.resolve(fromDir, relative));
-      return null;
+    const given = options.overrides?.get(path2.resolve(fromDir, relative));
+    if (given) file = path2.resolve(fromDir, relative);
+    else {
+      try {
+        file = await resolveInside(allowedRoot, fromDir, relative);
+      } catch (error) {
+        if (error.code === "ENOENT") files.add(path2.resolve(fromDir, relative));
+        return null;
+      }
     }
+    if (options.allow && !options.allow(file)) return null;
     files.add(file);
     if (collect && (!needBytes || expanded.has(file))) return null;
     if (collect) expanded.add(file);
     let read2 = reads.get(file);
     if (!read2) {
       read2 = (async () => {
+        if (given) return given;
         try {
           const info = await stat(file);
           if (!info.isFile() || info.size > MAX_ASSET_BYTES) return null;
@@ -9424,7 +9488,7 @@ ${code}
 // worker/store.ts
 import { randomBytes, createHash } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { link, lstat, mkdir, open, readdir as readdir2, readFile as readFile3, realpath as realpath2, rename as rename2, rm as rm2, stat as stat2, utimes, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, open, readdir as readdir2, readFile as readFile3, realpath as realpath2, rename as rename2, rm as rm2, rmdir, stat as stat2, utimes, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import path3 from "node:path";
 
@@ -9630,10 +9694,13 @@ async function refreshGuide(root, cli) {
   if (current === guide || current !== null && !isOrcaGuide) return;
   await writeFileAtomic(readme, guide);
 }
-async function readManifest(root, slug) {
+function readManifest(root, slug) {
+  return manifestOf(slug, async () => readFile3(await inDesign(root, slug, MANIFEST_FILE), "utf8"));
+}
+async function manifestOf(slug, load) {
   let text;
   try {
-    text = await readFile3(await inDesign(root, slug, MANIFEST_FILE), "utf8");
+    text = await load();
   } catch (error) {
     return { manifest: null, error: isMissing(error) ? `${slug}/${MANIFEST_FILE} is missing` : describe(error) };
   }
@@ -9673,11 +9740,13 @@ async function listSlugs(root) {
   }
   return slugs.sort();
 }
-async function readComments(root, slug) {
-  const file = await inDesign(root, slug, COMMENTS_FILE);
+function readComments(root, slug) {
+  return commentsOf(slug, async () => readFile3(await inDesign(root, slug, COMMENTS_FILE), "utf8"));
+}
+async function commentsOf(slug, load) {
   let text;
   try {
-    text = await readFile3(file, "utf8");
+    text = await load();
   } catch (error) {
     if (isMissing(error)) return EMPTY_COMMENTS;
     throw error;
@@ -9694,9 +9763,17 @@ function updateComments(root, slug, change) {
     } catch (error) {
       throw isMissing(error) ? new Error("That design no longer exists.") : error;
     }
-    const { file, result } = change(await readComments(root, slug));
-    await writeFileAtomic(await inDesign(root, slug, COMMENTS_FILE), `${JSON.stringify(commentsFileSchema.parse(file), null, 2)}
+    const { file, result, undo, after } = await change(await readComments(root, slug));
+    try {
+      await writeFileAtomic(await inDesign(root, slug, COMMENTS_FILE), `${JSON.stringify(commentsFileSchema.parse(file), null, 2)}
 `);
+    } catch (error) {
+      await undo?.().catch(() => {
+      });
+      throw error;
+    }
+    await after?.().catch(() => {
+    });
     return result;
   });
 }
@@ -9769,6 +9846,7 @@ async function markCreated(root, slug, requestId) {
 `);
 }
 var MAX_EXPORT_BYTES = 20 * 1024 * 1024;
+var MAX_EXPORT_HTML_CHARS = 60 * 1024 * 1024;
 var MAX_IMPORT_BYTES = 50 * 1024 * 1024;
 async function readStorage(root, slug) {
   const [comments, tweaks2] = await Promise.all([
@@ -9784,6 +9862,9 @@ function storageErrorOf(storage) {
 }
 async function summarize(root, slug) {
   const [read2, storage] = await Promise.all([readManifest(root, slug), readStorage(root, slug)]);
+  return summaryOf(slug, read2, storage);
+}
+function summaryOf(slug, read2, storage) {
   const openComments = storage.comments.filter(isOpen).length;
   const storageError = storageErrorOf(storage);
   if (!read2.manifest) return { slug, title: slug, kind: null, artboards: 0, openComments, error: read2.error, storageError };
@@ -9811,7 +9892,7 @@ async function renderArtboard(root, slug, artboard) {
     await assertInsideDesign(root, dir);
     const file = await resolveInside(dir, dir, artboard.file);
     const source = await readPageSource(file);
-    const { html, files } = await inlineHtml(source, file, designRoot(root));
+    const { html, files } = await inlineHtml(source, file, await realpath2(designRoot(root)));
     const keys = await Promise.all([file, ...files].map(statKey));
     return { ...artboard, html, error: null, version: hash(keys), source: contentHash(source) };
   } catch (error) {
@@ -9819,10 +9900,24 @@ async function renderArtboard(root, slug, artboard) {
     return { ...artboard, html: null, error: message, version: "missing", source: "missing" };
   }
 }
-async function readTweakValues(root, slug) {
+var keepRecordSchema = kp.object({
+  version: kp.literal(1),
+  keptId: slugSchema,
+  /** The kept artboard's entry before and after the keep, as the manifest held them. */
+  keptBefore: artboardSchema,
+  keptAfter: artboardSchema,
+  removed: kp.array(kp.object({ index: kp.number().int().min(0).max(1e3), artboard: artboardSchema })).min(1).max(48),
+  /** Their comments as comments.json held them (kept whole, with any field a newer version adds), and every comment's id in file order. */
+  comments: kp.array(kp.looseObject({ id: kp.string() })).max(5e3),
+  commentOrder: kp.array(kp.string()).max(5e3)
+});
+function readTweakValues(root, slug) {
+  return tweakValuesOf(slug, async () => readFile3(await inDesign(root, slug, TWEAKS_FILE), "utf8"));
+}
+async function tweakValuesOf(slug, load) {
   let text;
   try {
-    text = await readFile3(await inDesign(root, slug, TWEAKS_FILE), "utf8");
+    text = await load();
   } catch (error) {
     if (isMissing(error)) return {};
     throw error;
@@ -10037,7 +10132,7 @@ async function read(root, args) {
   const manifest = await readManifest(root, slug);
   if (!manifest.manifest) throw invalid(manifest.error);
   const comments = (await readComments(root, slug)).comments.filter((comment) => all || isOpen(comment));
-  const listed = comments.map((comment) => ({ id: comment.id, number: comment.number, status: comment.status, text: formatComment(comment, manifest.manifest) }));
+  const listed = comments.map((comment) => ({ id: comment.id, number: comment.number, status: comment.status, text: formatComment(comment, manifest.manifest, slug), ...comment.images?.length ? { images: comment.images.map((image) => `${DESIGN_DIR}/${slug}/${COMMENTS_DIR}/${image}`) } : {} }));
   let values;
   try {
     values = await readTweakValues(root, slug);
@@ -10096,7 +10191,14 @@ async function validate(root, args) {
     const clash = caseClash(manifest.manifest.artboards.map((artboard) => artboard.file));
     if (clash) problems.push(`${slug}: ${clash[0]} and ${clash[1]} are one file on macOS and Windows; rename one of them`);
     try {
-      await readComments(root, slug);
+      const { comments } = await readComments(root, slug);
+      for (const comment of comments) {
+        for (const image of comment.images ?? []) {
+          if (!statSync(path4.join(designDir(root, slug), COMMENTS_DIR, image), { throwIfNoEntry: false })?.isFile()) {
+            problems.push(`${slug}/comments.json: ${comment.id} lists the image ${image}, which is not in ${slug}/${COMMENTS_DIR}/`);
+          }
+        }
+      }
     } catch (error) {
       problems.push(`${slug}/comments.json: ${error.message}`);
     }

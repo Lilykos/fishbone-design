@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 **New on the canvas**
 
@@ -16,6 +16,13 @@
   description, pages that scroll sideways at their artboard's width and text cut off by its box. Each finding shows
   its element on the artboard and can be added as a comment, one at a time or all at once. A page that could not be
   checked says so and is never counted as fine.
+- **Variants:** **Ask for variants…** in an artboard's menu asks the agent for 2 or 3 complete alternatives of that
+  artboard, with an optional line on what to explore. They sit beside the original, each marked "1 of 3". **Keep
+  this one** removes the rest of the group and their comments, into the design's `.trash/`, and can be undone
+  right after.
+- **Build it:** **Build this design…** and **Build this artboard…** hand the design to the agent to build in your
+  project's own code. The request names the pages, the tweak values in effect and what was decided in review, and
+  tells the agent to follow the project's framework and components and leave `fishbone-design/` alone.
 - **Artboard width:** drag an artboard's right edge, or click its size, to see the page at another width. Mobile,
   Tablet and Desktop are one click away, the keyboard works on the handle, and Undo brings the old width back.
 - **See before and Restore:** the pages are kept just before each request that changes a design. History shows

@@ -54,6 +54,10 @@ More on the canvas:
   selecting and commenting, so the design works as it would in a browser.
 - **Artboards:** drag an artboard's right edge to see its page at another width; its size label (or a right-click)
   opens a menu with Mobile, Tablet and Desktop, and **Export PNG** for a 2x picture of the whole artboard.
+- **Variants:** **Ask for variants…** in an artboard's menu asks the agent for 2 or 3 alternatives, drawn beside the
+  original and marked "1 of 3". **Keep this one** removes the others (it can be undone right after).
+- **Build it:** when a design is approved, **Build this design…** (design menu) or **Build this artboard…** (artboard
+  menu) asks the agent to build it in your project's code, with the tweak values and what was decided in review.
 - **Checks:** the **Checks** tab lists text with too little contrast, images without a description, pages that scroll
   sideways and text cut off by its box. Click a finding to see its element; **Add as comment** sends it with the rest.
 - **Export:** the canvas's design menu exports a design as a zip to import elsewhere, or with **Export as HTML** as
