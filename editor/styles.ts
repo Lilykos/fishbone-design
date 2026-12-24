@@ -630,7 +630,8 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-variants-field > label, .dc-variants-legend { font-size: 12px; line-height: 18px; font-weight: 600; color: var(--dc-fg); }
 .dc-variants-count { display: inline-flex; align-self: flex-start; padding: 2px; gap: 2px; border-radius: 8px; background: color-mix(in srgb, var(--dc-fg) 6%, var(--dc-opaque)); }
 .dc-variants-option { font: inherit; font-size: 12px; line-height: 18px; padding: 3px 12px; border: 0; border-radius: 6px; background: none; color: var(--dc-muted); cursor: pointer; }
-.dc-variants-option:hover { color: var(--dc-fg); }
+.dc-variants-option:hover:not(:disabled) { color: var(--dc-fg); }
+.dc-variants-option:disabled { cursor: default; opacity: .5; }
 .dc-variants-option.dc-on { background: var(--dc-opaque); color: var(--dc-fg); font-weight: 600; box-shadow: 0 0 0 1px var(--dc-border); }
 .dc-variants-option:focus-visible, .dc-variants-explore:focus-visible { outline: 2px solid Highlight; outline-offset: 1px; }
 .dc-variants-explore { font: inherit; font-size: 12px; min-height: 28px; padding: 4px 8px; border-radius: 6px; border: 0; color: var(--dc-fg);

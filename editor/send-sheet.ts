@@ -126,7 +126,7 @@ export interface SheetOptions {
   /** Fact labels and values shown in a row under the title (Comments, Design, Artboard). */
   facts?: Array<[string, string]>;
   /** Variants: the person picks 2 or 3 and may say what to explore; `compose` makes the request from them. The request shown is rewritten as they choose. */
-  variants?: { count: number; explore: string; compose(count: number, explore: string): string };
+  variants?: { count: number; explore: string; compose(count: number, explore: string): string; /** The most the design has room for (2 or 3). */ max?: number };
   /** Hears the request's text whenever the choices above rewrite it, so what is sent is what the person last saw. */
   onText?(text: string): void;
   /** One line under the title that tells without blocking (a build's open comments). */
@@ -173,7 +173,8 @@ function showIdle(control: HTMLButtonElement, idle: Node[]): void {
 /** How many variants, and what to explore: each change makes the request again and hands it to `show`. */
 function variantsControls(choice: NonNullable<SheetOptions["variants"]>, show: (text: string) => void): HTMLElement {
   const box = el("div", "dc-variants");
-  let count = choice.count === 3 ? 3 : 2;
+  const max = choice.max === 2 ? 2 : 3;
+  let count = choice.count === 3 && max === 3 ? 3 : 2;
   const group = el("div", "dc-variants-count");
   group.setAttribute("role", "radiogroup");
   group.setAttribute("aria-label", t("variantsCount"));
@@ -191,6 +192,8 @@ function variantsControls(choice: NonNullable<SheetOptions["variants"]>, show: (
     radio.setAttribute("type", "button");
     radio.setAttribute("role", "radio");
     radio.dataset.count = String(value);
+    // A design holds 48 artboards: a count it has no room for is shown, but can't be picked.
+    if (value > max) radio.disabled = true;
     radio.addEventListener("click", () => select(value));
     return radio;
   });
@@ -208,6 +211,7 @@ function variantsControls(choice: NonNullable<SheetOptions["variants"]>, show: (
   group.addEventListener("keydown", (event) => {
     if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
     event.preventDefault();
+    if (max === 2) return;
     select(count === 2 ? 3 : 2);
     radios.find((radio) => Number(radio.dataset.count) === count)?.focus();
   });

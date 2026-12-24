@@ -33,7 +33,7 @@ export interface SendRequest {
   /** Fact labels and values for the sheet's top row (Comments, Design, Artboard). */
   facts?: Array<[string, string]>;
   /** Variants: the sheet lets the person choose how many and what to explore, and `compose` writes the request from that. */
-  variants?: { count: number; explore: string; compose(count: number, explore: string): string };
+  variants?: { count: number; explore: string; compose(count: number, explore: string): string; max?: number };
   /** One line the sheet shows without blocking the send (a build's open comments). */
   note?: string;
   /** The sheet opens whatever "Show the request before sending" says, and shows the exact request open: the request needs a decision first. */

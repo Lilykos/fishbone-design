@@ -1,5 +1,5 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
-import { type Anchor, type Comment, COMMENT_IMAGE_LIMIT, COMMENT_IMAGE_TYPES, commentImageProblem, type CommentStatus, DESIGN_DIR, type DesignKind, isOpen, type MoveStyle, type Rect, SIZE_PRESETS, type TextTarget, type ThreadEntry } from "../shared/design";
+import { type Anchor, type Comment, COMMENT_IMAGE_LIMIT, COMMENT_IMAGE_TYPES, commentImageProblem, type CommentStatus, DESIGN_DIR, type DesignKind, isOpen, MAX_ARTBOARDS, type MoveStyle, type Rect, SIZE_PRESETS, type TextTarget, type ThreadEntry } from "../shared/design";
 import { applyTweaksPrompt, buildPrompt, commentsPrompt, fixDesignPrompt, tweaksPrompt, variantsPrompt } from "../shared/prompts";
 import { agentKindName } from "../shared/agent-name";
 import type { DefaultAgent } from "../shared/settings";
@@ -3589,6 +3589,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const id = board.view.id;
     // The look at earlier pages shows a snapshot's manifest: a request is about the pages as they are now.
     if (!owner || !manifest || looking || askingVariants || !manifest.artboards.some((artboard) => artboard.id === id)) return;
+    // A design holds MAX_ARTBOARDS artboards; the agent's validate refuses more, so the sheet only offers what fits.
+    const room = MAX_ARTBOARDS - manifest.artboards.length;
+    if (room < 2) {
+      toast(t("variantsNoRoom", { count: String(manifest.artboards.length), max: String(MAX_ARTBOARDS) }), { error: true });
+      return;
+    }
     askingVariants = true;
     const compose = (count: number, explore: string) => variantsPrompt(owner, manifest, id, count, explore);
     try {
@@ -3601,7 +3607,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
           [t("factDesign"), manifest.title],
           [t("factArtboard"), board.view.title],
         ],
-        variants: { count: 2, explore: "", compose },
+        variants: { count: 2, explore: "", compose, max: Math.min(3, room) },
       });
       toast(t("variantsAsked", { title: board.view.title }), { ok: true });
     } catch (error) {

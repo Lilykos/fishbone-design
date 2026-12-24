@@ -387,6 +387,7 @@ const en = {
   "variantsExplore": "What to explore (optional)",
   "variantsExplorePlaceholder": "A denser layout, a calmer palette, a different hero…",
   "variantsAsked": "Asked for variants of {{title}}. They appear here as the agent draws them.",
+  "variantsNoRoom": "This design has {{count}} artboards, and a design holds {{max}} at most, so there is no room for 2 variants. Remove an artboard first.",
   "variantPosition": "{{n}} of {{total}}",
   "variantPositionTip": "Variant {{n}} of {{total}} in {{group}}",
   "variantKeep": "Keep this one",

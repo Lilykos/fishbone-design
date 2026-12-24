@@ -189,7 +189,7 @@ test('T12: a build request for all artboards names every page with its path, tit
   const text = buildPrompt('pricing', buildDesign(), {}, [], null)
   assert.match(text, /^Please build the design "Pricing page" in this project's code/)
   assert.match(text, /- fishbone-design\/pricing\/desktop\.html: "Desktop", 1440 × 900 px/)
-  assert.match(text, /- fishbone-design\/pricing\/mobile\.html: "Mobile", 390 wide, as tall as its content px/)
+  assert.match(text, /- fishbone-design\/pricing\/mobile\.html: "Mobile", 390 px wide, as tall as its content$/m)
 })
 
 test('T12: a build request for one artboard names only that page', () => {
@@ -225,6 +225,14 @@ test('T12: at most 30 resolved comments are listed, the newest ones', () => {
   assert.equal(lines.length, BUILD_NOTES_MAX)
   assert.equal(lines[0], '- #45 on Desktop: Note 45')
   assert.equal(lines.at(-1), '- #16 on Desktop: Note 16')
+  assert.match(buildPrompt('pricing', buildDesign(), {}, many, null), /newest first, the latest 30\)/)
+})
+
+test('review: "the latest 30" is said only when the artboard built has more than 30 decisions, not the whole design', () => {
+  const many = Array.from({ length: 45 }, (_, i) => resolved(i + 1, 'desktop', `Note ${i + 1}`, i + 1))
+  const text = buildPrompt('pricing', buildDesign(), {}, [...many, resolved(50, 'mobile', 'Cards stack')], 'mobile')
+  assert.match(text, /\(what was changed after the comments, newest first\):/)
+  assert.ok(!text.includes('the latest 30'))
 })
 
 test('T12: a note with line breaks or control characters stays one line, and cannot start a paragraph or a list item', () => {
