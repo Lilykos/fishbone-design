@@ -624,7 +624,7 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-sheet-head { display: flex; flex-direction: column; gap: 2px; }
 .dc-sheet .dc-facts { padding: 0; gap: 4px 24px; }
 .dc-sheet-note { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 6px; font-size: 12px; line-height: 18px; color: var(--dc-fg);
-  background: color-mix(in srgb, var(--dc-warning-ink) 12%, var(--dc-opaque)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dc-warning-ink) 35%, transparent); }
+  background: color-mix(in srgb, var(--dc-warning) 16%, var(--dc-surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dc-warning) 40%, transparent); }
 .dc-variants { display: flex; flex-direction: column; gap: 12px; }
 .dc-variants-field { display: flex; flex-direction: column; gap: 6px; }
 .dc-variants-field > label, .dc-variants-legend { font-size: 12px; line-height: 18px; font-weight: 600; color: var(--dc-fg); }
