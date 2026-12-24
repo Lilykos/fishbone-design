@@ -41,6 +41,9 @@
   preview again (#91).
 - **Zip import:** an archive with two files or folders whose names differ only by capital letters or accent encoding
   is refused before anything is written, with a message that names them (#92).
+- **Linked workspace paths:** in a workspace whose path goes through a link (anything under `/tmp` on macOS, a
+  linked projects folder), pages are shown with their stylesheets and images again, and a zip export carries the
+  shared files its pages use.
 - **Large workspaces:** a workspace with hundreds of designs lists in about a tenth of a second, where it took about
   a second.
 - **Small buttons with a word:** the Cancel and Delete buttons of the delete question in the design menu no longer

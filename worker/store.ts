@@ -889,8 +889,11 @@ export const MAX_EXPORT_BYTES = 20 * 1024 * 1024;
 export async function exportDesign(root: string, slug: string): Promise<{ fileName: string; zip: Buffer }> {
   const read = await readManifest(root, slug);
   if (!read.manifest) throw new Error(read.error);
-  const base = designRoot(root);
-  const dir = await inDesign(root, slug);
+  const linked = designRoot(root);
+  // The pages' paths have their links followed, so the canvas folder is taken by its real path too: a workspace reached
+  // through a link (such as /tmp on macOS) would otherwise export without the shared files its pages use.
+  const base = await realpath(linked);
+  const dir = path.join(base, path.relative(linked, await inDesign(root, slug)));
   const files: string[] = [];
   await walk(dir, files);
   for (const artboard of read.manifest.artboards) {
@@ -1364,7 +1367,9 @@ async function renderArtboard(root: string, slug: string, artboard: Artboard): P
     await assertInsideDesign(root, dir);
     const file = await resolveInside(dir, dir, artboard.file);
     const source = await readPageSource(file);
-    const { html, files } = await inlineHtml(source, file, designRoot(root));
+    // The page's path has its links followed, so the canvas folder is taken by its real path too: a workspace reached
+    // through a link (such as /tmp on macOS) would otherwise show its pages without their stylesheets and images.
+    const { html, files } = await inlineHtml(source, file, await realpath(designRoot(root)));
     const keys = await Promise.all([file, ...files].map(statKey));
     return { ...artboard, html, error: null, version: hash(keys), source: contentHash(source) };
   } catch (error) {

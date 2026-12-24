@@ -1,8 +1,10 @@
 import { assert, test } from 'orca/testing'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { makeRoot } from '../tests/helpers.ts'
-import { isInitialized, listSlugs, readDesignAgents, readManifest, summarize, viewArtboard, viewDesignMeta } from './store.ts'
+import { readZip } from './zip.ts'
+import { exportDesign, isInitialized, listSlugs, readDesignAgents, readManifest, summarize, viewArtboard, viewDesignMeta } from './store.ts'
 
 test('listSlugs ignores trash, dotfolders and folders without design.json', async () => {
   const root = makeRoot()
@@ -71,4 +73,25 @@ test('RR2-2: viewDesignMeta hands each page to keep before the next page is read
   const studio = await viewArtboard(root, 'sample-alternatives', 'studio-mac')
   assert.equal(view.artboards.find((page) => page.id === 'studio-mac')!.source, studio.source)
   assert.ok(view.artboards.every((page) => page.html === null))
+})
+
+test('a workspace reached through a link shows its pages with their files inlined, and exports the shared files they use', async () => {
+  const real = makeRoot(['minimal'])
+  const dir = path.join(real, 'fishbone-design/minimal')
+  mkdirSync(path.join(real, 'fishbone-design/systems'))
+  writeFileSync(path.join(real, 'fishbone-design/systems/base.css'), 'body { outline: 3px solid rgb(1, 2, 3); }')
+  writeFileSync(path.join(dir, 'extra.css'), 'body { color: rgb(4, 5, 6); }')
+  const page = path.join(dir, 'a.html')
+  writeFileSync(page, `<link rel="stylesheet" href="extra.css"><link rel="stylesheet" href="../systems/base.css">${readFileSync(page, 'utf8')}`)
+  const linked = path.join(mkdtempSync(path.join(tmpdir(), 'dc-link-')), 'ws')
+  symlinkSync(real, linked)
+  for (const root of [real, linked]) {
+    const view = await viewArtboard(root, 'minimal', 'a')
+    assert.equal(view.error, null)
+    assert.ok(view.html!.includes('rgb(4, 5, 6)'), `the design's own stylesheet is inlined (${root === linked ? 'through the link' : 'directly'})`)
+    assert.ok(view.html!.includes('rgb(1, 2, 3)'), 'and the shared one')
+    const names = readZip((await exportDesign(root, 'minimal')).zip).map((entry) => entry.name)
+    assert.ok(names.includes('minimal/extra.css') && names.includes('minimal/a.html'))
+    assert.ok(names.includes('systems/base.css'), 'the shared file travels with the export')
+  }
 })
