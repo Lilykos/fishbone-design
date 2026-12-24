@@ -7,6 +7,7 @@ import type { AgentRow, RequestKind } from "../shared/protocol";
 import { DEFAULT_AGENTS, type DefaultAgent } from "../shared/settings";
 import { button, el } from "./dom";
 import { describeFailure } from "./errors";
+import { EXPLORE_MAX } from "../shared/prompts";
 import { holdModal } from "./modal";
 import { claudeMark, icon } from "./icons";
 import { t } from "./i18n";
@@ -124,6 +125,14 @@ export interface SheetOptions {
   summary?: string;
   /** Fact labels and values shown in a row under the title (Comments, Design, Artboard). */
   facts?: Array<[string, string]>;
+  /** Variants: the person picks 2 or 3 and may say what to explore; `compose` makes the request from them. The request shown is rewritten as they choose. */
+  variants?: { count: number; explore: string; compose(count: number, explore: string): string; /** The most the design has room for (2 or 3). */ max?: number };
+  /** Hears the request's text whenever the choices above rewrite it, so what is sent is what the person last saw. */
+  onText?(text: string): void;
+  /** One line under the title that tells without blocking (a build's open comments). */
+  note?: string;
+  /** The exact request is shown open, not behind "Show what the agent will read". */
+  showRequest?: boolean;
   /** Called once the person confirms in the sheet, as the send or launch starts. */
   onConfirm?(): void;
   rows: readonly AgentRow[];
@@ -142,6 +151,8 @@ const TITLES: Record<RequestKind, string> = {
   "apply-tweaks": "sendSheetTitleApplyTweaks",
   fix: "sendSheetTitleFix",
   new: "sendSheetTitleBrief",
+  variants: "sendSheetTitleVariants",
+  build: "sendSheetTitleBuild",
 };
 
 /** Swaps a button's content for a pulsing dot and a busy label; `restore` puts its own content back. */
@@ -157,6 +168,64 @@ function showBusy(control: HTMLButtonElement, label: string): Node[] {
 function showIdle(control: HTMLButtonElement, idle: Node[]): void {
   control.textContent = "";
   control.append(...idle);
+}
+
+/** How many variants, and what to explore: each change makes the request again and hands it to `show`. */
+function variantsControls(choice: NonNullable<SheetOptions["variants"]>, show: (text: string) => void): HTMLElement {
+  const box = el("div", "dc-variants");
+  const max = choice.max === 2 ? 2 : 3;
+  let count = choice.count === 3 && max === 3 ? 3 : 2;
+  const group = el("div", "dc-variants-count");
+  group.setAttribute("role", "radiogroup");
+  group.setAttribute("aria-label", t("variantsCount"));
+  const input = el("input", "dc-variants-explore") as HTMLInputElement;
+  input.type = "text";
+  input.id = "dc-variants-explore";
+  input.maxLength = EXPLORE_MAX;
+  input.value = choice.explore;
+  input.placeholder = t("variantsExplorePlaceholder");
+  const label = el("label", "", t("variantsExplore"));
+  label.setAttribute("for", input.id);
+  const again = () => show(choice.compose(count, input.value));
+  const radios = [2, 3].map((value) => {
+    const radio = el("button", "dc-variants-option", t(value === 2 ? "variantsTwo" : "variantsThree"));
+    radio.setAttribute("type", "button");
+    radio.setAttribute("role", "radio");
+    radio.dataset.count = String(value);
+    // A design holds 48 artboards: a count it has no room for is shown, but can't be picked.
+    if (value > max) radio.disabled = true;
+    radio.addEventListener("click", () => select(value));
+    return radio;
+  });
+  const select = (value: number, rewrite = true) => {
+    count = value;
+    for (const radio of radios) {
+      const on = Number(radio.dataset.count) === count;
+      radio.setAttribute("aria-checked", String(on));
+      // One tab stop for the group; the arrow keys move inside it.
+      radio.tabIndex = on ? 0 : -1;
+      radio.classList.toggle("dc-on", on);
+    }
+    if (rewrite) again();
+  };
+  group.addEventListener("keydown", (event) => {
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+    event.preventDefault();
+    if (max === 2) return;
+    select(count === 2 ? 3 : 2);
+    radios.find((radio) => Number(radio.dataset.count) === count)?.focus();
+  });
+  input.addEventListener("input", again);
+  group.append(...radios);
+  const countField = el("div", "dc-variants-field");
+  const countLabel = el("span", "dc-variants-legend", t("variantsCount"));
+  countField.append(countLabel, group);
+  const exploreField = el("div", "dc-variants-field");
+  exploreField.append(label, input);
+  box.append(countField, exploreField);
+  // The request already shows the first choice; only a change by the person rewrites it.
+  select(count, false);
+  return box;
 }
 
 /** Shows the sheet; resolves true once sent or launched, false when cancelled. */
@@ -206,10 +275,21 @@ export function openSendSheet(options: SheetOptions): Promise<boolean> {
       }
       sheet.append(facts);
     }
+    if (options.note) {
+      const note = el("div", "dc-sheet-note", options.note);
+      note.setAttribute("role", "status");
+      sheet.append(note);
+    }
+    if (options.variants) sheet.append(variantsControls(options.variants, (text) => {
+      request.textContent = text;
+      options.onText?.(text);
+    }));
     // What the agent reads, in plain words when there is a summary; the request itself (file names, commands) is one click away.
     if (options.summary) sheet.append(el("pre", "", options.summary));
+    const request = el("pre", "", options.text);
     const full = el("details");
-    full.append(el("summary", "", t("sendSheetFull")), el("pre", "", options.text));
+    if (options.showRequest) full.open = true;
+    full.append(el("summary", "", t("sendSheetFull")), request);
     const discs = el("div", "dc-discs");
     discs.append(full);
     sheet.append(discs);

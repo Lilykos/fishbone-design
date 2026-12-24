@@ -163,7 +163,7 @@ export function stateOf(reasons: DesignState["reasons"], working: boolean): Desi
 
 // ---- The banner sentence ------------------------------------------------------------------------
 
-export type BannerKind = "facts" | "drawing" | "revising" | "working" | "needs-answer" | "review";
+export type BannerKind = "facts" | "drawing" | "revising" | "building" | "working" | "needs-answer" | "review";
 /** The banner's colour: neutral when idle, info blue while the agent draws, amber when something needs the person. */
 export type BannerTone = "neutral" | "live" | "needs";
 
@@ -192,6 +192,8 @@ export interface BannerInput {
   focus?: string | null;
   /** Slugs of the designs the agent made from nothing and has not been asked about since: "drew", not "revised". */
   created?: readonly string[];
+  /** The agent's turn is on a request to build the design in the project: nothing is being drawn. */
+  building?: { slug: string | null } | null;
   /** Every design of the workspace. */
   designs: { slug: string; title: string; state: DesignState; updatedAt: number }[];
 }
@@ -218,6 +220,12 @@ export function bannerFor(input: BannerInput, say: Say): Banner {
     return { kind: "needs-answer", tone: "needs", text: say("bannerNeedsAnswer", { agent: name }), short: say("bannerShortAnswer", { agent: name }), slug: null, round: null };
   }
   if (agent.state === "working") {
+    // A build request changes nothing in the design folder: whoever is on it is building, and no design is "being drawn".
+    if (input.building) {
+      const title = designs.find((design) => design.slug === input.building!.slug)?.title;
+      const values = { agent: drawer, design: title ?? "" };
+      return { kind: "building", tone: "live", text: say(title ? "bannerBuilding" : "bannerBuildingNoDesign", values), short: say("bannerShortBuilding", values), slug: null, round: null };
+    }
     if (drawing?.mode === "creating") {
       const values = { agent: drawer, design: drawing.title, position: String(drawing.position), total: String(drawing.total) };
       return { kind: "drawing", tone: "live", text: say("bannerDrawing", values), short: say("bannerShortDrawing", values), slug: drawing.slug, round: null };
@@ -314,7 +322,7 @@ export interface CommentRounds {
 /** A request recorded in design/<slug>/.requests/. */
 export interface RequestRecord {
   file: string;
-  /** The request kind in its name: comments, tweaks, apply-tweaks, fix or new. */
+  /** The request kind in its name: comments, tweaks, apply-tweaks, fix, new, variants or build. */
   kind: string;
   at: number;
 }
@@ -353,7 +361,7 @@ export function groupRounds(comments: readonly Comment[], requests: readonly Req
 
 /** The time in a request's file name (`20260102-030405-comments.md`, UTC), or null when the name isn't one. */
 export function parseRequestName(file: string): RequestRecord | null {
-  const match = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-(comments|tweaks|apply-tweaks|fix|new)(?:-\d+)?\.md$/.exec(file);
+  const match = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-(comments|tweaks|apply-tweaks|fix|new|variants|build)(?:-\d+)?\.md$/.exec(file);
   if (!match) return null;
   const [, y, mo, d, h, mi, s, kind] = match;
   return { file, kind: kind!, at: Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s)) };

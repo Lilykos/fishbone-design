@@ -213,6 +213,7 @@ export function makeFake(overrides: Partial<FakeState> = {}): Fake {
     ...overrides,
   }
   const calls: Call[] = []
+  const kept_: Array<{ artboards: ArtboardView[]; comments: Comment[] }> = []
   const failures = new Map<string, Error>()
   const holds = new Map<string, Promise<void>>()
   const record = async (name: string, ...args: unknown[]) => {
@@ -233,7 +234,7 @@ export function makeFake(overrides: Partial<FakeState> = {}): Fake {
     slug: state.slug,
     manifest: state.error
       ? null
-      : { version: 1, title: state.title, kind: state.kind, artboards: state.artboards.map(({ id, title, file, width, height }) => ({ id, title, file, width, ...(height ? { height } : {}) })), tweaks: state.tweaks },
+      : { version: 1, title: state.title, kind: state.kind, artboards: state.artboards.map(({ id, title, file, width, height, group }) => ({ id, title, file, width, ...(height ? { height } : {}), ...(group ? { group } : {}) })), tweaks: state.tweaks },
     error: state.error,
     artboards: state.error ? [] : state.artboards,
     comments: state.comments,
@@ -316,7 +317,29 @@ export function makeFake(overrides: Partial<FakeState> = {}): Fake {
       await record('resizeArtboard', slug, artboardId, width)
       state.artboards = state.artboards.map((a) => (a.id === artboardId ? { ...a, width } : a))
     },
-    sendToAgent: async ({ text, kind, summary, terminalId, slug }, onConfirm) => (onConfirm?.(), record('sendToAgent', text, kind, summary, terminalId, slug)),
+    // The whole request is the last argument, for what a test needs beyond the first five (facts, the variants choice).
+    sendToAgent: async (request, onConfirm) => (onConfirm?.(), record('sendToAgent', request.text, request.kind, request.summary, request.terminalId, request.slug, request)),
+    keepArtboard: async (slug, artboardId) => {
+      await record('keepArtboard', slug, artboardId)
+      const kept = state.artboards.find((a) => a.id === artboardId)!
+      const gone = state.artboards.filter((a) => a.id !== artboardId && a.group && a.group === kept.group)
+      const ids = new Set(gone.map((a) => a.id))
+      const goneComments = state.comments.filter((c) => ids.has(c.anchor.artboardId))
+      kept_.push({ artboards: state.artboards, comments: state.comments })
+      state.artboards = state.artboards.filter((a) => !ids.has(a.id)).map((a) => (a.id === artboardId ? { ...a, group: undefined } : a))
+      state.comments = state.comments.filter((c) => !ids.has(c.anchor.artboardId))
+      state.version += 1
+      return { undoId: `20260101-00000${kept_.length}`, removedArtboards: gone.length, removedComments: goneComments.length }
+    },
+    undoKeep: async (slug, undoId) => {
+      await record('undoKeep', slug, undoId)
+      const before = kept_.pop()
+      if (before) {
+        state.artboards = before.artboards
+        state.comments = before.comments
+      }
+      state.version += 1
+    },
     sendAgents: async () => ({
       rows: [
         { terminalId: 't1', title: 'Claude', agent: 'claude', state: 'waiting', sessionId: 's1' },

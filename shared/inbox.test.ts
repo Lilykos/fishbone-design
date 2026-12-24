@@ -155,6 +155,8 @@ const request = (stamp: string, kind = 'comments') => parseRequestName(`${stamp}
 test('request file names carry their time (UTC) and kind', () => {
   assert.equal(parseRequestName('20260102-030405-comments.md')!.at, Date.UTC(2026, 0, 2, 3, 4, 5))
   assert.equal(parseRequestName('20260102-030405-apply-tweaks-2.md')!.kind, 'apply-tweaks')
+  assert.equal(parseRequestName('20260102-030405-variants.md')!.kind, 'variants')
+  assert.equal(parseRequestName('20260102-030405-build-3.md')!.kind, 'build')
   assert.equal(parseRequestName('notes.md'), null)
   assert.equal(parseRequestName('.gitignore'), null)
 })
@@ -245,4 +247,15 @@ test('T07: a reopened comment is under not sent yet, and once sent again under t
   assert.deepEqual(before.rounds.map((r) => r.comments.map((c) => c.number)), [[2]])
   const sentAgain = groupRounds([{ ...reopened, status: 'sent', sentAt: at(3) }, other], requests)
   assert.deepEqual(sentAgain.rounds.map((r) => r.comments.map((c) => c.number)), [[2], [1]], 'the second round holds it, the first does not')
+})
+
+test('T12: while an agent builds, the banner says building and names the design', () => {
+  const say = (key: string, values: Record<string, string> = {}) => `${key}:${JSON.stringify(values)}`
+  const agent = { state: 'working' as const, agent: 'claude', name: 'Claude', terminalId: 't1', since: 0 }
+  const designs = [{ slug: 'a', title: 'Pricing', state: { state: 'all' as const, reasons: { unsent: 0, resolved: 0, changedArtboards: [], isNew: false }, lastOpenedAt: null }, updatedAt: 1 }]
+  const banner = bannerFor({ agent, drawing: null, designs, building: { slug: 'a' } } as never, say as never)
+  assert.equal(banner.kind, 'building')
+  assert.equal(banner.text, 'bannerBuilding:{"agent":"Claude","design":"Pricing"}')
+  assert.equal(banner.slug, null)
+  assert.equal(bannerFor({ agent, drawing: null, designs } as never, say as never).kind, 'working')
 })

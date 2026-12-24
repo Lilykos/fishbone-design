@@ -91,6 +91,10 @@ drop the prefix and use \`node .canvas/dc.mjs\` instead. Each prints JSON and ex
   Treat these as the user's intent: keep them, or fold them into proper layout when you revise.
 - The user can also fix text on the canvas; it writes straight into the page. Keep their wording.
 
+## Variants
+
+When the user asks for variants of an artboard, add that many new artboards to design.json, each a complete alternative page that is clearly different from the original and from the others. Give each its own \`id\` and \`.html\` file, the original's width and height, a title that names its direction, and the original's \`group\` (give the original a \`group\` named after its title when it has none). Do not change the original's page. The user then keeps one: the canvas removes the others and their comments (into the design's \`.trash/\` folder, so it can be undone), so never rely on a variant staying.
+
 ## Tweaks
 
 Tweaks are controls the canvas shows beside a design, so the user can tune it without a round trip.

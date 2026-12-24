@@ -247,6 +247,8 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-changed { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; line-height: 16px; font-weight: 700; letter-spacing: .2px; padding: 0 6px; border-radius: 999px; align-self: center;
   background: var(--dc-bg); color: var(--dc-fg); box-shadow: inset 0 0 0 1px var(--dc-border); }
 .dc-changed::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--dc-warning-ink); flex: none; }
+/* "1 of 3": quiet text, since the group's own heading above the row already names the group. */
+.dc-variant-pos { font-size: 11px; line-height: 18px; color: var(--dc-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dc-board-name { font: inherit; font-weight: 500; color: var(--dc-fg); background: none; border: 0; padding: 0; margin: 0; cursor: inherit; border-radius: 3px; }
 .dc-board-name:focus-visible, .dc-board-reload:focus-visible, .dc-board-size:focus-visible { outline: 2px solid Highlight; outline-offset: 1px; }
 .dc-board-size { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; border-radius: 3px; }
@@ -621,6 +623,22 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-sheet h3 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
 .dc-sheet-head { display: flex; flex-direction: column; gap: 2px; }
 .dc-sheet .dc-facts { padding: 0; gap: 4px 24px; }
+.dc-sheet-note { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 6px; font-size: 12px; line-height: 18px; color: var(--dc-fg);
+  background: color-mix(in srgb, var(--dc-warning) 16%, var(--dc-surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dc-warning) 40%, transparent); }
+.dc-variants { display: flex; flex-direction: column; gap: 12px; }
+.dc-variants-field { display: flex; flex-direction: column; gap: 6px; }
+.dc-variants-field > label, .dc-variants-legend { font-size: 12px; line-height: 18px; font-weight: 600; color: var(--dc-fg); }
+.dc-variants-count { display: inline-flex; align-self: flex-start; padding: 2px; gap: 2px; border-radius: 8px; background: color-mix(in srgb, var(--dc-fg) 6%, var(--dc-opaque)); }
+.dc-variants-option { font: inherit; font-size: 12px; line-height: 18px; padding: 3px 12px; border: 0; border-radius: 6px; background: none; color: var(--dc-muted); cursor: pointer; }
+.dc-variants-option:hover:not(:disabled) { color: var(--dc-fg); }
+.dc-variants-option:disabled { cursor: default; opacity: .5; }
+.dc-variants-option.dc-on { background: var(--dc-opaque); color: var(--dc-fg); font-weight: 600; box-shadow: 0 0 0 1px var(--dc-border); }
+.dc-variants-option:focus-visible, .dc-variants-explore:focus-visible { outline: 2px solid Highlight; outline-offset: 1px; }
+.dc-variants-explore { font: inherit; font-size: 12px; min-height: 28px; padding: 4px 8px; border-radius: 6px; border: 0; color: var(--dc-fg);
+  box-shadow: inset 0 0 0 1px var(--orca-input, var(--dc-border)); background: color-mix(in srgb, var(--dc-fg) 4%, var(--dc-surface)); }
+.dc-variants-explore::placeholder { color: var(--dc-muted); }
+.dc-keep-body { display: flex; flex-direction: column; }
+.dc-keep-body p:last-child { margin-bottom: 16px; }
 .dc-sheet pre { margin: 0; flex: none; min-height: 0; max-height: 40vh; overflow: auto; padding: 10px; border-radius: 6px; background: color-mix(in srgb, var(--dc-fg) 6%, var(--dc-bg));
   font: 12px/18px var(--dc-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The agent picker is drawn as the family's field with its own chevron: the system's select came with a black fill in dark themes. */

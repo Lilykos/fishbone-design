@@ -1,6 +1,6 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
-import { type Anchor, type Comment, COMMENT_IMAGE_LIMIT, COMMENT_IMAGE_TYPES, commentImageProblem, type CommentStatus, DESIGN_DIR, type DesignKind, isOpen, type MoveStyle, type Rect, SIZE_PRESETS, type TextTarget, type ThreadEntry } from "../shared/design";
-import { applyTweaksPrompt, commentsPrompt, fixDesignPrompt, tweaksPrompt } from "../shared/prompts";
+import { type Anchor, type Comment, COMMENT_IMAGE_LIMIT, COMMENT_IMAGE_TYPES, commentImageProblem, type CommentStatus, DESIGN_DIR, type DesignKind, isOpen, MAX_ARTBOARDS, type MoveStyle, type Rect, SIZE_PRESETS, type TextTarget, type ThreadEntry } from "../shared/design";
+import { applyTweaksPrompt, buildPrompt, commentsPrompt, fixDesignPrompt, tweaksPrompt, variantsPrompt } from "../shared/prompts";
 import { agentKindName } from "../shared/agent-name";
 import type { DefaultAgent } from "../shared/settings";
 import { holdModal } from "./modal";
@@ -126,6 +126,9 @@ export interface CanvasApi {
   moveArtboard(slug: string, artboardId: string, position: { x: number; y: number } | null): Promise<void>;
   /** Saves an artboard's width; its height and the rest of the design stay as they were. */
   resizeArtboard(slug: string, artboardId: string, width: number): Promise<void>;
+  /** Keeps one artboard of a group and moves the group's others (and their comments) to the design's .trash; `undoId` returns them. */
+  keepArtboard(slug: string, artboardId: string): Promise<{ undoId: string; removedArtboards: number; removedComments: number }>;
+  undoKeep(slug: string, undoId: string): Promise<void>;
   /**
    * Sends a message to the agent of the design the request names (Orca: a request file and one line in
    * its terminal). The request carries its design, agent and facts, captured before anything is awaited.
@@ -217,6 +220,8 @@ interface LabelNodes {
   size: HTMLButtonElement;
   /** "Changed": the agent changed this page since the person last looked. */
   changed: HTMLSpanElement;
+  /** "1 of 3": where the artboard stands among the variants that share its group. */
+  position: HTMLSpanElement;
 }
 
 interface Board {
@@ -357,6 +362,8 @@ const BOARD_OPEN_SHARE = 0.4;
 const BADGE_SPACE = 25;
 /** The "Changed" tag and the gap before it, in a label. */
 const CHANGED_SPACE = 78;
+/** The "1 of 3" mark of a variant and the gap before it, in a label. */
+const POSITION_SPACE = 52;
 /** The room a tagged board's name gets at least (px) when nothing follows it: about four letters and an ellipsis. */
 const TAGGED_NAME_PX = 48;
 /** The "Changed" tags and the "Claude resolved" pill go away by themselves this long after the design was opened. */
@@ -1284,11 +1291,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const badge = el("span", "dc-count");
     const changed = el("span", "dc-changed", t("changedTag"));
     changed.hidden = true;
+    const position = el("span", "dc-variant-pos");
+    position.hidden = true;
     const size = el("button", "dc-board-size");
     size.type = "button";
     size.setAttribute("aria-haspopup", "menu");
     size.setAttribute("aria-expanded", "false");
-    return { name, status, statusText, reload, reloadIcon, reloadText, badge, size, changed };
+    return { name, status, statusText, reload, reloadIcon, reloadText, badge, size, changed, position };
   }
 
   function placedNow(): Placed[] {
@@ -1322,8 +1331,15 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** What a label's width depends on besides its text, in one string. */
   function labelSpaceKey(board: Board): string {
-    const reserved = (board.tweakCounts ? BADGE_SPACE : 0) + (mode === "move" ? GRIP_SPACE : 0) + (changedBoards.has(board.view.id) ? CHANGED_SPACE : 0);
+    const reserved = (board.tweakCounts ? BADGE_SPACE : 0) + (mode === "move" ? GRIP_SPACE : 0) + (changedBoards.has(board.view.id) ? CHANGED_SPACE : 0) + (groupOf(board.view) ? POSITION_SPACE : 0);
     return `${reserved}|${labelRoom((board.liveWidth ?? board.view.width) * view.zoom, nextLabelPx(placedNow(), board.view.id, view.zoom))}`;
+  }
+
+  /** The artboards of this one's group in manifest order, when it shares the group with others; else null. */
+  function groupOf(artboard: ArtboardView): ArtboardView[] | null {
+    if (!artboard.group) return null;
+    const mates = design?.artboards.filter((candidate) => candidate.group === artboard.group) ?? [];
+    return mates.length > 1 && mates.some((mate) => mate.id === artboard.id) ? mates : null;
   }
 
   function boardLabel(board: Board, measure = labelMeasurer()): void {
@@ -1348,7 +1364,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     // "Changed" tags are about the pages now, so they wait.
     const lookTag = looking ? looking.differs.get(artboard.id) : undefined;
     const tagged = looking ? !!lookTag : changedBoards.has(artboard.id);
-    const reserved = (board.tweakCounts ? BADGE_SPACE : 0) + (mode === "move" ? GRIP_SPACE : 0) + (tagged ? CHANGED_SPACE : 0);
+    const reserved = (board.tweakCounts ? BADGE_SPACE : 0) + (mode === "move" ? GRIP_SPACE : 0) + (tagged ? CHANGED_SPACE : 0) + (groupOf(artboard) ? POSITION_SPACE : 0);
     // Orca: a label takes at least LABEL_MIN_PX, overflowing into the gap, but stops short of the next label in its row.
     const nextPx = nextLabelPx(placedNow(), artboard.id, view.zoom);
     // A tagged board with no label after it (the last in its row) may run on into the empty space, so a few letters of its name still show beside the tag.
@@ -1404,6 +1420,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     nodes.changed.textContent = t(lookTag === "gone" ? "lookBoardGone" : lookTag ? "lookBoardDiffers" : "changedTag");
     if (lookTag) nodes.changed.setAttribute("aria-label", t(lookTag === "gone" ? "lookBoardGoneLabel" : "lookBoardDiffersLabel", { title: artboard.title }));
     else nodes.changed.removeAttribute("aria-label");
+    const mates = groupOf(artboard);
+    nodes.position.hidden = !mates || hideName || statusShape === "icon";
+    if (mates) {
+      nodes.position.textContent = t("variantPosition", { n: String(mates.findIndex((mate) => mate.id === artboard.id) + 1), total: String(mates.length) });
+      nodes.position.title = t("variantPositionTip", { n: String(mates.findIndex((mate) => mate.id === artboard.id) + 1), total: String(mates.length), group: mates[0]!.group ?? "" });
+    }
     nodes.size.hidden = !showSize;
     nodes.size.textContent = size;
     nodes.size.setAttribute("aria-label", t("sizeMenuTip", { title: artboard.title, size }));
@@ -1718,7 +1740,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     wrap.dataset.board = artboard.id;
     const label = el("div", "dc-board-label");
     const nodes = buildLabelNodes();
-    label.append(nodes.name, nodes.status, nodes.reload, nodes.badge, nodes.size, nodes.changed);
+    label.append(nodes.name, nodes.status, nodes.reload, nodes.badge, nodes.size, nodes.changed, nodes.position);
     const loading = el("div", "dc-board-loading");
     loading.setAttribute("aria-hidden", "true");
     // The edge's handle: a strip along the right edge, drawn at a constant size on screen (see styles.ts).
@@ -3548,8 +3570,156 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (board.openedWidth !== current) {
       entries.push(null, { label: t("sizeBack", { width: String(board.openedWidth) }), onPick: () => void commitWidth(board, board.openedWidth) });
     }
+    entries.push(null, { label: t("variantsAsk"), icon: "sparkles", onPick: () => void askVariants(board) });
+    if (groupOf(board.view)) entries.push({ label: t("variantKeep"), icon: "check", onPick: () => keepThisOne(board) });
+    entries.push(null, { label: t("buildArtboard"), icon: "terminal", onPick: () => void askBuild(board.view.id, board.view.title) });
     entries.push(null, { label: t("exportPng"), icon: "download", onPick: () => void exportPng(board) });
     return entries;
+  }
+
+  // ---- Variants ----------------------------------------------------------------------------
+
+  let askingVariants = false;
+
+  /** Opens the send sheet for 2 or 3 alternatives of this artboard; the sheet shows the request as the choices change it. */
+  async function askVariants(board: Board): Promise<void> {
+    // The request is this design's and this artboard's, whatever is shown while the sheet is open.
+    const owner = slug;
+    const manifest = design?.manifest ?? null;
+    const id = board.view.id;
+    // The look at earlier pages shows a snapshot's manifest: a request is about the pages as they are now.
+    if (!owner || !manifest || looking || askingVariants || !manifest.artboards.some((artboard) => artboard.id === id)) return;
+    // A design holds MAX_ARTBOARDS artboards; the agent's validate refuses more, so the sheet only offers what fits.
+    const room = MAX_ARTBOARDS - manifest.artboards.length;
+    if (room < 2) {
+      toast(t("variantsNoRoom", { count: String(manifest.artboards.length), max: String(MAX_ARTBOARDS) }), { error: true });
+      return;
+    }
+    askingVariants = true;
+    const compose = (count: number, explore: string) => variantsPrompt(owner, manifest, id, count, explore);
+    try {
+      await api.sendToAgent({
+        text: compose(2, ""),
+        kind: "variants",
+        slug: owner,
+        ...(chosenAgent ? { terminalId: chosenAgent } : {}),
+        facts: [
+          [t("factDesign"), manifest.title],
+          [t("factArtboard"), board.view.title],
+        ],
+        variants: { count: 2, explore: "", compose, max: Math.min(3, room) },
+      });
+      toast(t("variantsAsked", { title: board.view.title }), { ok: true });
+    } catch (error) {
+      fail(error);
+    } finally {
+      askingVariants = false;
+    }
+  }
+
+  let askingBuild = false;
+
+  /** Opens the send sheet for building the design (or one artboard of it) in the project; it warns, without blocking, of comments still open. */
+  async function askBuild(artboardId: string | null, artboardTitle?: string): Promise<void> {
+    const owner = slug;
+    const manifest = design?.manifest ?? null;
+    if (!owner || !manifest || looking || askingBuild) return;
+    askingBuild = true;
+    const open = comments.filter((comment) => comment.status !== "resolved").length;
+    try {
+      await api.sendToAgent({
+        text: buildPrompt(owner, manifest, { ...tweakValues }, comments, artboardId),
+        kind: "build",
+        slug: owner,
+        ...(chosenAgent ? { terminalId: chosenAgent } : {}),
+        facts: [
+          [t("factDesign"), manifest.title],
+          ...(artboardId ? [[t("factArtboard"), artboardTitle ?? artboardId] as [string, string]] : []),
+        ],
+        ...(open > 0 ? { note: t(open === 1 ? "buildOpen_one" : "buildOpen_other", { count: String(open) }) } : {}),
+        review: true,
+      });
+      toast(t("buildAsked", { what: artboardId ? (artboardTitle ?? artboardId) : manifest.title }), { ok: true });
+    } catch (error) {
+      fail(error);
+    } finally {
+      askingBuild = false;
+    }
+  }
+
+  /** Asks once, in plain words, what keeping this artboard removes; then keeps it. */
+  function keepThisOne(board: Board): void {
+    const owner = slug;
+    const mates = groupOf(board.view)?.filter((mate) => mate.id !== board.view.id);
+    if (!owner || looking || keeping || !mates?.length) return;
+    const ids = new Set(mates.map((mate) => mate.id));
+    const going = comments.filter((comment) => ids.has(comment.anchor.artboardId)).length;
+    closeModal();
+    modal = el("div", "dc-modal");
+    const card = el("div", "dc-card dc-keep");
+    card.setAttribute("role", "alertdialog");
+    card.setAttribute("aria-modal", "true");
+    card.setAttribute("aria-labelledby", "dc-keep-title");
+    card.setAttribute("aria-describedby", "dc-keep-body");
+    const title = el("h2", "", t("keepTitle", { title: board.view.title }));
+    title.id = "dc-keep-title";
+    const body = el("div", "dc-keep-body");
+    body.id = "dc-keep-body";
+    const names = mates.map((mate) => mate.title).join(", ");
+    body.append(
+      el("p", "", t(mates.length === 1 ? "keepArtboards_one" : "keepArtboards_other", { count: String(mates.length), names })),
+      el("p", "", going === 0 ? t("keepNoComments") : t(going === 1 ? "keepComments_one" : "keepComments_other", { count: String(going) })),
+      el("p", "", t("keepUndoHint")),
+    );
+    const row = el("div", "dc-row");
+    const confirm = button(t("keepConfirm"), "check", () => {
+      closeModal();
+      void keepNow(owner, board.view.id, board.view.title);
+    }, "dc-btn dc-primary");
+    row.append(el("span", "dc-spacer"), button(t("cancel"), null, closeModal), confirm);
+    card.append(title, body, row);
+    modal.append(card);
+    modal.addEventListener("pointerdown", (event) => {
+      if (event.target === modal) closeModal();
+    });
+    root.append(modal);
+    releaseModal = holdModal(modal, card, closeModal);
+    setTimeout(() => confirm.focus(), 0);
+  }
+
+  /** A keep on its way: a second one would ask about a group the first is changing. */
+  let keeping = false;
+
+  async function keepNow(owner: string, artboardId: string, title: string): Promise<void> {
+    if (keeping || looking) return;
+    keeping = true;
+    try {
+      const kept = await api.keepArtboard(owner, artboardId);
+      if (slug === owner) await loadDesign();
+      toast(t(kept.removedArtboards === 1 ? "keepDone_one" : "keepDone_other", { title, count: String(kept.removedArtboards) }), {
+        ok: true,
+        action: { label: t("undo"), run: () => void undoKeepNow(owner, kept.undoId) },
+      });
+    } catch (error) {
+      toast(t("keepFailed", { title, error: describeFailure(error) }), { error: true });
+    } finally {
+      keeping = false;
+    }
+  }
+
+  async function undoKeepNow(owner: string, undoId: string): Promise<void> {
+    // Like Undo, it changes the pages as they are now, which the look at earlier pages does not show.
+    if (looking) {
+      toast(t("keepUndoLooking"), { error: true });
+      return;
+    }
+    try {
+      await api.undoKeep(owner, undoId);
+      if (slug === owner) await loadDesign();
+      toast(t("keepUndone"), { ok: true });
+    } catch (error) {
+      toast(t("keepUndoFailed", { error: describeFailure(error) }), { error: true });
+    }
   }
 
   // ---- Export a picture or a file -----------------------------------------------------------
@@ -4870,6 +5040,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       entry(t("renameDesign"), "edit", () => startRename(summary.slug)),
       entry(t("exportDesign"), "download", () => void exportFromMenu(summary)),
       entry(t("exportDesignHtml"), "download", () => void exportHtmlFromMenu(summary.slug)),
+      // The request is made from the open design's pages, comments and tweaks, so only that design's row offers it.
+      ...(summary.slug === slug && !summary.error && !looking ? [entry(t("buildDesign"), "terminal", () => void askBuild(null))] : []),
       el("div", "dc-menu-sep"),
       entry(t("deleteConfirm"), "trash", () => {
         menuAsking = summary.slug;
@@ -5024,6 +5196,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
           { label: t("renameDesign"), icon: "edit", onPick: () => { openMenu(); startRename(current.slug); } },
           { label: t("exportDesign"), icon: "download", onPick: () => void exportFromMenu(current) },
           { label: t("exportDesignHtml"), icon: "download", onPick: () => void exportHtmlFromMenu(current.slug) },
+          ...(looking ? [] : [{ label: t("buildDesign"), icon: "terminal" as const, onPick: () => void askBuild(null) }]),
         ]
       : [];
     openPopup(

@@ -170,6 +170,86 @@ export function tweaksPrompt(slug: string, manifest: Manifest | null): string {
   ].join("\n");
 }
 
+/** The most variants one request asks for. */
+export const MAX_VARIANTS = 3;
+/** The longest "what to explore" line a request carries. */
+export const EXPLORE_MAX = 500;
+
+/** The group a variants request puts an artboard and its variants in: the one it has, else one named after its title. */
+export function variantsGroup(artboard: { title: string; group?: string }): string {
+  return artboard.group ?? oneLine(artboard.title, 120);
+}
+
+/** Asks the agent for `count` new artboards that are alternatives of one artboard, in the original's group. */
+export function variantsPrompt(slug: string, manifest: Manifest, artboardId: string, count: number, explore: string): string {
+  const board = manifest.artboards.find((candidate) => candidate.id === artboardId);
+  const n = Math.min(MAX_VARIANTS, Math.max(2, Math.round(count)));
+  const title = oneLine(board?.title ?? artboardId, 120);
+  const group = board ? variantsGroup(board) : title;
+  const size = board ? `${board.width} wide${board.height ? ` and ${board.height} high` : ", with no fixed height"}` : "the same size";
+  const words = oneLine(explore, EXPLORE_MAX);
+  return [
+    `Please add ${n} variants of the artboard "${title}"${board ? ` (${oneLine(board.file, 200)})` : ""} to the design "${oneLine(manifest.title, 200)}" in ${DESIGN_DIR}/${slug}/ for fishbone Design.`,
+    ...(words ? ["", `What to explore: ${words}`] : []),
+    "",
+    `Each variant is a complete alternative of "${title}": a whole page that does the same job, and clearly different from it and from the other variants (a different layout, hierarchy or idea, not a recolour). Add each one to design.json's artboards with:`,
+    `- its own id and its own .html file next to design.json (read ${GUIDE_PATH} for how pages are written, and give the elements data-dc-id),`,
+    `- the same width and height as "${title}" (${size}),`,
+    `- a title that names its direction, such as "${title} · Dense", not "Variant 2",`,
+    `- "group": ${JSON.stringify(group)}, the same group as "${title}".`,
+    board?.group
+      ? `"${title}" is already in that group; leave it there.`
+      : `"${title}" has no group yet: give it "group": ${JSON.stringify(group)} too, so they sit side by side.`,
+    "",
+    `Do not change the page of "${title}" or any other artboard. Finish with \`${CLI} validate ${slug}\`.`,
+  ].join("\n");
+}
+
+/** The most resolved comments a build request lists. */
+export const BUILD_NOTES_MAX = 30;
+
+/** The comments the agent resolved, newest first, as the decisions of the review: one line each, with the agent's own note and nothing else. */
+export function decidedInReview(manifest: Manifest, comments: readonly Comment[], artboardId: string | null): string[] {
+  return decisions(comments, artboardId)
+    .sort((a, b) => (b.resolvedAt ?? 0) - (a.resolvedAt ?? 0) || b.number - a.number)
+    .slice(0, BUILD_NOTES_MAX)
+    .map((comment) => {
+      const board = manifest.artboards.find((candidate) => candidate.id === comment.anchor.artboardId);
+      return `- #${comment.number} on ${oneLine(board?.title ?? comment.anchor.artboardId, 80)}: ${oneLine(comment.resolution!, 300)}`;
+    });
+}
+
+/** The resolved comments a build request can list: those with the agent's note, on the artboard built (or any). */
+function decisions(comments: readonly Comment[], artboardId: string | null): Comment[] {
+  return comments.filter((comment) => comment.status === "resolved" && comment.resolution?.trim() && (artboardId === null || comment.anchor.artboardId === artboardId));
+}
+
+/**
+ * Asks the agent to build an approved design (one artboard, or all) in the project's own code. It reads the pages and
+ * tweaks.css but never changes anything under the design folder.
+ */
+export function buildPrompt(slug: string, manifest: Manifest, tweakValues: TweakValues, comments: readonly Comment[], artboardId: string | null): string {
+  const boards = artboardId === null ? manifest.artboards : manifest.artboards.filter((artboard) => artboard.id === artboardId);
+  const design = `"${oneLine(manifest.title, 200)}"`;
+  const pages = boards.map((artboard) => `- ${DESIGN_DIR}/${slug}/${oneLine(artboard.file, 200)}: "${oneLine(artboard.title, 120)}", ${artboard.height ? `${artboard.width} × ${artboard.height} px` : `${artboard.width} px wide, as tall as its content`}`);
+  const decided = decidedInReview(manifest, comments, artboardId);
+  const only = boards.length === 1 && manifest.artboards.length > 1;
+  return [
+    `Please build ${only ? `the artboard "${oneLine(boards[0]!.title, 120)}" of the design ${design}` : `the design ${design}`} in this project's code. It was approved on fishbone Design.`,
+    "",
+    `Pages to build (each is a complete HTML page to read for the layout, content and behaviour):`,
+    ...pages,
+    "",
+    `Tweak values in effect (${TWEAKS_CSS} in ${DESIGN_DIR}/${slug}/ holds them as CSS variables):`,
+    formatTweaks(manifest, tweakValues),
+    "",
+    `Decided in review${decided.length ? ` (what was changed after the comments, newest first${decisions(comments, artboardId).length > BUILD_NOTES_MAX ? `, the latest ${BUILD_NOTES_MAX}` : ""})` : ""}:`,
+    ...(decided.length ? decided : ["Nothing was resolved in review."]),
+    "",
+    `Follow this project's own framework, components, design tokens and conventions, and reuse what already exists rather than pasting the artboard's HTML. Where a value in the design has a counterpart in the project (a color, a spacing step, a type size), use that one. Do not change anything under ${DESIGN_DIR}/. When you are done, say what you built, where, and what you could not match.`,
+  ].join("\n");
+}
+
 /** Asks the agent to repair a design.json the canvas can't read; `reason` is the plain-words cause. */
 export function fixDesignPrompt(slug: string, reason: string): string {
   return [

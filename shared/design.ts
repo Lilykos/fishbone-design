@@ -55,13 +55,16 @@ export const artboardSchema = z.object({
 });
 export type Artboard = z.infer<typeof artboardSchema>;
 
+/** The most artboards a design can have. */
+export const MAX_ARTBOARDS = 48;
+
 export const manifestSchema = z
   .object({
     version: z.literal(1),
     title: z.string().min(1).max(200),
     kind: designKindSchema,
     description: z.string().max(4000).optional(),
-    artboards: z.array(artboardSchema).min(1).max(48),
+    artboards: z.array(artboardSchema).min(1).max(MAX_ARTBOARDS),
     /** Controls the canvas shows beside the design, each driving a CSS custom property. */
     tweaks: tweaksListSchema.optional(),
   })

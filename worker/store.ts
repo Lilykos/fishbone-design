@@ -1,10 +1,11 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
 import { randomBytes, createHash } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { link, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, rmdir, stat, utimes, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import path from "node:path";
+import { z } from "../vendor/zod.js";
 import {
   CANVAS_ENTRY,
   CANVAS_FILE,
@@ -28,6 +29,7 @@ import {
   README_FILE,
   BRIEFS_DIR,
   COMMENTS_DIR,
+  MAX_ARTBOARDS,
   COMMENT_IMAGE_LIMIT,
   COMMENT_IMAGE_MAX_BYTES,
   COMMENT_IMAGE_NAME,
@@ -55,7 +57,7 @@ import { findByDcId, replaceText, setInlineStyle } from "./html-patch";
 import { inlineHtml, PageBudgetError, readPageSource } from "./inline";
 import { buildExportHtml, type ExportBoard } from "./export-html";
 import { safeFileName } from "../shared/file-names";
-import { assertInsideDesign, designDir, designRoot, PathError, resolveInside } from "./paths";
+import { assertInsideDesign, designDir, designRoot, PathError, resolveInside, within } from "./paths";
 import { checkImageBytes, ImageProblem, sniffImage, type ImageType } from "./sniff";
 import { readZip, writeZip, type ZipEntry } from "./zip";
 
@@ -1470,6 +1472,241 @@ export function resizeArtboard(root: string, slug: string, artboardId: string, w
     if (!read.manifest.artboards.some((artboard) => artboard.id === artboardId)) throw new Error(`No artboard ${artboardId}`);
     const artboards = read.manifest.artboards.map((artboard) => (artboard.id === artboardId ? { ...artboard, width: checked.data } : artboard));
     await writeManifest(root, slug, { ...read.manifest, artboards });
+  });
+}
+
+// ---- Variants: keep one -------------------------------------------------------------------
+// Artboards that share a group are alternatives. Keeping one moves the others' pages into the design's own
+// .trash/<time>/ with a record of everything else that went (their manifest entries and comments, exactly as they were),
+// so undoing puts all of it back. Nothing is deleted.
+
+const KEEP_RECORD = "keep.json";
+/** A folder name the worker made: a time, and a number when two keeps fell in the same second. */
+export const UNDO_ID = /^\d{8}-\d{6}(?:-\d{1,3})?$/;
+
+const keepRecordSchema = z.object({
+  version: z.literal(1),
+  keptId: slugSchema,
+  /** The kept artboard's entry before and after the keep, as the manifest held them. */
+  keptBefore: artboardSchema,
+  keptAfter: artboardSchema,
+  removed: z.array(z.object({ index: z.number().int().min(0).max(1000), artboard: artboardSchema })).min(1).max(48),
+  /** Their comments as comments.json held them (kept whole, with any field a newer version adds), and every comment's id in file order. */
+  comments: z.array(z.looseObject({ id: z.string() })).max(5000),
+  commentOrder: z.array(z.string()).max(5000),
+});
+type KeepRecord = z.infer<typeof keepRecordSchema>;
+
+/** What a keep removed, for the toast after it. */
+export interface KeepResult {
+  undoId: string;
+  removedArtboards: number;
+  removedComments: number;
+}
+
+function undoStamp(now: number): string {
+  return new Date(now).toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-");
+}
+
+type RawComments = { version: 1; nextNumber: number; comments: Record<string, any>[] };
+
+/** The raw comments.json, or null when there is none. Read raw so a comment keeps every field it carries. */
+async function readRawComments(root: string, slug: string): Promise<RawComments | null> {
+  let text: string;
+  try {
+    text = await readFile(await inDesign(root, slug, COMMENTS_FILE), "utf8");
+  } catch (error) {
+    if (isMissing(error)) return null;
+    throw error;
+  }
+  const file = commentsFileSchema.safeParse(parseJson(text, `${slug}/${COMMENTS_FILE}`));
+  if (!file.success) throw new Error(`${slug}/${COMMENTS_FILE}: ${formatZodError(file.error)}`);
+  return JSON.parse(text);
+}
+
+async function writeRawComments(root: string, slug: string, file: object): Promise<void> {
+  commentsFileSchema.parse(file);
+  await writeFileAtomic(await inDesign(root, slug, COMMENTS_FILE), `${JSON.stringify(file, null, 2)}\n`);
+}
+
+/** The picture files of these comments that are their own (<comment id>-<n>.<ext>); any other name a comment lists is left alone. */
+function keepPictures(comments: readonly Record<string, any>[]): string[] {
+  const names: string[] = [];
+  for (const comment of comments) {
+    if (!Array.isArray(comment.images)) continue;
+    for (const name of comment.images) if (typeof name === "string" && COMMENT_IMAGE_NAME.exec(name)?.[1] === comment.id) names.push(name);
+  }
+  return [...new Set(names)];
+}
+
+/** Runs `task` holding the manifest's lock and then the comments', the order every change of both takes. */
+function withBothFiles<T>(root: string, slug: string, task: () => Promise<T>): Promise<T> {
+  const dir = designDir(root, slug);
+  return withFileLock(root, path.join(dir, MANIFEST_FILE), () => withFileLock(root, path.join(dir, COMMENTS_FILE), task));
+}
+
+/** Moves each file, and moves the ones already moved back if one fails, so a keep or an undo is all or nothing. */
+async function moveAll(moves: readonly { from: string; to: string }[]): Promise<void> {
+  const done: { from: string; to: string }[] = [];
+  try {
+    for (const move of moves) {
+      await fence();
+      await rename(move.from, move.to);
+      done.push(move);
+    }
+  } catch (error) {
+    for (const move of done.reverse()) await rename(move.to, move.from).catch(() => {});
+    throw error;
+  }
+}
+
+/**
+ * Keeps one artboard of a group: the group's other artboards leave design.json, their pages move to
+ * <slug>/.trash/<time>/ and their comments are taken out of comments.json, all of it written down in
+ * keep.json beside the pages so undoKeep can return it. The kept artboard loses its group.
+ */
+export function keepArtboard(root: string, slug: string, artboardId: string, now: number): Promise<KeepResult> {
+  return withBothFiles(root, slug, async () => {
+    const read = await readManifest(root, slug);
+    if (!read.manifest) throw new Error(read.error);
+    const kept = read.manifest.artboards.find((artboard) => artboard.id === artboardId);
+    if (!kept) throw new Error(`No artboard ${artboardId}`);
+    if (!kept.group) throw new Error("That artboard is not in a group, so there is nothing to choose between.");
+    const removed = read.manifest.artboards.map((artboard, index) => ({ index, artboard })).filter((entry) => entry.artboard.id !== kept.id && entry.artboard.group === kept.group);
+    if (removed.length === 0) throw new Error("That artboard is alone in its group, so there is nothing to choose between.");
+    const gone = new Set(removed.map((entry) => entry.artboard.id));
+    const raw = await readRawComments(root, slug);
+    const goneComments = raw ? raw.comments.filter((comment) => gone.has(comment.anchor?.artboardId)) : [];
+
+    const trash = await inDesign(root, slug, TRASH_DIR);
+    await mkdirInside(root, trash);
+    let id = undoStamp(now);
+    for (let n = 2; await exists(path.join(trash, id)); n++) id = `${undoStamp(now)}-${n}`;
+    const folder = path.join(trash, id);
+    await mkdirInside(root, folder);
+    const { group: _group, ...ungrouped } = kept;
+    const record: KeepRecord = {
+      version: 1,
+      keptId: kept.id,
+      keptBefore: kept,
+      keptAfter: ungrouped,
+      removed,
+      comments: goneComments as KeepRecord["comments"],
+      commentOrder: raw ? raw.comments.map((comment) => String(comment.id)) : [],
+    };
+    // The record first: a keep that stops half way leaves what is needed to put it back.
+    await writeFileAtomic(path.join(folder, KEEP_RECORD), `${JSON.stringify(record, null, 2)}\n`);
+    const moves: { from: string; to: string }[] = [];
+    for (const { artboard } of removed) {
+      const from = await inDesign(root, slug, artboard.file);
+      if (!(await exists(from))) continue;
+      moves.push({ from, to: path.join(folder, artboard.file) });
+    }
+    // A removed comment's pictures go with it (only names of its own, as deleteComment does), so Undo finds them in the same folder.
+    const pictures = keepPictures(goneComments);
+    if (pictures.length > 0) {
+      const sources = await Promise.all(pictures.map((name) => inDesign(root, slug, path.join(COMMENTS_DIR, name))));
+      const present = sources.map((from, at) => ({ from, to: path.join(folder, COMMENTS_DIR, pictures[at]!) }));
+      const found = [];
+      for (const move of present) if (await exists(move.from)) found.push(move);
+      if (found.length > 0) await mkdirInside(root, path.join(folder, COMMENTS_DIR));
+      moves.push(...found);
+    }
+    await moveAll(moves);
+    try {
+      if (raw && goneComments.length > 0) await writeRawComments(root, slug, { ...raw, comments: raw.comments.filter((comment) => !gone.has(comment.anchor?.artboardId)) });
+      const artboards = read.manifest.artboards.filter((artboard) => !gone.has(artboard.id)).map((artboard) => (artboard.id === kept.id ? ungrouped : artboard));
+      await writeManifest(root, slug, { ...read.manifest, artboards });
+    } catch (error) {
+      // Neither file may disagree with the other: the comments go back before the failure is reported.
+      if (raw) await writeRawComments(root, slug, raw).catch(() => {});
+      await moveAll(moves.map((move) => ({ from: move.to, to: move.from }))).catch(() => {});
+      throw error;
+    }
+    return { undoId: id, removedArtboards: removed.length, removedComments: goneComments.length };
+  });
+}
+
+/** Puts back what keepArtboard took out: the pages, the manifest entries where they stood, the comments, the kept artboard's group. */
+export function undoKeep(root: string, slug: string, undoId: string): Promise<{ restoredArtboards: number }> {
+  if (!UNDO_ID.test(undoId)) return Promise.reject(new PathError("That is not a keep to undo."));
+  return withBothFiles(root, slug, async () => {
+    const folder = await inDesign(root, slug, path.join(TRASH_DIR, undoId));
+    let record: KeepRecord;
+    try {
+      record = keepRecordSchema.parse(JSON.parse(await readFile(path.join(folder, KEEP_RECORD), "utf8")));
+    } catch (error) {
+      throw isMissing(error)
+        ? new Error("There is nothing left to undo: that keep was already undone, or its folder was removed.")
+        : new Error("That keep's record can not be read, so it can not be undone here. Its pages are in the design's .trash folder.");
+    }
+    const read = await readManifest(root, slug);
+    if (!read.manifest) throw new Error(read.error);
+    const present = read.manifest.artboards;
+    for (const { artboard } of record.removed) {
+      if (present.some((candidate) => candidate.id === artboard.id || candidate.file === artboard.file)) {
+        throw new Error(`The design has an artboard named "${artboard.title}" (or its file) again, so the earlier ones can not be put back without a clash.`);
+      }
+    }
+    const moves: { from: string; to: string }[] = [];
+    for (const { artboard } of record.removed) {
+      const from = path.join(folder, artboard.file);
+      // The record is a file in the trash: a name in it must still be a plain file name that stays in these two folders.
+      if (!within(folder, from) || path.dirname(from) !== folder) throw new PathError(`${artboard.file} is not a page of this keep`);
+      const to = await inDesign(root, slug, artboard.file);
+      if (!(await exists(from))) continue;
+      // Anything in the trash may have been put there by hand or by an agent: a link that leads out of the canvas folder is not moved in.
+      await inDesign(root, slug, path.join(TRASH_DIR, undoId, artboard.file));
+      if (await exists(to)) throw new Error(`${artboard.file} exists in the design again, so it was not overwritten.`);
+      moves.push({ from, to });
+    }
+    // The pictures of the comments it took out, checked the same way: a comment's own name, kept in the keep's .comments/.
+    const pictures = keepPictures(record.comments);
+    for (const name of pictures) {
+      const from = path.join(folder, COMMENTS_DIR, name);
+      if (!(await exists(from))) continue;
+      await inDesign(root, slug, path.join(TRASH_DIR, undoId, COMMENTS_DIR, name));
+      const to = await inDesign(root, slug, path.join(COMMENTS_DIR, name));
+      if (await exists(to)) throw new Error(`The picture ${name} exists in the design again, so it was not overwritten.`);
+      moves.push({ from, to });
+    }
+    if (moves.some((move) => path.dirname(move.from) !== folder)) await mkdirInside(root, await inDesign(root, slug, COMMENTS_DIR));
+    if (present.length + record.removed.length > MAX_ARTBOARDS) {
+      throw new Error(`The design has ${present.length} artboards now, and putting back ${record.removed.length} would pass the ${MAX_ARTBOARDS} a design can have. Their pages are in the design's .trash folder.`);
+    }
+    await moveAll(moves);
+    const raw = await readRawComments(root, slug);
+    try {
+      if (record.comments.length > 0) {
+        const file = raw ?? { version: 1 as const, nextNumber: 1, comments: [] };
+        const have = new Set(file.comments.map((comment) => comment.id));
+        const merged = [...file.comments, ...record.comments.filter((comment) => !have.has(comment.id))];
+        const place = (comment: Record<string, any>) => {
+          const at = record.commentOrder.indexOf(String(comment.id));
+          return at < 0 ? Infinity : at;
+        };
+        // Stable: comments written since, which were never in the record's order, stay after the restored ones.
+        const ordered = merged.map((comment, at) => ({ comment, at })).sort((a, b) => place(a.comment) - place(b.comment) || a.at - b.at).map((entry) => entry.comment);
+        const next = Math.max(file.nextNumber, ...ordered.map((comment) => Number(comment.number) + 1));
+        await writeRawComments(root, slug, { ...file, nextNumber: next, comments: ordered });
+      }
+      const artboards = [...present];
+      for (const { index, artboard } of [...record.removed].sort((a, b) => a.index - b.index)) artboards.splice(Math.min(index, artboards.length), 0, artboard);
+      // The kept artboard goes back to how it was, unless it changed since (then only its group returns).
+      const restored = artboards.map((artboard) => {
+        if (artboard.id !== record.keptId) return artboard;
+        return JSON.stringify(artboard) === JSON.stringify(record.keptAfter) ? record.keptBefore : { ...artboard, group: record.keptBefore.group };
+      });
+      await writeManifest(root, slug, { ...read.manifest, artboards: restored });
+    } catch (error) {
+      if (raw) await writeRawComments(root, slug, raw).catch(() => {});
+      await moveAll(moves.map((move) => ({ from: move.to, to: move.from }))).catch(() => {});
+      throw error;
+    }
+    await rm(path.join(folder, KEEP_RECORD), { force: true });
+    await rmdir(path.join(folder, COMMENTS_DIR)).catch(() => {});
+    await rmdir(folder).catch(() => {});
+    return { restoredArtboards: record.removed.length };
   });
 }
 
