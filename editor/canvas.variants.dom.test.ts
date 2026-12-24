@@ -146,7 +146,7 @@ test('Keep this one asks once, naming the artboards and comments that go; Cancel
   const dialog = c.$('.dc-keep')!
   assert.equal(dialog.getAttribute('role'), 'alertdialog')
   assert.equal(dialog.querySelector('h2')!.textContent, 'Keep Home and remove the rest of its group?')
-  assert.equal(c.$('.dc-keep-body')!.textContent, 'This removes 2 other artboards: Home · Dense, Home · Calm.Their 3 comments are removed with them.Right after, you can undo it.')
+  assert.equal(c.$('.dc-keep-body')!.textContent, 'This removes 2 other artboards: Home · Dense, Home · Calm.This also removes 3 comments.Right after, you can undo it.')
   click(c.$$('.dc-keep button').find((b) => b.textContent!.trim() === 'Cancel')!)
   await c.settle(150)
   assert.equal(c.fake.called('keepArtboard').length, 0)
@@ -159,19 +159,19 @@ test('the confirm counts every comment of the removed artboards, resolved ones i
   click(entry(c, 'Keep this one'))
   await c.settle(20)
   // alt-a's mates are Home (1 comment) and alt-b (2, one of them resolved): 3 comments.
-  assert.match(c.$('.dc-keep-body')!.textContent!, /Their 3 comments are removed with them/)
+  assert.match(c.$('.dc-keep-body')!.textContent!, /This also removes 3 comments/)
   unmount(m)
   const one = await mount([makeComment(1, 'pending', 'Only one', 'alt-b')])
   menuOf(one, 'home')
   click(entry(one, 'Keep this one'))
   await one.settle(20)
-  assert.match(one.$('.dc-keep-body')!.textContent!, /Its 1 comment is removed with it/)
+  assert.match(one.$('.dc-keep-body')!.textContent!, /This also removes 1 comment\./)
   unmount(m)
   const none = await mount([])
   menuOf(none, 'home')
   click(entry(none, 'Keep this one'))
   await none.settle(20)
-  assert.match(none.$('.dc-keep-body')!.textContent!, /None of them has comments/)
+  assert.match(none.$('.dc-keep-body')!.textContent!, /No comments are removed/)
 })
 
 test('Keep removes the others, shows the design as it is now, and an Undo toast puts everything back', async () => {
@@ -194,7 +194,7 @@ test('Keep removes the others, shows the design as it is now, and an Undo toast 
   assert.deepEqual(c.fake.called('undoKeep').map((call) => call.args), [['landing', '20260101-000001']])
   assert.deepEqual(c.$$('[data-board]').map((node) => node.dataset.board).sort(), ['alt-a', 'alt-b', 'home', 'pricing'])
   assert.equal(c.fake.state.comments.length, 4)
-  assert.match(c.$('.dc-toast')!.textContent!, /Put the artboards back/)
+  assert.match(c.$('.dc-toast')!.textContent!, /The artboards and their comments are back/)
 })
 
 test('a keep the worker refuses (the agent is working) is said plainly, and nothing changes on the canvas', async () => {
@@ -221,4 +221,33 @@ test('an Undo the worker refuses says why and leaves the design as it is', async
   await c.settle(150)
   assert.match(c.$('.dc-toast-error')!.textContent!, /Couldn't put the artboards back/)
   assert.equal(c.$$('[data-board]').length, 2)
+})
+
+test('review: Keep\'s Undo does nothing to the look at earlier pages, and says to go back to now', async () => {
+  const c = (m = await mountFake(Window, {
+    artboards: [board('home', 'Home', 'Landing'), board('alt-a', 'Home · Dense', 'Landing')],
+    comments: [makeComment(1, 'sent', 'Warmer', 'home')],
+    rounds: { notSent: [], rounds: [{ n: 1, sentAt: Date.now() - 60_000, request: 'r1.md', comments: [makeComment(1, 'sent', 'Warmer', 'home')] }] },
+    snapshots: [{ id: 's1', at: 1_700_000_000_000, kind: 'variants', label: 'Before variants', requests: ['r1.md'], pages: 1 }],
+    before: {
+      id: 's1', at: 1_700_000_000_000, label: 'Before variants',
+      manifest: { version: 1, title: 'Landing page', kind: 'prototype', artboards: [{ id: 'home', title: 'Home', file: 'home.html', width: 800, height: 600 }] },
+      artboards: [board('home', 'Home')], tweakValues: {},
+    },
+  }, { initialSide: true }))
+  await c.settle(100)
+  menuOf(c, 'home')
+  click(entry(c, 'Keep this one'))
+  await c.settle(20)
+  click(c.$$('.dc-keep button').find((b) => b.textContent!.trim() === 'Keep this one')!)
+  await c.settle(150)
+  const undo = [...c.$('.dc-toast')!.querySelectorAll('button')].find((b) => b.textContent!.trim() === 'Undo')!
+  click(c.$$('[data-snapshot]')[0]!)
+  await c.settle(30)
+  assert.ok(c.root.classList.contains('dc-looking'))
+  click(undo)
+  await c.settle(50)
+  assert.equal(c.fake.called('undoKeep').length, 0)
+  assert.match(c.$('.dc-toast-error')!.textContent!, /Go back to now first/)
+  assert.ok(c.root.classList.contains('dc-looking'), 'still in the look')
 })

@@ -3587,7 +3587,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const owner = slug;
     const manifest = design?.manifest ?? null;
     const id = board.view.id;
-    if (!owner || !manifest || askingVariants || !manifest.artboards.some((artboard) => artboard.id === id)) return;
+    // The look at earlier pages shows a snapshot's manifest: a request is about the pages as they are now.
+    if (!owner || !manifest || looking || askingVariants || !manifest.artboards.some((artboard) => artboard.id === id)) return;
     askingVariants = true;
     const compose = (count: number, explore: string) => variantsPrompt(owner, manifest, id, count, explore);
     try {
@@ -3616,7 +3617,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   async function askBuild(artboardId: string | null, artboardTitle?: string): Promise<void> {
     const owner = slug;
     const manifest = design?.manifest ?? null;
-    if (!owner || !manifest || askingBuild) return;
+    if (!owner || !manifest || looking || askingBuild) return;
     askingBuild = true;
     const open = comments.filter((comment) => comment.status !== "resolved").length;
     try {
@@ -3644,7 +3645,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   function keepThisOne(board: Board): void {
     const owner = slug;
     const mates = groupOf(board.view)?.filter((mate) => mate.id !== board.view.id);
-    if (!owner || !mates?.length) return;
+    if (!owner || looking || keeping || !mates?.length) return;
     const ids = new Set(mates.map((mate) => mate.id));
     const going = comments.filter((comment) => ids.has(comment.anchor.artboardId)).length;
     closeModal();
@@ -3680,7 +3681,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     setTimeout(() => confirm.focus(), 0);
   }
 
+  /** A keep on its way: a second one would ask about a group the first is changing. */
+  let keeping = false;
+
   async function keepNow(owner: string, artboardId: string, title: string): Promise<void> {
+    if (keeping || looking) return;
+    keeping = true;
     try {
       const kept = await api.keepArtboard(owner, artboardId);
       if (slug === owner) await loadDesign();
@@ -3690,10 +3696,17 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       });
     } catch (error) {
       toast(t("keepFailed", { title, error: describeFailure(error) }), { error: true });
+    } finally {
+      keeping = false;
     }
   }
 
   async function undoKeepNow(owner: string, undoId: string): Promise<void> {
+    // Like Undo, it changes the pages as they are now, which the look at earlier pages does not show.
+    if (looking) {
+      toast(t("keepUndoLooking"), { error: true });
+      return;
+    }
     try {
       await api.undoKeep(owner, undoId);
       if (slug === owner) await loadDesign();
@@ -5022,7 +5035,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       entry(t("exportDesign"), "download", () => void exportFromMenu(summary)),
       entry(t("exportDesignHtml"), "download", () => void exportHtmlFromMenu(summary.slug)),
       // The request is made from the open design's pages, comments and tweaks, so only that design's row offers it.
-      ...(summary.slug === slug && !summary.error ? [entry(t("buildDesign"), "terminal", () => void askBuild(null))] : []),
+      ...(summary.slug === slug && !summary.error && !looking ? [entry(t("buildDesign"), "terminal", () => void askBuild(null))] : []),
       el("div", "dc-menu-sep"),
       entry(t("deleteConfirm"), "trash", () => {
         menuAsking = summary.slug;
@@ -5177,7 +5190,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
           { label: t("renameDesign"), icon: "edit", onPick: () => { openMenu(); startRename(current.slug); } },
           { label: t("exportDesign"), icon: "download", onPick: () => void exportFromMenu(current) },
           { label: t("exportDesignHtml"), icon: "download", onPick: () => void exportHtmlFromMenu(current.slug) },
-          { label: t("buildDesign"), icon: "terminal", onPick: () => void askBuild(null) },
+          ...(looking ? [] : [{ label: t("buildDesign"), icon: "terminal" as const, onPick: () => void askBuild(null) }]),
         ]
       : [];
     openPopup(

@@ -335,3 +335,18 @@ test('T13 review: the pages a restore replaced have their own History row, with 
   assert.deepEqual(c.fake.called('restoreSnapshot').map((call) => call.args), [['landing', 's2']])
   assert.match(c.$('.dc-toast')!.textContent!, new RegExp(t('restoringDone', { time })))
 })
+
+test('T11, T12 review: the look offers no Build this design…, in More or in the design menu', async () => {
+  const c = await mount()
+  const moreItems = () => {
+    c.byName(t('more')).click()
+    const items = c.$$('.dc-popup .dc-menu-pick').map((item) => item.textContent!.trim())
+    c.byName(t('more')).click()
+    return items
+  }
+  assert.ok(moreItems().includes(t('buildDesign')), 'offered while the pages are as they are now')
+  seeBefore(c).click()
+  await c.settle(30)
+  assert.ok(!moreItems().includes(t('buildDesign')), 'the look shows a snapshot, which is not what would be built')
+  assert.equal(c.fake.called('sendToAgent').length, 0)
+})
