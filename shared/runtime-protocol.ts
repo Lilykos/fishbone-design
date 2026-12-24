@@ -126,6 +126,8 @@ export const fromRuntimeSchema = z.discriminatedUnion("type", [
   }),
   /** Move tool at a small zoom: a press on the page selects the whole board, a double-click opens it. */
   z.object({ ...base, type: z.literal("board-press") }),
+  /** A right-click on the page outside Preview, at this point of the page's viewport: the canvas opens the artboard's menu there. */
+  z.object({ ...base, type: z.literal("board-menu"), x: z.number(), y: z.number() }),
   z.object({ ...base, type: z.literal("board-open") }),
   z.object({
     ...base,

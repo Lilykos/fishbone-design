@@ -1823,12 +1823,15 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     nodes.reload.addEventListener("pointerdown", (event) => event.stopPropagation());
     nodes.reload.addEventListener("click", () => void reloadBoard(board));
     // The size is left out of a label with too little room (a row with a phone-wide board shows none), so the artboard's menu
-    // also opens from a right-click on the label or its edge, and from the context-menu key or Shift+F10 on the name.
+    // also opens from a right-click on the label, its edge or the page itself (see "board-menu"), and from the context-menu
+    // key or Shift+F10 on the name.
     const openMenuHere = (event: MouseEvent) => {
       if (mode === "preview") return;
       event.preventDefault();
       event.stopPropagation();
-      toggleBoardMenu(board, nodes.size.hidden ? nodes.name : nodes.size);
+      // The context-menu key has no pointer: the menu opens under the label then.
+      const keyed = event.clientX === 0 && event.clientY === 0;
+      toggleBoardMenu(board, nodes.size.hidden ? nodes.name : nodes.size, keyed ? undefined : { x: event.clientX, y: event.clientY });
     };
     label.addEventListener("contextmenu", openMenuHere);
     handle.addEventListener("contextmenu", openMenuHere);
@@ -3839,9 +3842,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
   }
 
-  function toggleBoardMenu(board: Board, anchor: HTMLElement): void {
-    if (popup?.anchor === anchor) return closePopup();
-    openPopup(anchor, boardMenuEntries(board), false);
+  function toggleBoardMenu(board: Board, anchor: HTMLElement, point?: { x: number; y: number }): void {
+    // A right-click somewhere else moves the open menu there; anything else on the same anchor closes it.
+    if (popup?.anchor === anchor && !point) return closePopup();
+    openPopup(anchor, boardMenuEntries(board), false, false, point);
   }
 
   // ---- Tweaks ------------------------------------------------------------------------------
@@ -5103,7 +5107,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     popup = null;
   }
 
-  function openPopup(anchor: HTMLElement, entries: PopupItem[], above: boolean, centred = false): void {
+  function openPopup(anchor: HTMLElement, entries: PopupItem[], above: boolean, centred = false, point?: { x: number; y: number }): void {
     closePopup();
     closeMenu();
     const node = el("div", "dc-menu dc-popup");
@@ -5166,6 +5170,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     node.style.left = `${Math.min(Math.max(4, left), Math.max(4, box.width - node.offsetWidth - 4))}px`;
     node.style.top = `${above ? Math.max(4, at.top - box.top - node.offsetHeight - 6) : at.bottom - box.top + 6}px`;
     node.style.transformOrigin = `${above ? "bottom" : "top"} ${centred ? "center" : "right"}`;
+    // Opened by a right-click: the menu starts at the pointer, kept inside the canvas.
+    if (point) {
+      node.style.left = `${Math.min(Math.max(4, point.x - box.left), Math.max(4, box.width - node.offsetWidth - 4))}px`;
+      node.style.top = `${Math.min(Math.max(4, point.y - box.top), Math.max(4, box.height - node.offsetHeight - 4))}px`;
+      node.style.transformOrigin = "top left";
+    }
     anchor.setAttribute("aria-expanded", "true");
     popup = { node, anchor };
     (node.querySelector<HTMLElement>('[aria-checked="true"]') ?? node.querySelector<HTMLElement>(".dc-menu-pick"))?.focus();
@@ -6295,6 +6305,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         clearChanged(board.view.id);
         focusSoon(board.view.id);
         break;
+      case "board-menu": {
+        if (mode === "preview") break;
+        const screen = toScreen(board.view.id, { x: message.x, y: message.y, width: 0, height: 0 });
+        const frame = viewport.getBoundingClientRect();
+        toggleBoardMenu(board, board.nodes.size.hidden ? board.nodes.name : board.nodes.size, screen ? { x: frame.left + screen.x, y: frame.top + screen.y } : undefined);
+        break;
+      }
       case "board-open":
         openBoard(board.view.id);
         break;

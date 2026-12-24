@@ -1272,6 +1272,14 @@ export const RUNTIME_SOURCE = String.raw`(function () {
     event.preventDefault();
   }, true);
 
+  // A right-click outside Preview asks the canvas for the artboard's menu, where the pointer is: the page's own menu means
+  // nothing while the page is being pointed at rather than used.
+  window.addEventListener("contextmenu", function (event) {
+    if (mode === "preview") return;
+    event.preventDefault();
+    post({ type: "board-menu", x: event.clientX, y: event.clientY });
+  }, true);
+
   window.addEventListener("wheel", function (event) {
     var zoom = event.ctrlKey || event.metaKey;
     if (!zoom && canScroll(event.target, event.deltaX, event.deltaY)) return;

@@ -1,7 +1,7 @@
 // T08: an artboard's width is dragged on its right edge, keyed, or picked from the size menu, and saved once.
 import { Window } from 'happy-dom'
 import { assert, afterEach, test } from 'orca/testing'
-import { mountFake, press, type Mounted, unmount } from './test-dom.ts'
+import { fromPage, mountFake, press, type Mounted, unmount } from './test-dom.ts'
 
 let m: Mounted | undefined
 afterEach(() => {
@@ -197,6 +197,21 @@ test('the artboard\'s menu opens from a right-click on its label even when the l
   c.$('[data-board="home"] .dc-board-label')!.dispatchEvent(new c.dom.win.MouseEvent('contextmenu', { bubbles: true, cancelable: true }) as unknown as Event)
   const items = c.$$('.dc-popup .dc-menu-pick').map((item) => item.textContent!.trim())
   assert.ok(items.includes('Export PNG'), items.join(', '))
+})
+
+test('a right-click on the page itself opens the artboard\'s menu at the pointer, and does nothing in Preview', async () => {
+  const c = await mount()
+  fromPage(c, 'home', { type: 'board-menu', x: 100, y: 80 })
+  const items = c.$$('.dc-popup .dc-menu-pick').map((item) => item.textContent!.trim())
+  assert.ok(items.includes('Export PNG') && items.some((item) => item.startsWith('Tablet')), items.join(', '))
+  assert.equal((c.$('.dc-popup') as HTMLElement).style.transformOrigin, 'top left', 'placed from the pointer, not under the label')
+  // A second right-click elsewhere moves the menu: there is still one.
+  fromPage(c, 'home', { type: 'board-menu', x: 200, y: 300 })
+  assert.equal(c.$$('.dc-popup').length, 1)
+  press(c, c.root, 'Escape')
+  press(c, c.root, 'p')
+  fromPage(c, 'home', { type: 'board-menu', x: 100, y: 80 })
+  assert.equal(c.$$('.dc-popup').length, 0, 'Preview leaves the page its own menu')
 })
 
 test('Preview has no handle, and the other tools do', async () => {
