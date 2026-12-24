@@ -25,6 +25,8 @@ newer. Open the **fishbone Design** panel from the right sidebar to start.
    **Design: Open canvas**, which creates `fishbone-design/canvas.design.json` the first time). Describe what you want,
    pick the agent, and press **Create** (`Cmd/Ctrl+Enter`). The agent draws it as HTML artboards in `fishbone-design/`,
    and the canvas opens on them. An agent has to be installed; with none running, the panel starts one.
+   Under the brief, **Template** fills it with a starting point to edit, **Screenshot** takes an image of what exists
+   today (the agent looks at it first), and **URL** gives the agent a web address to open itself.
    While it draws, the panel's banner shows the checklist with a thumbnail for each artboard as it finishes,
    and a **Stop** button if fishbone Design started the agent.
 
@@ -32,7 +34,8 @@ newer. Open the **fishbone Design** panel from the right sidebar to start.
 
 2. **Point at what should change.** Press **Comment** (`C`) and click an element. It picks the nearest named
    element (Alt+click picks the exact one). Write what should change. The popover's ↑ steps to the parent
-   element and ↓ back to the child.
+   element and ↓ back to the child. To point at a part of the page instead, drag a box. A comment can carry up to
+   three images: paste, drop or **Attach image**.
 3. **Send it.** Comments wait as numbered pins until **Send to the agent**, which shows the exact request first
    and lets you pick the agent, or start Claude when none is running. The agent reads the request and revises
    the design.
@@ -40,7 +43,8 @@ newer. Open the **fishbone Design** panel from the right sidebar to start.
    ![The Send these comments sheet: the comment's design and artboard, the exact request text the agent will read, the agent to send it to (Claude), and Cancel and Send.](docs/images/send-sheet-dark.png)
 
 4. **Check the result.** A pin turns green when the agent has resolved its comment; open the pin to read the
-   agent's note. Tweak the design with **Tweaks**, which shows the values the agent declared (colors, sliders,
+   agent's note. Not right yet? **Reopen** it, with a reply if you like, and it goes out with the next Send along
+   with what was said so far. Tweak the design with **Tweaks**, which shows the values the agent declared (colors, sliders,
    switches, choices); changes show on every artboard as you drag, and are saved to the design's `tweaks.css`.
 
 More on the canvas:
@@ -48,6 +52,14 @@ More on the canvas:
 - **Tools:** **Move** (`V`) drags a named element, and dragging the bottom-right handle of the selected one
   resizes it (Shift keeps the ratio). **Hand** (`H`, or hold Space) pans, and **Preview** (`P`) turns off
   selecting and commenting, so the design works as it would in a browser.
+- **Artboards:** drag an artboard's right edge to see its page at another width; its size label (or a right-click)
+  opens a menu with Mobile, Tablet and Desktop, and **Export PNG** for a 2x picture of the whole artboard.
+- **Checks:** the **Checks** tab lists text with too little contrast, images without a description, pages that scroll
+  sideways and text cut off by its box. Click a finding to see its element; **Add as comment** sends it with the rest.
+- **Export:** the canvas's design menu exports a design as a zip to import elsewhere, or with **Export as HTML** as
+  one file that opens in any browser and prints one artboard per page (print it to get a PDF).
+- **History:** the pages are kept before every request that changes a design. Under Review, each round has
+  **See before**, a read-only look at the pages as they were, and **Restore**, which can be undone.
 - **Navigate:** scroll to pan, `Cmd/Ctrl`+scroll to zoom, `+` and `-` to zoom, `0` to fit, `1` for 100%, `Shift+G` for the layout grid.
   `Cmd/Ctrl+Z` undoes moves, resizes and text edits.
 - **Designs:** **Design: New design…** opens the canvas on its new-design card. The **fishbone Design** panel is an inbox.
@@ -97,8 +109,9 @@ rather than quoting it, since quotes break in cmd.exe and PowerShell 5.1.
 ## Files
 
 Everything lives under `fishbone-design/`: `<slug>/design.json` (artboards, tweaks), one `<artboard>.html` per
-artboard, `comments.json`, `tweaks.json`/`tweaks.css`, and `.requests/`; `canvas.design.json` opens the
-canvas and remembers which agent session drew each design; `.canvas/` holds the CLI and guide. A
+artboard, `comments.json` (with its images in `.comments/`), `tweaks.json`/`tweaks.css`, `.requests/`, and
+`.snapshots/` (the pages before each of the newest 20 rounds); `canvas.design.json` opens the
+canvas and remembers which agent session drew each design; `.canvas/` holds the CLI and guide, and `.briefs/` the screenshots new designs started from. A
 `fishbone-design/README.md` you (or Paseo) wrote is left alone. A canvas from an earlier version, in `orcanvas/` or `design/`, keeps working where it is. It is renamed to
 `fishbone-design/` only when you open it (Design: Open canvas, its `canvas.design.json`, or New design); close any tab
 showing its old `canvas.design.json` first. A `design/` that holds anything besides the canvas's own files and design

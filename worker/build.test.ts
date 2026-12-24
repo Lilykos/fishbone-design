@@ -12,7 +12,11 @@ import '../shared/protocol.ts'
 const anchor = { artboardId: 'a', dcId: 'p', path: 'body > p', tag: 'p', text: 'Hello', html: '<p>', rect: { x: 0, y: 0, width: 1, height: 1 } }
 const dir = (root: string) => path.join(root, 'fishbone-design/minimal')
 
+/** The agent's state as agents.list reports it; a test can end its turn. */
+let agentState = 'working'
+
 async function boot(root: string) {
+  agentState = 'working'
   resetWorkspaceCache()
   markOwned('ours')
   const host = mockHost({
@@ -20,7 +24,7 @@ async function boot(root: string) {
     results: {
       ...workspaces({ w1: root }),
       'workspace.readContext': { workspaceId: 'w1', branch: 'main', displayName: 'x', terminals: [{ id: 'ours' }] },
-      'agents.list': { agents: [{ terminalId: 'ours', title: 'Claude', agent: 'claude', state: 'working', stateStartedAt: Date.now() - 1000, sessionId: 's1', task: null }] },
+      'agents.list': () => ({ agents: [{ terminalId: 'ours', title: 'Claude', agent: 'claude', state: agentState, stateStartedAt: Date.now() - 1000, sessionId: 's1', task: null }] }),
       'notifications.show': { shown: true },
       'statusBar.update': {},
       'terminal.sendText': { accepted: true },
@@ -61,6 +65,19 @@ test('while the agent builds, the banner says it is building and nothing is draw
   assert.match(status.banner.text, /Claude is building .* in your project/)
   assert.match(status.banner.short, /building/)
   assert.deepEqual(status.designs.map((d: any) => d.state.state), ['all'], 'the design is not in Working')
+  await worker.deactivate()
+})
+
+test('the building banner ends when the agent\'s turn ends', async () => {
+  const root = makeRoot(['minimal'])
+  await initCanvas(root)
+  const worker = await boot(root)
+  await worker.request('dc.send', { ws: 'w1', slug: 'minimal', kind: 'build', text: 'Please build the design', terminalId: 'ours' })
+  await worker.emit('agent.status.changed', { workspaceId: 'w1', workspaceListId: 'w1', paneKey: 'p1', state: 'working', receivedAt: Date.now(), terminalId: 'ours' })
+  assert.equal(bannerOf(worker).banner.kind, 'building')
+  agentState = 'done'
+  await worker.emit('agent.status.changed', { workspaceId: 'w1', workspaceListId: 'w1', paneKey: 'p1', state: 'done', receivedAt: Date.now(), terminalId: 'ours' })
+  assert.notEqual(bannerOf(worker).banner.kind, 'building')
   await worker.deactivate()
 })
 

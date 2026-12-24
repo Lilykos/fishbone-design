@@ -1,5 +1,5 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
-import { BRIEFS_DIR, CLI_FILE, type Comment, DESIGN_DIR, type DesignKind, type Manifest } from "./design";
+import { BRIEFS_DIR, CLI_FILE, COMMENTS_DIR, type Comment, DESIGN_DIR, type DesignKind, type Manifest } from "./design";
 
 /** How an agent runs the canvas CLI from the workspace root (Orca: Paseo gave agents tools instead). */
 export const CLI = `node ${DESIGN_DIR}/${CLI_FILE}`;
@@ -17,7 +17,7 @@ function oneLine(text: string, max: number): string {
 }
 
 /** One comment as the agent reads it: where it points, then what the user asked. */
-export function formatComment(comment: Comment, manifest: Manifest | null): string {
+export function formatComment(comment: Comment, manifest: Manifest | null, slug?: string): string {
   const { anchor } = comment;
   const artboard = manifest?.artboards.find((candidate) => candidate.id === anchor.artboardId);
   const where = artboard ? `${oneLine(artboard.title, 120)} (${oneLine(artboard.file, 200)})` : oneLine(anchor.artboardId, 63);
@@ -32,6 +32,11 @@ export function formatComment(comment: Comment, manifest: Manifest | null): stri
   } else lines.push(`  Element: <${oneLine(anchor.tag, 40)}> ${element}`);
   if (anchor.text) lines.push(`  Text: "${oneLine(anchor.text, 120)}"`);
   lines.push(`  Comment: ${comment.body.replace(/\n/g, "\n    ")}`);
+  // Pictures the person attached: the path from the workspace root, so the agent can open each one.
+  if (comment.images?.length && slug) {
+    for (const image of comment.images) lines.push(`  Image: ${DESIGN_DIR}/${oneLine(slug, 63)}/${COMMENTS_DIR}/${oneLine(image, 64)}`);
+    lines.push(`  Look at ${comment.images.length === 1 ? "that image" : "those images"} before you change anything: ${comment.images.length === 1 ? "it shows" : "they show"} what the person means.`);
+  }
   // A reopened comment carries what was said so far, oldest first, so the agent does not start from nothing.
   if (comment.thread?.length) {
     lines.push("  Earlier exchange on this comment, oldest first:");
@@ -47,7 +52,7 @@ export function commentsPrompt(slug: string, manifest: Manifest | null, comments
   return [
     `Please revise the design ${title}in ${DESIGN_DIR}/${slug}/ for ${comments.length === 1 ? "this comment" : `these ${comments.length} comments`} from fishbone Design:`,
     "",
-    comments.map((comment) => formatComment(comment, manifest)).join("\n\n"),
+    comments.map((comment) => formatComment(comment, manifest, slug)).join("\n\n"),
     "",
     `Keep existing data-dc-id attributes. When done, mark each comment you handled resolved, with one line on what you changed for it. The command names each comment by its id, so it resolves exactly the comments listed here:`,
     "",

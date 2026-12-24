@@ -151,7 +151,7 @@ export interface Inbox {
   /** The person resolved this comment themselves: it doesn't count as the agent resolving it. */
   ownResolved(ws: string, slug: string, commentId: string): Promise<void>;
   rounds(root: string, slug: string): Promise<CommentRounds>;
-  /** Whether an agent is in the middle of a turn on this design (drawing it, or on the request last sent about it). */
+  /** Whether an agent is in the middle of a turn on this design now (it is being drawn, or the turn of its last request is still going). */
   busyOn(ws: string, root: string, slug: string): Promise<boolean>;
   /** The agent Stop is for in the workspace right now (see stop.ts stopTarget), or null. */
   stopTarget(ws: string, root: string): Promise<AgentRow | null>;
@@ -616,14 +616,6 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
       const recorded = await store.readDesignAgents(root).catch(() => ({}) as Record<string, string>);
       return stopTarget(rows, now, drawing, await followedRun(ws, rows, now), recorded);
     },
-    async busyOn(ws, root, slug) {
-      const now = deps.now();
-      const rows = await listAgents(host, ws).catch(() => [] as AgentRow[]);
-      const drawing = await drawingNow(ws, root, await loadSeen(ws));
-      if (drawing?.slug === slug) return true;
-      // The agent that was handed a request about this design is in its turn until Orca says that turn ended (followRows retires the run then).
-      return followRows(await lastRequestRun(ws), rows, now)?.slug === slug;
-    },
     async designState(ws, root, slug, since) {
       const seen = await loadSeen(ws);
       return stateFor(ws, root, slug, (await factsOf(root, slug)), seen, (await drawingNow(ws, root, seen))?.slug === slug, since);
@@ -664,6 +656,14 @@ export function createInbox(orca: OrcaWorkerApi, host: HostCaller, deps: { now()
         seen.designs[slug] = { ...entry, ownResolved: [...new Set([...(entry.ownResolved ?? []), commentId])] };
       }),
     rounds: (root, slug) => rounds(root, slug),
+    async busyOn(ws, root, slug) {
+      if ((await snapshot(ws, root)).designs.find((design) => design.slug === slug)?.state.state === "working") return true;
+      // The turn the design's last request started, even before the agent has written anything.
+      const now = deps.now();
+      const rows = await listAgents(host, ws).catch(() => [] as AgentRow[]);
+      const run = followRows(await lastRequestRun(ws), rows, now);
+      return run?.slug === slug && rows.some((row) => row.terminalId === run.terminalId && agentStateOf(row, now) === "working");
+    },
     refresh,
     filesChanged,
     stop() {

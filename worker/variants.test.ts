@@ -91,12 +91,38 @@ test('a comment keeps every field it carries through a keep and its undo', async
   const raw = JSON.parse(readFileSync(file, 'utf8'))
   raw.comments[0].anchor.region = { x: 1, y: 2, width: 30, height: 40 }
   raw.comments[0].thread = [{ by: 'agent', text: 'Done', at: 5 }]
-  raw.comments[0].images = ['one.png']
+  const picture = `${raw.comments[0].id}-1.png`
+  raw.comments[0].images = [picture]
   writeFileSync(file, `${JSON.stringify(raw, null, 2)}\n`)
+  mkdirSync(path.join(dir(root), '.comments'), { recursive: true })
+  const bytes = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')
+  writeFileSync(path.join(dir(root), '.comments', picture), bytes)
+  // Another comment's picture, which the removed comment does not own, stays where it is.
+  const other = `${raw.comments[2].id}-1.png`
+  writeFileSync(path.join(dir(root), '.comments', other), bytes)
   const before = readFileSync(file, 'utf8')
   const { undoId } = await keepArtboard(root, SLUG, 'ledger-mac', WHEN)
+  // The removed comment's picture went to the trash with it.
+  assert.equal(existsSync(path.join(dir(root), '.comments', picture)), false)
+  assert.ok(readFileSync(path.join(dir(root), '.trash', undoId, '.comments', picture)).equals(bytes))
+  assert.ok(readFileSync(path.join(dir(root), '.comments', other)).equals(bytes))
   await undoKeep(root, SLUG, undoId)
   assert.equal(readFileSync(file, 'utf8'), before)
+  assert.ok(readFileSync(path.join(dir(root), '.comments', picture)).equals(bytes))
+  assert.equal(existsSync(path.join(dir(root), '.trash', undoId)), false)
+})
+
+test('undo refuses to pass the 48 artboards a design can have, and to overwrite a picture made since', async () => {
+  const root = await setup()
+  const { undoId } = await keepArtboard(root, SLUG, 'studio-mac', WHEN)
+  const manifest = (await readManifest(root, SLUG)).manifest!
+  const extra = Array.from({ length: 44 - manifest.artboards.length + 3 }, (_, n) => ({ id: `extra-${n}`, title: `Extra ${n}`, file: `extra-${n}.html`, width: 400 }))
+  await writeManifest(root, SLUG, { ...manifest, artboards: [...manifest.artboards, ...extra] })
+  await assert.rejects(undoKeep(root, SLUG, undoId), /pass the 48/)
+  // Nothing moved: the pages are still in the trash, and the record with them.
+  assert.ok(existsSync(path.join(dir(root), '.trash', undoId, 'keep.json')))
+  assert.ok(existsSync(path.join(dir(root), '.trash', undoId, 'notebook-mac.html')))
+  assert.equal(existsSync(path.join(dir(root), 'notebook-mac.html')), false)
 })
 
 test('undo puts the artboards back where they stood, even after another change to the design', async () => {
@@ -221,5 +247,9 @@ test('a variants request is written to .requests/<time>-variants.md and the agen
   assert.match(readFileSync(path.join(root, sent.request), 'utf8'), /add 2 variants/)
   // Nothing about the comments changes: a variants request carries none.
   assert.equal(readFileSync(path.join(dir(root), 'comments.json'), 'utf8'), before)
+  // The pages are kept before it, as before any request that changes the design.
+  const kept = readdirSync(path.join(dir(root), '.snapshots')).filter((name) => !name.startsWith('.'))
+  assert.equal(kept.length, 1)
+  assert.equal(JSON.parse(readFileSync(path.join(dir(root), '.snapshots', kept[0]!, 'meta.json'), 'utf8')).label, 'Before variants')
   await worker.deactivate()
 })

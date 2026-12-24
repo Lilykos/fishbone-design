@@ -28,8 +28,14 @@ import {
   type MoveStyle,
   README_FILE,
   BRIEFS_DIR,
+  COMMENTS_DIR,
+  MAX_ARTBOARDS,
+  COMMENT_IMAGE_LIMIT,
+  COMMENT_IMAGE_MAX_BYTES,
+  COMMENT_IMAGE_NAME,
   REQUESTS_DIR,
   slugSchema,
+  SNAPSHOTS_DIR,
   type TextTarget,
   THREAD_LIMIT,
   TRASH_DIR,
@@ -52,6 +58,7 @@ import { inlineHtml, PageBudgetError, readPageSource } from "./inline";
 import { buildExportHtml, type ExportBoard } from "./export-html";
 import { safeFileName } from "../shared/file-names";
 import { assertInsideDesign, designDir, designRoot, PathError, resolveInside, within } from "./paths";
+import { checkImageBytes, ImageProblem, sniffImage, type ImageType } from "./sniff";
 import { readZip, writeZip, type ZipEntry } from "./zip";
 
 /** A design folder holds a few dozen files; this bounds a runaway one. */
@@ -140,7 +147,7 @@ export async function mkdirInside(root: string, dir: string): Promise<void> {
 const locks = new Map<string, Promise<unknown>>();
 
 /** Runs `task` after every earlier task on the same key, in this process. */
-function serialize<T>(key: string, task: () => Promise<T>): Promise<T> {
+export function serialize<T>(key: string, task: () => Promise<T>): Promise<T> {
   const previous = locks.get(key) ?? Promise.resolve();
   const next = previous.then(task, task);
   locks.set(key, next);
@@ -212,7 +219,7 @@ const held = new AsyncLocalStorage<Lease>();
  * Refuses to go on when the lock this change runs under is no longer its own. writeFileAtomic calls it
  * just before replacing a file; other commits (a folder moved to the trash) call it themselves.
  */
-async function fence(): Promise<void> {
+export async function fence(): Promise<void> {
   const lease = held.getStore();
   if (lease && (await readFile(lease.lock, "utf8").catch(() => null)) !== lease.mine) throw new LostLock("The lock was taken over.");
 }
@@ -249,7 +256,7 @@ async function acquire(root: string, lock: string): Promise<string> {
  * Runs `task` holding the lock on `file` that the worker and the CLI share, after earlier tasks on it in
  * this process. The lease is renewed while `task` runs; a task whose lock was taken over runs again.
  */
-function withFileLock<T>(root: string, file: string, task: () => Promise<T>): Promise<T> {
+export function withFileLock<T>(root: string, file: string, task: () => Promise<T>): Promise<T> {
   return serialize(file, async () => {
     const lock = lockPathFor(root, file);
     for (let attempt = 1; ; attempt++) {
@@ -427,11 +434,22 @@ export async function commentsOf(slug: string, load: () => Promise<string>): Pro
   return parsed.data;
 }
 
+/**
+ * What a change to comments.json gives back. `undo` runs when the file could not be written (files the change already put
+ * in place are taken out again); `after` runs once it was (files the change no longer needs are removed).
+ */
+interface CommentsChange<T> {
+  file: CommentsFile;
+  result: T;
+  undo?: () => Promise<void>;
+  after?: () => Promise<void>;
+}
+
 /** Reads, changes and writes comments.json, one change at a time per design. */
 export function updateComments<T>(
   root: string,
   slug: string,
-  change: (file: CommentsFile) => { file: CommentsFile; result: T },
+  change: (file: CommentsFile) => CommentsChange<T> | Promise<CommentsChange<T>>,
 ): Promise<T> {
   const dir = designDir(root, slug);
   return withFileLock(root, path.join(dir, COMMENTS_FILE), async () => {
@@ -440,8 +458,14 @@ export function updateComments<T>(
     } catch (error) {
       throw isMissing(error) ? new Error("That design no longer exists.") : error;
     }
-    const { file, result } = change(await readComments(root, slug));
-    await writeFileAtomic(await inDesign(root, slug, COMMENTS_FILE), `${JSON.stringify(commentsFileSchema.parse(file), null, 2)}\n`);
+    const { file, result, undo, after } = await change(await readComments(root, slug));
+    try {
+      await writeFileAtomic(await inDesign(root, slug, COMMENTS_FILE), `${JSON.stringify(commentsFileSchema.parse(file), null, 2)}\n`);
+    } catch (error) {
+      await undo?.().catch(() => {});
+      throw error;
+    }
+    await after?.().catch(() => {});
     return result;
   });
 }
@@ -450,14 +474,80 @@ function newCommentId(): string {
   return `c-${randomBytes(6).toString("hex")}`;
 }
 
-export function addComment(root: string, slug: string, body: string, anchor: Anchor, now: number): Promise<Comment> {
-  return updateComments(root, slug, (file) => {
+/** An image that passed the worker's checks, ready to be written (worker/sniff.ts checkImage). */
+export interface NewImage {
+  bytes: Buffer;
+  type: ImageType;
+}
+
+/**
+ * The change that gives a comment its images: `add` are written under .comments/ with names chosen here
+ * (<comment id>-<n>.<ext>), `remove` must be images the comment has. At most COMMENT_IMAGE_LIMIT stay. The files of `remove`
+ * go once comments.json is written; the new ones go again if it cannot be.
+ */
+async function changeImages(
+  root: string,
+  slug: string,
+  comment: Comment,
+  add: readonly NewImage[],
+  remove: readonly string[],
+): Promise<{ images: string[]; undo: () => Promise<void>; after: () => Promise<void> }> {
+  const have = comment.images ?? [];
+  const gone = new Set(remove);
+  const unknown = [...gone].find((name) => !have.includes(name));
+  if (unknown !== undefined) throw new Error("That image is not on this comment.");
+  const kept = have.filter((name) => !gone.has(name));
+  if (kept.length + add.length > COMMENT_IMAGE_LIMIT) throw new Error(`A comment can have ${COMMENT_IMAGE_LIMIT} images at most.`);
+  for (const image of add) checkImageBytes(image.bytes, COMMENT_IMAGE_MAX_BYTES);
+  const folder = await inDesign(root, slug, COMMENTS_DIR);
+  const written: string[] = [];
+  const undo = async () => {
+    for (const file of written) await rm(file, { force: true });
+  };
+  if (add.length) {
+    await mkdirInside(root, folder);
+    const present = await readdir(folder).catch(() => [] as string[]);
+    const taken = (n: number) => [...present, ...kept, ...written.map((file) => path.basename(file))].some((name) => name.startsWith(`${comment.id}-${n}.`));
+    try {
+      for (const image of add) {
+        let n = 1;
+        while (taken(n)) n++;
+        const file = await inDesign(root, slug, path.join(COMMENTS_DIR, `${comment.id}-${n}.${image.type}`));
+        await writeFile(file, image.bytes, { flag: "wx" });
+        written.push(file);
+      }
+    } catch (error) {
+      await undo();
+      throw error;
+    }
+  }
+  const images = [...kept, ...written.map((file) => path.basename(file))];
+  const after = () => removeImages(root, slug, comment.id, gone);
+  return { images, undo, after };
+}
+
+/**
+ * Removes a comment's picture files. Only names of the comment's own (<comment id>-<n>.<ext>) are touched: a comments.json
+ * edited by hand that lists another comment's picture does not take that picture away when this comment goes.
+ */
+async function removeImages(root: string, slug: string, id: string, names: Iterable<string>): Promise<void> {
+  for (const name of names) {
+    if (COMMENT_IMAGE_NAME.exec(name)?.[1] !== id) continue;
+    await rm(await inDesign(root, slug, path.join(COMMENTS_DIR, name)), { force: true });
+  }
+}
+
+export function addComment(root: string, slug: string, body: string, anchor: Anchor, now: number, images: readonly NewImage[] = []): Promise<Comment> {
+  return updateComments(root, slug, async (file) => {
     // Numbers only go up, also past deleted comments, so a request's pin number never names a later comment (review N4).
     const number = Math.max(file.nextNumber, ...file.comments.map((existing) => existing.number + 1));
     const comment: Comment = { id: newCommentId(), number, body, anchor, status: "pending", createdAt: now };
+    const attached = images.length ? await changeImages(root, slug, comment, images, []) : null;
+    if (attached) comment.images = attached.images;
     return {
       file: { ...file, nextNumber: number + 1, comments: [...file.comments, comment] },
       result: comment,
+      ...(attached ? { undo: attached.undo } : {}),
     };
   });
 }
@@ -480,12 +570,22 @@ export function editComment(
   root: string,
   slug: string,
   id: string,
-  edit: { body?: string; status?: CommentStatus },
+  edit: { body?: string; status?: CommentStatus; addImages?: readonly NewImage[]; removeImages?: readonly string[] },
   now: number,
 ): Promise<Comment> {
-  return updateComments(root, slug, (file) =>
-    replaceComment(file, id, (comment) => {
+  return updateComments(root, slug, async (file) => {
+    const current = file.comments.find((comment) => comment.id === id);
+    if (!current) throw new Error("That comment no longer exists.");
+    const changeOfImages = edit.addImages?.length || edit.removeImages?.length;
+    // A resolved comment is the agent's record: its pictures are not changed (reopen it first).
+    if (changeOfImages && current.status === "resolved") throw new Error("A resolved comment's images can't be changed. Reopen it first.");
+    const attached = changeOfImages ? await changeImages(root, slug, current, edit.addImages ?? [], edit.removeImages ?? []) : null;
+    const changed = replaceComment(file, id, (comment) => {
       const next: Comment = { ...comment };
+      if (attached) {
+        if (attached.images.length) next.images = attached.images;
+        else delete next.images;
+      }
       if (edit.body !== undefined) next.body = edit.body;
       if (edit.status !== undefined && edit.status !== comment.status) {
         next.status = edit.status;
@@ -497,8 +597,9 @@ export function editComment(
         if (edit.status === "pending") delete next.sentAt;
       }
       return next;
-    }),
-  );
+    });
+    return { ...changed, ...(attached ? { undo: attached.undo, after: attached.after } : {}) };
+  });
 }
 
 /**
@@ -520,10 +621,31 @@ export function reopenComment(root: string, slug: string, id: string, reply: str
   );
 }
 
+const MIME: Record<ImageType, string> = { png: "image/png", jpg: "image/jpeg", webp: "image/webp", gif: "image/gif" };
+
+/** A comment's image as stored, for showing. The name is checked, the path stays inside the design, and the bytes must still be an image. */
+export async function readCommentImage(root: string, slug: string, name: string): Promise<{ bytes: Buffer; type: string }> {
+  if (!COMMENT_IMAGE_NAME.test(name)) throw new PathError(`${name} is not a comment image`);
+  const file = await inDesign(root, slug, path.join(COMMENTS_DIR, name));
+  const info = await lstat(file).catch(() => null);
+  if (!info?.isFile()) throw new ImageProblem("That image is no longer there.");
+  if (info.size > COMMENT_IMAGE_MAX_BYTES) throw new ImageProblem("That image is over 5 MB.");
+  const bytes = await readFile(file);
+  const type = sniffImage(bytes);
+  if (!type) throw new ImageProblem("That file is not an image.");
+  return { bytes, type: MIME[type] };
+}
+
 export function deleteComment(root: string, slug: string, id: string): Promise<void> {
   return updateComments(root, slug, (file) => {
-    if (!file.comments.some((comment) => comment.id === id)) throw new Error("That comment no longer exists.");
-    return { file: { ...file, comments: file.comments.filter((comment) => comment.id !== id) }, result: undefined };
+    const found = file.comments.find((comment) => comment.id === id);
+    if (!found) throw new Error("That comment no longer exists.");
+    return {
+      file: { ...file, comments: file.comments.filter((comment) => comment.id !== id) },
+      result: undefined,
+      // Its pictures go with it.
+      after: () => removeImages(root, slug, found.id, found.images ?? []),
+    };
   });
 }
 
@@ -664,6 +786,8 @@ async function walk(dir: string, out: string[]): Promise<void> {
   for (const entry of entries) {
     if (out.length >= MAX_VERSIONED_FILES) return;
     const full = path.join(dir, entry.name);
+    // The snapshots are copies of the pages, not part of the design: they change no version, time or export, and use none of its file budget.
+    if (entry.isDirectory() && entry.name === SNAPSHOTS_DIR) continue;
     if (entry.isDirectory()) await walk(full, out);
     else if (entry.isFile()) out.push(full);
   }
@@ -792,9 +916,10 @@ export async function exportDesign(root: string, slug: string): Promise<{ fileNa
   for (const file of files) {
     const relative = path.relative(base, file);
     if (relative.startsWith("..") || path.isAbsolute(relative) || relative.endsWith(".tmp")) continue;
-    // Dot-folders inside the design (.requests/, the request history) do not travel with it.
+    // Dot-folders inside the design (.requests/, the request history) do not travel with it; the comments' pictures do.
     const parts = path.relative(dir, file).split(path.sep);
-    if (parts[0] !== ".." && parts.some((part) => part.startsWith("."))) continue;
+    const commentImage = parts.length === 2 && parts[0] === COMMENTS_DIR && COMMENT_IMAGE_NAME.test(parts[1]!);
+    if (parts[0] !== ".." && !commentImage && parts.some((part) => part.startsWith("."))) continue;
     const name = relative.split(path.sep).join("/");
     if (names.has(name)) continue;
     let info;
@@ -873,6 +998,8 @@ export interface ImportResult {
   title: string;
   /** Shared files (outside the design's folder) the workspace already had with other contents, left as they were. */
   kept: string[];
+  /** Comment images the zip listed that were not images of an allowed type and size (or not the comment's own), left out. */
+  droppedImages?: number;
 }
 
 /** A zip entry name as path segments, or null when it could leave the folder it unpacks into. */
@@ -952,6 +1079,7 @@ export async function importDesign(root: string, zip: Buffer, cli?: string): Pro
   if (!manifest.success) throw new Error(`That design's ${MANIFEST_FILE} isn't valid: ${formatZodError(manifest.error)}`);
 
   const own: { rel: string[]; data: Buffer }[] = [];
+  const commentImages = new Map<string, Buffer>();
   const shared: { rel: string[]; data: Buffer }[] = [];
   for (const { entry, segments } of parsed) {
     const rel = segments!;
@@ -959,9 +1087,53 @@ export async function importDesign(root: string, zip: Buffer, cli?: string): Pro
     const inner = rel.slice(prefix.length);
     // Dot-folders inside the design (.requests/) are left out, as exportDesign leaves them out; older zips still carry them.
     if (inner[0] === from) {
-      if (!inner.slice(1).some((segment) => segment.startsWith("."))) own.push({ rel: inner.slice(1), data: entry.data });
+      const inside = inner.slice(1);
+      // The comments' pictures come back only after the same checks an upload gets (below), so they wait here.
+      if (inside.length === 2 && inside[0] === COMMENTS_DIR && COMMENT_IMAGE_NAME.test(inside[1]!)) commentImages.set(inside[1]!, entry.data);
+      else if (!inside.some((segment) => segment.startsWith("."))) own.push({ rel: inside, data: entry.data });
     }
     else if (inner.length >= 2 && !RESERVED.has(inner[0]!) && !inner.some((segment) => segment.startsWith("."))) shared.push({ rel: inner, data: entry.data });
+  }
+
+  // Which pictures a comment keeps: the ones it lists that are its own, are really images of an allowed type and fit the size.
+  const imagesKept = new Map<string, Buffer>();
+  let droppedImages = 0;
+  const commentsEntry = own.find((file) => file.rel.length === 1 && file.rel[0] === COMMENTS_FILE);
+  if (commentsEntry) {
+    let parsedComments: CommentsFile | null = null;
+    try {
+      const checked = commentsFileSchema.safeParse(JSON.parse(commentsEntry.data.toString("utf8")));
+      if (checked.success) parsedComments = checked.data;
+    } catch {
+      // A comments.json that can't be read is brought as it is; the design shows it as unreadable, as it would anywhere.
+    }
+    if (parsedComments) {
+      let changed = false;
+      const comments = parsedComments.comments.map((comment) => {
+        if (!comment.images) return comment;
+        const good: string[] = [];
+        for (const name of comment.images) {
+          const data = commentImages.get(name);
+          let ok = false;
+          if (data && name.startsWith(`${comment.id}-`) && !imagesKept.has(name)) {
+            try {
+              ok = checkImageBytes(data, COMMENT_IMAGE_MAX_BYTES).type === name.slice(name.lastIndexOf(".") + 1);
+            } catch {
+              ok = false;
+            }
+          }
+          if (ok) {
+            good.push(name);
+            imagesKept.set(name, data!);
+          } else droppedImages++;
+        }
+        if (good.length === comment.images.length) return comment;
+        changed = true;
+        const { images: _images, ...rest } = comment;
+        return good.length ? { ...rest, images: good } : rest;
+      });
+      if (changed) commentsEntry.data = Buffer.from(`${JSON.stringify({ ...parsedComments, comments }, null, 2)}\n`, "utf8");
+    }
   }
 
   const base = designRoot(root);
@@ -998,6 +1170,11 @@ export async function importDesign(root: string, zip: Buffer, cli?: string): Pro
         await mkdir(path.dirname(target), { recursive: true });
         const isManifest = file.rel.length === 1 && file.rel[0] === MANIFEST_FILE;
         await writeFile(target, retitled && isManifest ? retitled : file.data);
+      }
+      for (const [name, data] of imagesKept) {
+        const target = path.join(staging, slug, COMMENTS_DIR, name);
+        await mkdir(path.dirname(target), { recursive: true });
+        await writeFile(target, data);
       }
       for (const file of candidates) {
         const target = path.join(staging, ...file.rel);
@@ -1036,7 +1213,7 @@ export async function importDesign(root: string, zip: Buffer, cli?: string): Pro
       await rm(staging, { recursive: true, force: true });
     }
 
-    return { slug, title, kept };
+    return { slug, title, kept, ...(droppedImages ? { droppedImages } : {}) };
   });
 }
 
@@ -1347,6 +1524,16 @@ async function writeRawComments(root: string, slug: string, file: object): Promi
   await writeFileAtomic(await inDesign(root, slug, COMMENTS_FILE), `${JSON.stringify(file, null, 2)}\n`);
 }
 
+/** The picture files of these comments that are their own (<comment id>-<n>.<ext>); any other name a comment lists is left alone. */
+function keepPictures(comments: readonly Record<string, any>[]): string[] {
+  const names: string[] = [];
+  for (const comment of comments) {
+    if (!Array.isArray(comment.images)) continue;
+    for (const name of comment.images) if (typeof name === "string" && COMMENT_IMAGE_NAME.exec(name)?.[1] === comment.id) names.push(name);
+  }
+  return [...new Set(names)];
+}
+
 /** Runs `task` holding the manifest's lock and then the comments', the order every change of both takes. */
 function withBothFiles<T>(root: string, slug: string, task: () => Promise<T>): Promise<T> {
   const dir = designDir(root, slug);
@@ -1410,6 +1597,16 @@ export function keepArtboard(root: string, slug: string, artboardId: string, now
       if (!(await exists(from))) continue;
       moves.push({ from, to: path.join(folder, artboard.file) });
     }
+    // A removed comment's pictures go with it (only names of its own, as deleteComment does), so Undo finds them in the same folder.
+    const pictures = keepPictures(goneComments);
+    if (pictures.length > 0) {
+      const sources = await Promise.all(pictures.map((name) => inDesign(root, slug, path.join(COMMENTS_DIR, name))));
+      const present = sources.map((from, at) => ({ from, to: path.join(folder, COMMENTS_DIR, pictures[at]!) }));
+      const found = [];
+      for (const move of present) if (await exists(move.from)) found.push(move);
+      if (found.length > 0) await mkdirInside(root, path.join(folder, COMMENTS_DIR));
+      moves.push(...found);
+    }
     await moveAll(moves);
     try {
       if (raw && goneComments.length > 0) await writeRawComments(root, slug, { ...raw, comments: raw.comments.filter((comment) => !gone.has(comment.anchor?.artboardId)) });
@@ -1456,6 +1653,19 @@ export function undoKeep(root: string, slug: string, undoId: string): Promise<{ 
       if (await exists(to)) throw new Error(`${artboard.file} exists in the design again, so it was not overwritten.`);
       moves.push({ from, to });
     }
+    // The pictures of the comments it took out, checked the same way: a comment's own name, kept in the keep's .comments/.
+    const pictures = keepPictures(record.comments);
+    for (const name of pictures) {
+      const from = path.join(folder, COMMENTS_DIR, name);
+      if (!(await exists(from))) continue;
+      const to = await inDesign(root, slug, path.join(COMMENTS_DIR, name));
+      if (await exists(to)) throw new Error(`The picture ${name} exists in the design again, so it was not overwritten.`);
+      moves.push({ from, to });
+    }
+    if (moves.some((move) => path.dirname(move.from) !== folder)) await mkdirInside(root, await inDesign(root, slug, COMMENTS_DIR));
+    if (present.length + record.removed.length > MAX_ARTBOARDS) {
+      throw new Error(`The design has ${present.length} artboards now, and putting back ${record.removed.length} would pass the ${MAX_ARTBOARDS} a design can have. Their pages are in the design's .trash folder.`);
+    }
     await moveAll(moves);
     const raw = await readRawComments(root, slug);
     try {
@@ -1486,6 +1696,7 @@ export function undoKeep(root: string, slug: string, undoId: string): Promise<{ 
       throw error;
     }
     await rm(path.join(folder, KEEP_RECORD), { force: true });
+    await rmdir(path.join(folder, COMMENTS_DIR)).catch(() => {});
     await rmdir(folder).catch(() => {});
     return { restoredArtboards: record.removed.length };
   });

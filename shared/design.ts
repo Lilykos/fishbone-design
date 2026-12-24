@@ -55,13 +55,16 @@ export const artboardSchema = z.object({
 });
 export type Artboard = z.infer<typeof artboardSchema>;
 
+/** The most artboards a design can have. */
+export const MAX_ARTBOARDS = 48;
+
 export const manifestSchema = z
   .object({
     version: z.literal(1),
     title: z.string().min(1).max(200),
     kind: designKindSchema,
     description: z.string().max(4000).optional(),
-    artboards: z.array(artboardSchema).min(1).max(48),
+    artboards: z.array(artboardSchema).min(1).max(MAX_ARTBOARDS),
     /** Controls the canvas shows beside the design, each driving a CSS custom property. */
     tweaks: tweaksListSchema.optional(),
   })
@@ -187,6 +190,23 @@ export const threadEntrySchema = z.object({
 });
 export type ThreadEntry = z.infer<typeof threadEntrySchema>;
 
+/** Where a design's comment images live: <slug>/.comments/<comment id>-<n>.<ext>, named by the worker (worker/images.ts). */
+export const COMMENTS_DIR = ".comments";
+/** The most images a comment carries, the largest each may be, and the types the worker accepts (checked on the bytes, never SVG). */
+export const COMMENT_IMAGE_LIMIT = 3;
+export const COMMENT_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+export const COMMENT_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
+/** The only form of a comment image's file name. */
+export const COMMENT_IMAGE_NAME = /^(c-[a-z0-9]{4,32})-([1-9]\d?)\.(png|jpg|webp|gif)$/;
+/** Why a picked, pasted or dropped file can't go on a comment, or null when it can (the worker checks the bytes again). */
+export function commentImageProblem(file: { type: string; size: number }): "type" | "size" | "empty" | null {
+  if (!(COMMENT_IMAGE_TYPES as readonly string[]).includes(file.type)) return "type";
+  if (file.size === 0) return "empty";
+  if (file.size > COMMENT_IMAGE_MAX_BYTES) return "size";
+  return null;
+}
+export const commentImageSchema = z.string().max(64).regex(COMMENT_IMAGE_NAME, "A comment image's file name");
+
 export const commentSchema = z.object({
   id: z.string().regex(/^c-[a-z0-9]{4,32}$/),
   /** Shown on the pin; never reused within a design. */
@@ -201,6 +221,8 @@ export const commentSchema = z.object({
   resolution: z.string().max(2000).optional(),
   /** The exchange before the latest round, oldest first: set when a resolved comment is reopened. */
   thread: z.array(threadEntrySchema).max(THREAD_LIMIT).optional(),
+  /** The pictures the person attached: file names in the design's .comments/ folder, at most COMMENT_IMAGE_LIMIT. */
+  images: z.array(commentImageSchema).max(COMMENT_IMAGE_LIMIT).optional(),
 });
 export type Comment = z.infer<typeof commentSchema>;
 
@@ -228,6 +250,8 @@ export function isOpen(comment: Comment): boolean {
 export const CANVAS_ENTRY = "canvas.design.json";
 /** Each prompt the canvas sends an agent is written here first, inside the design's folder. */
 export const REQUESTS_DIR = ".requests";
+/** The pages as they were before each round of changes; inside a design's folder, written by the worker, never part of the design (worker/snapshots.ts). */
+export const SNAPSHOTS_DIR = ".snapshots";
 /** Pictures a new design starts from (a screenshot the person gave), written by the worker; never a design (worker/images.ts). */
 export const BRIEFS_DIR = ".briefs";
 /** The agent CLI, relative to design/. */

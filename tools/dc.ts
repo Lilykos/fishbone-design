@@ -7,7 +7,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "../vendor/zod.js";
-import { artboardSchema, caseClash, CLI_FILE, designKindSchema, DESIGN_DIR, isOneLine, isOpen, LEGACY_DESIGN_DIRS, MANIFEST_FILE, type Manifest, manifestSchema, slugSchema } from "../shared/design";
+import { artboardSchema, caseClash, CLI_FILE, COMMENTS_DIR, designKindSchema, DESIGN_DIR, isOneLine, isOpen, LEGACY_DESIGN_DIRS, MANIFEST_FILE, type Manifest, manifestSchema, slugSchema } from "../shared/design";
 import { formatComment, formatTweaks } from "../shared/prompts";
 import { megabytes } from "../shared/page-budget";
 import { TWEAKS_CSS, tweaksListSchema } from "../shared/tweaks";
@@ -231,7 +231,7 @@ async function read(root: string, args: string[]) {
   const manifest = await store.readManifest(root, slug);
   if (!manifest.manifest) throw invalid(manifest.error);
   const comments = (await store.readComments(root, slug)).comments.filter((comment) => all || isOpen(comment));
-  const listed = comments.map((comment) => ({ id: comment.id, number: comment.number, status: comment.status, text: formatComment(comment, manifest.manifest) }));
+  const listed = comments.map((comment) => ({ id: comment.id, number: comment.number, status: comment.status, text: formatComment(comment, manifest.manifest, slug), ...(comment.images?.length ? { images: comment.images.map((image) => `${DESIGN_DIR}/${slug}/${COMMENTS_DIR}/${image}`) } : {}) }));
   let values;
   try {
     values = await store.readTweakValues(root, slug);
@@ -295,7 +295,15 @@ async function validate(root: string, args: string[]) {
     const clash = caseClash(manifest.manifest.artboards.map((artboard) => artboard.file));
     if (clash) problems.push(`${slug}: ${clash[0]} and ${clash[1]} are one file on macOS and Windows; rename one of them`);
     try {
-      await store.readComments(root, slug);
+      const { comments } = await store.readComments(root, slug);
+      // A picture a comment lists must still be there; .comments/ itself is the canvas's, and is not checked as design material.
+      for (const comment of comments) {
+        for (const image of comment.images ?? []) {
+          if (!statSync(path.join(designDir(root, slug), COMMENTS_DIR, image), { throwIfNoEntry: false })?.isFile()) {
+            problems.push(`${slug}/comments.json: ${comment.id} lists the image ${image}, which is not in ${slug}/${COMMENTS_DIR}/`);
+          }
+        }
+      }
     } catch (error) {
       problems.push(`${slug}/comments.json: ${(error as Error).message}`);
     }

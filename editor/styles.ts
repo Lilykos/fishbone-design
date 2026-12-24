@@ -289,6 +289,8 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 @media (prefers-reduced-motion: reduce) { .dc-board-resize::before { transition: none; } }
 .dc-board-frame { outline: 2px solid transparent; outline-offset: 2px; transition: outline-color 300ms ease; }
 .dc-board.dc-focus .dc-board-frame { outline-color: var(--dc-accent); }
+/* The look at the pages before a round: boards that differ from now keep a warm ring, and their label's tag says how; nothing else on them is live. */
+.dc-looking .dc-board.dc-differs .dc-board-frame { outline: calc(2px / var(--dc-zoom, 1)) solid var(--dc-warning); outline-offset: calc(3px / var(--dc-zoom, 1)); }
 .dc-board-error { position: absolute; inset: 0; display: grid; place-items: center; text-align: center;
   background: color-mix(in srgb, var(--dc-fg) 4%, var(--dc-surface)); color: var(--dc-danger-ink, var(--dc-danger)); border: 1px dashed var(--dc-border); font-size: 13px; line-height: 18px;
   overflow: hidden; overflow-wrap: anywhere; }
@@ -370,6 +372,29 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-popover-head > .dc-mini { flex: none; margin: -4px 0; }
 .dc-popover-head > .dc-mini:first-of-type { margin-left: auto; }
 .dc-popover-body { white-space: pre-wrap; margin: 4px 0 8px; }
+/* Pictures on a comment: thumbnails in the composer, the popover and the thread; a click shows one larger. */
+.dc-pics { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
+.dc-popover > .dc-pics:not(:last-child) { margin-bottom: 8px; }
+.dc-pic { position: relative; }
+.dc-pic-open { width: 56px; height: 56px; padding: 0; border: 0; border-radius: 6px; overflow: hidden; background: color-mix(in srgb, var(--dc-fg) 6%, var(--dc-bg));
+  box-shadow: inset 0 0 0 1px var(--dc-border); cursor: zoom-in; display: grid; place-items: center; color: var(--dc-muted); }
+.dc-pic-open img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dc-pic-open svg { width: 18px; height: 18px; }
+.dc-pic-open.dc-pic-broken { cursor: default; }
+.dc-pic-open:focus-visible { outline: 2px solid Highlight; outline-offset: 1px; }
+.dc-pic-x.dc-btn.dc-icon.dc-mini { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 50%; background: var(--dc-opaque); color: var(--dc-fg);
+  box-shadow: 0 0 0 1px var(--dc-border), 0 1px 3px rgba(0,0,0,.25); }
+.dc-pic-x svg { width: 11px; height: 11px; }
+.dc-pic-x[data-tip]::after { display: none; }
+.dc-pic-msg { margin-top: 6px; color: var(--dc-danger); font-size: 12px; line-height: 16px; }
+.dc-pic-msg:empty { display: none; }
+.dc-pic-over .dc-textarea { box-shadow: inset 0 0 0 1px var(--dc-ring), 0 0 0 2px color-mix(in srgb, var(--dc-ring) 35%, transparent); }
+.dc-item > .dc-item-pics { margin: 0; padding: 0 10px 8px 28px; }
+.dc-item-pics .dc-pic-open { width: 40px; height: 40px; }
+.dc-lightbox { display: flex; align-items: center; justify-content: center; }
+.dc-lightbox-card { position: relative; max-width: 100%; max-height: 100%; display: flex; min-height: 0; }
+.dc-lightbox-card img { display: block; max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; object-fit: contain; border-radius: 6px; background: var(--dc-opaque); box-shadow: var(--dc-floating); }
+.dc-lightbox-close.dc-btn.dc-icon { position: absolute; top: 8px; right: 8px; background: var(--dc-opaque); color: var(--dc-fg); box-shadow: var(--dc-floating); }
 /* A reopened comment: the earlier exchange above the agent's latest note, and the reply field with Reopen under a resolved one. */
 .dc-exchange { color: var(--dc-muted); }
 .dc-exchange-line { overflow-wrap: anywhere; }
@@ -405,6 +430,7 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-side-head .dc-tab { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 8px; border: 0; border-radius: 0; background: transparent; cursor: pointer;
   font-size: 13px; font-weight: 500; color: var(--dc-muted); white-space: nowrap; }
 .dc-side-head .dc-tab:hover { color: var(--dc-fg); }
+.dc-side-head .dc-tab:disabled, .dc-side-head .dc-tab:disabled:hover { opacity: .45; cursor: default; color: var(--dc-muted); }
 .dc-side-head .dc-tab.dc-on { color: var(--dc-fg); font-weight: 600; box-shadow: inset 0 -2px 0 var(--dc-accent); background: transparent; }
 .dc-tab-n { font-size: 10px; line-height: 14px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .dc-tab-n:empty { display: none; }
@@ -462,6 +488,24 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-count-n { font-weight: 400; font-size: 11px; line-height: 16px; color: var(--dc-muted); font-variant-numeric: tabular-nums; }
 .dc-callout .dc-count-n { color: inherit; }
 .dc-count-n.dc-when { margin-left: auto; }
+/* A round's See before and Restore, under its facts. */
+.dc-snap { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 0 10px 8px; }
+.dc-snap .dc-btn.dc-mini { box-shadow: inset 0 0 0 1px var(--dc-border); }
+.dc-snap .dc-btn.dc-mini.dc-primary { box-shadow: none; color: var(--dc-accent-fg); }
+.dc-snap .dc-btn.dc-on { background: var(--dc-surface2); }
+.dc-snap-ask { flex: 1 1 100%; font-size: 12px; line-height: 17px; color: var(--dc-fg); }
+/* The bar across the top of the canvas while looking at earlier pages. */
+.dc-look { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; flex: none; min-height: 40px; padding: 6px 12px; font-size: 12px; line-height: 18px;
+  background: color-mix(in srgb, var(--dc-info) 14%, var(--dc-bg)); color: var(--dc-info-ink); box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--dc-info) 32%, transparent); }
+.dc-look[hidden] { display: none; }
+/* What the look turns off looks off: the comments, the tweaks and the send button take no input there (inert). */
+.dc-looking .dc-item[inert], .dc-looking .dc-pane[inert], .dc-looking .dc-side-foot[inert] { opacity: .55; }
+.dc-look > svg { width: 14px; height: 14px; flex: none; }
+.dc-look-title { font-size: 13px; font-weight: 700; color: var(--dc-fg); }
+.dc-look-note { min-width: 0; }
+.dc-look .dc-snap-ask { flex: 1 1 280px; min-width: 0; color: var(--dc-fg); }
+.dc-look .dc-btn.dc-mini { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dc-info) 40%, transparent); }
+.dc-look .dc-btn.dc-mini.dc-primary { box-shadow: none; color: var(--dc-accent-fg); }
 .dc-facts { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 0 10px 8px; }
 .dc-fact { display: flex; flex-direction: column; min-width: 0; }
 .dc-fact-label { font-size: 9.5px; line-height: 14px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; color: var(--dc-muted); }
@@ -545,6 +589,26 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-toast .dc-btn[data-tip]::after { display: none; }
 .dc-muted { color: var(--dc-muted); }
 .dc-side-empty { padding: 10px; color: var(--dc-muted); }
+/* Checks tab: a status line, the add-all button, and findings grouped by artboard. */
+.dc-checks-bar { align-items: center; padding-bottom: 2px; }
+.dc-checks-status { flex: 1 1 140px; min-width: 0; font-size: 12px; line-height: 16px; color: var(--dc-muted); }
+.dc-checks-bar .dc-btn { flex: none; }
+.dc-checks-ask { margin: 8px 12px 0; }
+.dc-checks-ask[hidden] { display: none; }
+.dc-checks-sure { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 6px; font-size: 12px; line-height: 16px; color: var(--dc-fg);
+  background: color-mix(in srgb, var(--dc-accent) 8%, var(--dc-bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dc-accent) 30%, transparent); }
+.dc-checks-sure-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.dc-check-item { cursor: default; display: flex; flex-direction: column; gap: 6px; }
+.dc-check-item .dc-item-hit { cursor: pointer; font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
+.dc-check-item .dc-item-text { display: block; }
+.dc-check-actions { display: flex; align-items: center; min-height: 24px; margin-left: -8px; }
+.dc-check-actions .dc-check-added { margin-left: 8px; }
+/* .dc-mini sets its own ink, which would sit dark on the primary fill. */
+.dc-checks-sure .dc-btn.dc-mini.dc-primary { color: var(--dc-accent-fg); }
+.dc-check-added { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: color-mix(in srgb, var(--dc-success) 50%, var(--dc-fg)); }
+.dc-check-added svg { width: 13px; height: 13px; color: var(--dc-success); }
+.dc-check-group .dc-side-section { padding-right: 10px; }
+.dc-check-unknown-text { font-size: 12px; line-height: 17px; color: var(--dc-muted); }
 
 /* Orca additions */
 /* Only an icon is a 22px square. A small button with a word (Cancel, Delete, Retry, Show more) is as wide as its word:

@@ -44,7 +44,43 @@ const areaBox = { x: 360, y: 150, width: 320, height: 180 };
 const areaComment = { ...makeComment(3, "pending", "This corner feels too busy: fewer things competing with the heading.", "pricing"), id: "c-ar3", anchor: { ...anchor("pricing", "Choose your ritual"), region: areaBox } };
 // "reopen": a resolved comment with an earlier exchange, to see the reply field and Reopen.
 const reopenable = { ...makeComment(4, "resolved", "Make the cards the same height.", "pricing"), id: "c-re4", anchor: anchor("pricing", "Choose your ritual"), sentAt: at(20), resolvedAt: at(15), resolution: "Cards now share one height; the long one wraps at 4 lines.", thread: [{ by: "agent" as const, text: "Set the cards to 320px high.", at: at(60) }, { by: "you" as const, text: "Too tall on mobile, make it fit the text.", at: at(40) }] };
+// "pics": comments with attached images (the unsent one has two, the resolved one has one), drawn here instead of read from the worker.
+const pics = scene.includes("pics");
+if (pics) {
+  Object.assign(unsent, { images: ["c-9a4-1.png", "c-9a4-2.png"] });
+  Object.assign(inflight, { images: ["c-9a4-1.png", "c-9a4-2.png"] });
+  Object.assign(sent, { images: ["c-4b7-1.png"] });
+}
+/** A small picture to stand in for an image: a bar and two blocks in colours chosen by `seed`. */
+function sketch(seed: number, width = 320, height = 200): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const paint = canvas.getContext("2d")!;
+  const hues = [["#e8eef7", "#3b6fd4", "#c9d3e6"], ["#f7efe4", "#c4622d", "#e6d3bd"], ["#e9f3ec", "#2f7d4f", "#c7dfce"]][seed % 3]!;
+  paint.fillStyle = hues[0]!;
+  paint.fillRect(0, 0, width, height);
+  paint.fillStyle = hues[1]!;
+  paint.fillRect(width * 0.08, height * 0.1, width * 0.84, height * 0.16);
+  paint.fillStyle = hues[2]!;
+  paint.fillRect(width * 0.08, height * 0.4, width * 0.4, height * 0.5);
+  paint.fillRect(width * 0.52, height * 0.4, width * 0.4, height * 0.5);
+  return canvas;
+}
 const revising = scene.includes("revising");
+// "snaprounds": History offers See before and Restore on round 1; "seebefore" opens the read-only look at the pages before it
+// (the pricing page was different then and the mobile page is gone), "restoreask" asks the Restore question in the round and
+// "lookrestoreask" asks it in the look's bar.
+const snaps = /snaprounds|seebefore|restoreask|restoredrow/.test(scene);
+const oldPricing = pricing.replace("Choose your ritual", "Pick a plan");
+const beforeView = {
+  id: "20260101-120000-000", at: at(34), label: "Before 1 comment",
+  manifest: { version: 1 as const, title: "Quiet Leaf landing page", kind: "prototype" as const, artboards: [
+    { id: "home", title: "Desktop", file: "home.html", width: 1280, height: 2041 }, { id: "pricing", title: "Desktop, pricing variant", file: "pricing.html", width: 1280, height: 801 },
+    { id: "tablet", title: "Tablet", file: "tablet.html", width: 768, height: 2721 }, { id: "old", title: "Mobile (first try)", file: "old.html", width: 390, height: 2568 } ] },
+  artboards: [board("home", "Desktop", 1280, 2041, desktop), { ...board("pricing", "Desktop, pricing variant", 1280, 801, oldPricing), source: "s-pricing-before" }, board("tablet", "Tablet", 768, 2721, tablet), { ...board("old", "Mobile (first try)", 390, 2568, mobile), source: "s-old" }],
+  tweakValues: {},
+};
 const fake = makeFake({
   slug: "quiet-leaf",
   title: "Quiet Leaf landing page",
@@ -62,8 +98,10 @@ const fake = makeFake({
     notSent: revising ? [] : [unsent, ...(scene.includes("area") ? [areaComment] : [])],
     rounds: scene.includes("reopen") ? [{ n: 1, sentAt: at(34), request: null, comments: [sent, reopenable] }] : revising
       ? [{ n: 1, sentAt: at(34), request: null, comments: [sent] }, { n: 2, sentAt: at(5), request: null, comments: [inflight] }]
-      : [{ n: 1, sentAt: at(34), request: null, comments: [sent] }],
+      : [{ n: 1, sentAt: at(34), request: snaps ? "r1.md" : null, comments: [sent] }],
   },
+  // "restoredrow": a restore was made since, so the pages it replaced have their own History row.
+  ...(snaps ? { snapshots: [...(scene.includes("restoredrow") ? [{ id: "20260101-123000-000", at: at(4), kind: "restore", label: "Before restoring", requests: [], pages: 4 }] : []), { id: "20260101-120000-000", at: at(34), kind: "comments", label: "Before 1 comment", requests: ["r1.md"], pages: 4 }], before: beforeView } : {}),
   openedState: { unsent: 0, resolved: 0, changedArtboards: scene.includes("changed") ? ["home", "mobile"] : [], isNew: false },
 });
 
@@ -89,6 +127,7 @@ fake.api.homeDesigns = async () => ({
 });
 const covers: Record<string, [string, number]> = { "quiet-leaf": [desktop, 1280], savor: [pricing, 1280], emails: [tablet, 768] };
 fake.api.cover = async (slug) => ({ text: covers[slug]![0], width: covers[slug]![1] });
+fake.api.commentImage = async (_slug, image) => ({ type: "image/png", base64: sketch(image.length + Number(image.at(-5))).toDataURL("image/png").split(",")[1]! });
 fake.api.sendAgents = async () => ({
   rows: [
     { terminalId: "t0330", title: "Claude", agent: "claude", state: "waiting", sessionId: "s1" },
@@ -96,6 +135,9 @@ fake.api.sendAgents = async () => ({
   ],
   preferred: "claude:s1", nativePicker: false,
 });
+
+// "checkfake" stands in for the pages' own answers to the checks: theirs are dropped so the made-up ones are the ones the tab shows.
+if (scene.includes("checkfake")) window.addEventListener("message", (event) => { if (event.data?.type === "checks" && !event.data.fake) event.stopImmediatePropagation(); }, true);
 
 const handle = mountCanvas({
   host: document.body, t, api: fake.api, theme: colors, initialSlug: "quiet-leaf", onSlugChange: () => {}, initialSide: !scene.includes("noside"), pollMs: 3_600_000,
@@ -159,6 +201,27 @@ const byLabel = (label: string) => [...document.querySelectorAll("button")].find
       field.dispatchEvent(new Event("input", { bubbles: true }));
       field.dispatchEvent(new Event("blur"));
     }
+    // The Checks tab: "checks" opens it (the pages run their own checks), "checkadd" adds the first finding as a comment and "checkall" asks to add the rest.
+    else if (step === "checks") byLabel("Checks")?.click();
+    else if (step === "checkfake") {
+      // Findings as the pages would report them, for a list with something in it.
+      const at = (path: string, text: string, tag = "p") => ({ path, tag, text, html: `<${tag}>${text}</${tag}>`, rect: { x: 40, y: 300, width: 300, height: 24 } });
+      const send = (id: string, findings: unknown[], extra: Record<string, unknown> = {}) => {
+        const frame = document.querySelector(`[data-board="${id}"] iframe`) as HTMLIFrameElement | null;
+        const token = /var TOKEN = "([A-Za-z0-9]*)";/.exec(frame?.srcdoc ?? "")?.[1] ?? "";
+        window.dispatchEvent(new MessageEvent("message", { data: { mark: "design-canvas/1", token, type: "checks", findings, ...extra, fake: true }, source: frame?.contentWindow }));
+      };
+      send("home", [
+        { kind: "contrast", text: "Sign up", ratio: 2.93, needed: 4.5, picked: at("body > a:nth-of-type(1)", "Sign up", "a") },
+        { kind: "no-alt", what: "image", name: "hero-tea-cup.png", picked: at("body > img:nth-of-type(1)", "", "img") },
+        { kind: "clipped", text: "Small-batch loose leaf teas, blended by hand and posted fresh", cut: 38, axis: "x", picked: at("body > p:nth-of-type(2)", "Small-batch") },
+      ]);
+      send("mobile", [{ kind: "overflow-x", over: 156, page: 546, view: 390, label: "Choose Keeper", picked: at("body > button:nth-of-type(1)", "Choose Keeper", "button") }]);
+      send("pricing", []);
+      // One page whose check went wrong, to show an artboard that could not be checked.
+      send("tablet", [], { failed: true });
+    } else if (step === "checkadd") document.querySelector<HTMLElement>(".dc-check-actions .dc-btn")?.click();
+    else if (step === "checkall") byLabel("Add all as comments")?.click();
     else if (step === "sendmenu") click('[data-testid="design-canvas-send-menu"]');
     else if (step === "sheet") click('[data-testid="design-canvas-send"]');
     // The request itself, as the agent will read it, opened: the send sheet's exact text.
@@ -178,6 +241,9 @@ const byLabel = (label: string) => [...document.querySelectorAll("button")].find
     else if (step === "buildboard") [...document.querySelectorAll<HTMLElement>(".dc-popup .dc-menu-pick")].find((item) => item.textContent?.trim() === "Build this artboard…")?.click();
     else if (step === "keepask") [...document.querySelectorAll<HTMLElement>(".dc-popup .dc-menu-pick")].find((item) => item.textContent?.trim() === "Keep this one")?.click();
     else if (step === "keepyes") [...document.querySelectorAll<HTMLElement>(".dc-keep button")].find((item) => item.textContent?.trim() === "Keep this one")?.click();
+    else if (step === "seebefore") click("[data-snapshot]");
+    else if (step === "restoreask") byLabel("Restore the pages from before round 1")?.click();
+    else if (step === "lookrestoreask") byLabel("Restore these pages")?.click();
     // T08: the size menu of the Mobile artboard; the width handle focused; the home artboard's edge held and dragged to near Tablet.
     else if (step === "sizemenu") (document.querySelector('[data-board="mobile"] .dc-board-resize') as HTMLElement).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     else if (step === "focushandle") (document.querySelector('[data-board="home"] .dc-board-resize') as HTMLElement | null)?.focus();
@@ -188,7 +254,6 @@ const byLabel = (label: string) => [...document.querySelectorAll("button")].find
       for (let i = 0; i < 3; i++) handle.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
       document.querySelector('[data-board="home"]')?.classList.add("dc-resizing");
     } else if (step === "wait") await wait(600);
-
     else if (step === "fit") (document.querySelector(".dc-btn.dc-icon:not(.dc-head-zoom)[aria-label^='Fit'], .dc-btn.dc-icon:not(.dc-head-zoom)[data-tip^='Fit']") as HTMLElement | null)?.click();
     else if (step === "focussend") (document.querySelector('[data-testid="design-canvas-send"]') as HTMLElement | null)?.focus();
     else if (step === "escape") document.querySelector(".dc-sheet")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -200,7 +265,29 @@ const byLabel = (label: string) => [...document.querySelectorAll("button")].find
       // The canvas takes a message only with the token it gave this load of the page, which the page's document carries.
       const token = /var TOKEN = "([A-Za-z0-9]*)";/.exec(frame?.srcdoc ?? "")?.[1] ?? "";
       window.dispatchEvent(new MessageEvent("message", { data: { mark: "design-canvas/1", type: "pick", token, picked, viewport: picked.rect, crumbs: ["body", "h1"] }, source: frame?.contentWindow }));
-    } else if (step === "reopenpin") {
+    } else if (step === "attach") {
+      // Three pictures picked into the open new-comment popover.
+      const made = await Promise.all([0, 1, 2].map(async (n) => new File([await new Promise<Blob>((done) => sketch(n).toBlob((blob) => done(blob!), "image/png"))], `reference-${n + 1}.png`, { type: "image/png" })));
+      const transfer = new DataTransfer();
+      for (const file of made) transfer.items.add(file);
+      const picker = document.querySelector<HTMLInputElement>('[data-testid="design-canvas-popover"] input[type="file"]')!;
+      picker.files = transfer.files;
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+      const words = document.querySelector<HTMLTextAreaElement>('[data-testid="design-canvas-popover"] textarea')!;
+      words.value = "Make the plan cards look like these references.";
+      words.dispatchEvent(new Event("input", { bubbles: true }));
+    } else if (step === "attachbad") {
+      const picker = document.querySelector<HTMLInputElement>('[data-testid="design-canvas-popover"] input[type="file"]')!;
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([new Uint8Array(20)], "logo.svg", { type: "image/svg+xml" }));
+      picker.files = transfer.files;
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    } else if (step === "picspin") {
+      const frame = document.querySelector('[data-board="pricing"] iframe') as HTMLIFrameElement | null;
+      const token = /var TOKEN = "([A-Za-z0-9]*)";/.exec(frame?.srcdoc ?? "")?.[1] ?? "";
+      window.dispatchEvent(new MessageEvent("message", { data: { mark: "design-canvas/1", token, type: "pin", id: "c-9a4", viewport: { x: 360, y: 40, width: 400, height: 60 } }, source: frame?.contentWindow }));
+    } else if (step === "lightbox") click(".dc-popover .dc-pic-open");
+    else if (step === "reopenpin") {
       const frame = document.querySelector('[data-board="pricing"] iframe') as HTMLIFrameElement | null;
       const token = /var TOKEN = "([A-Za-z0-9]*)";/.exec(frame?.srcdoc ?? "")?.[1] ?? "";
       window.dispatchEvent(new MessageEvent("message", { data: { mark: "design-canvas/1", token, type: "pin", id: "c-re4", viewport: { x: 360, y: 40, width: 400, height: 60 } }, source: frame?.contentWindow }));

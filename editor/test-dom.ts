@@ -3,6 +3,8 @@
 import type { Window } from 'happy-dom'
 import type { Comment, DesignKind } from '../shared/design.ts'
 import type { CommentRounds, DesignState } from '../shared/inbox.ts'
+import type { SnapshotView } from '../shared/protocol.ts'
+import type { SnapshotInfo } from '../shared/snapshots.ts'
 import type { Tweak } from '../shared/tweaks.ts'
 import type { ArtboardView, DesignList, DesignView } from '../shared/views.ts'
 import type { CanvasApi, CanvasHandle } from './canvas.ts'
@@ -142,6 +144,9 @@ export function makeComment(n: number, status: Comment['status'], body: string, 
   }
 }
 
+/** A 1 × 1 PNG, what the fake worker answers for any comment image. */
+export const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+
 export interface FakeState {
   slug: string
   title: string
@@ -162,6 +167,10 @@ export interface FakeState {
   rounds?: CommentRounds
   /** `rounds` waits for this before answering. */
   roundsHold?: Promise<void>
+  /** What `snapshots` answers (the pages kept before each request); without it the request is not there, as on an older worker. */
+  snapshots?: SnapshotInfo[]
+  /** What `lookBefore` answers for any snapshot: the design as it was. */
+  before?: SnapshotView
 }
 
 export interface Call {
@@ -240,18 +249,26 @@ export function makeFake(overrides: Partial<FakeState> = {}): Fake {
     listDesigns: async () => (await record('listDesigns'), { initialized: true, designs: summaries(), version: `l${state.version}` }),
     getDesign: async (slug) => (await record('getDesign', slug), view()),
     getDesignVersion: async (slug) => (await record('getDesignVersion', slug), `d${state.version}`),
-    addComment: async (slug, body, anchor) => {
-      await record('addComment', slug, body, anchor)
-      const comment: Comment = { ...makeComment(state.comments.length + 1, 'pending', body), id: `c-new${state.comments.length + 1}`, anchor }
+    addComment: async (slug, body, anchor, images = []) => {
+      await record('addComment', slug, body, anchor, images)
+      const id = `c-new${state.comments.length + 1}`
+      const comment: Comment = { ...makeComment(state.comments.length + 1, 'pending', body), id, anchor, ...(images.length ? { images: images.map((_, index) => `${id}-${index + 1}.png`) } : {}) }
       state.comments = [...state.comments, comment]
       return comment
     },
     updateComment: async (slug, id, patch) => {
       await record('updateComment', slug, id, patch)
       const found = state.comments.find((c) => c.id === id)!
-      const next = { ...found, ...patch }
+      const { addImages = [], removeImages = [], ...rest } = patch
+      const images = [...(found.images ?? []).filter((name) => !removeImages.includes(name)), ...addImages.map((_, index) => `${id}-${9 - index}.png`)]
+      const next = { ...found, ...rest, ...(images.length ? { images } : {}) }
+      if (!images.length) delete next.images
       state.comments = state.comments.map((c) => (c.id === id ? next : c))
       return next
+    },
+    commentImage: async (slug, image) => {
+      await record('commentImage', slug, image)
+      return { type: 'image/png', base64: PIXEL }
     },
     reopenComment: async (slug, id, reply) => {
       await record('reopenComment', slug, id, reply)
@@ -278,6 +295,17 @@ export function makeFake(overrides: Partial<FakeState> = {}): Fake {
       if (!state.rounds) throw new Error('rounds are not faked')
       return state.rounds
     },
+    ...(state.snapshots
+      ? {
+          snapshots: async (slug: string) => (await record('snapshots', slug), state.snapshots!),
+          lookBefore: async (slug: string, snapshot: string) => {
+            await record('lookBefore', slug, snapshot)
+            if (!state.before) throw new Error('lookBefore is not faked')
+            return state.before
+          },
+          restoreSnapshot: async (slug: string, snapshot: string) => (await record('restoreSnapshot', slug, snapshot), { restored: 1, before: 'before-restoring' }),
+        }
+      : {}),
     moveElement: async (...args) => (await record('moveElement', ...args), { source: 's', version: 'v' }),
     editText: async (...args) => (await record('editText', ...args), { source: 's', version: 'v' }),
     saveTweaks: async (slug, values) => {

@@ -1192,7 +1192,7 @@ test('the state pill takes no room until setStatePill gives it text, and clears 
 
 test('the tabs follow the W3C tab pattern: arrows and Home/End move and select, one tab stop, a tabpanel each', async () => {
   const c = await mount()
-  const [review, tweaks] = c.$$('.dc-tab')
+  const [review, tweaks, checks] = c.$$('.dc-tab')
   assert.equal(c.$('[role="tablist"]')!.contains(review!), true)
   assert.deepEqual([review!.tabIndex, tweaks!.tabIndex], [0, -1], 'only the selected tab is a tab stop')
   assert.equal(review!.getAttribute('aria-controls'), c.$('[role="tabpanel"]:not([hidden])')!.id)
@@ -1204,9 +1204,15 @@ test('the tabs follow the W3C tab pattern: arrows and Home/End move and select, 
   press(c, tweaks!, 'Home')
   assert.equal(review!.getAttribute('aria-selected'), 'true')
   press(c, review!, 'End')
+  assert.equal(checks!.getAttribute('aria-selected'), 'true', 'End goes to the last of the three tabs')
+  press(c, checks!, 'ArrowLeft')
   assert.equal(tweaks!.getAttribute('aria-selected'), 'true')
   press(c, tweaks!, 'ArrowLeft')
   assert.equal(review!.getAttribute('aria-selected'), 'true')
+  press(c, review!, 'ArrowLeft')
+  assert.equal(checks!.getAttribute('aria-selected'), 'true', 'Left from the first wraps to the last')
+  press(c, checks!, 'ArrowRight')
+  assert.equal(review!.getAttribute('aria-selected'), 'true', 'Right from the last wraps to the first')
   assert.equal(c.$('#dc-pane-review')!.getAttribute('aria-labelledby'), review!.id)
 })
 
@@ -1217,11 +1223,11 @@ test('the Comment tool carries the count of unsent comments', async () => {
   assert.equal(badge.parentElement!.getAttribute('aria-pressed'), 'false')
 })
 
-test('the side panel has Review and Tweaks tabs and no close button; the header button toggles it', async () => {
+test('the side panel has Review, Tweaks and Checks tabs and no close button; the header button toggles it', async () => {
   const c = await mount()
-  assert.deepEqual(c.$$('.dc-tab').map((b) => b.textContent), ['Review2', 'Tweaks3'], 'each tab carries its count')
-  assert.deepEqual(c.$$('.dc-tab').map((b) => b.getAttribute('role')), ['tab', 'tab'])
-  assert.deepEqual(c.$$('.dc-tab').map((b) => b.getAttribute('aria-selected')), ['true', 'false'])
+  assert.deepEqual(c.$$('.dc-tab').map((b) => b.textContent), ['Review2', 'Tweaks3', 'Checks'], 'each tab carries its count; Checks has none until it has found something')
+  assert.deepEqual(c.$$('.dc-tab').map((b) => b.getAttribute('role')), ['tab', 'tab', 'tab'])
+  assert.deepEqual(c.$$('.dc-tab').map((b) => b.getAttribute('aria-selected')), ['true', 'false', 'false'])
   assert.equal(c.$('.dc-side .dc-close'), null)
 })
 

@@ -6,9 +6,10 @@ import { CHUNK, type AgentRow, type HomeDesign, type RequestKind } from "../shar
 import type { CommentRounds, DesignState } from "../shared/inbox";
 import type { TweakValues } from "../shared/tweaks";
 import type { ArtboardView, DesignView } from "../shared/views";
+import type { SnapshotView } from "../shared/protocol";
 import type { CanvasApi } from "./canvas";
 import { newDesignPrompt } from "../shared/prompts";
-import { uploadImage } from "../shared/starters";
+import { uploadImage, uploadParts } from "../shared/starters";
 import { t } from "./i18n";
 
 export type Requester = (name: string, input: unknown) => Promise<any>;
@@ -49,7 +50,7 @@ export interface ApiHooks {
    * Shows the person the exact request and lets them pick (or start) the agent; resolves true once
    * it was sent, false when they cancelled. Without it, requests go straight to dc.send.
    */
-  confirm?(request: SendRequest, onConfirm?: () => void): Promise<boolean>;
+  confirm?(request: SendRequest, onConfirm?: () => void): Promise<boolean | "no-snapshot">;
   /** Where a new design would go ("New Claude in <workspace>"), by the same agent choice as the send sheet. */
   target?(): Promise<string | null>;
   /** The agents a request about `slug` could go to, as the send sheet lists them (for the Send button's menu). */
@@ -143,17 +144,21 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = {}, 
 
   async function deliver(request: SendRequest, onConfirm?: () => void): Promise<void> {
     if (hooks.confirm) {
-      if (!(await hooks.confirm(request, onConfirm))) throw cancelled();
+      const answer = await hooks.confirm(request, onConfirm);
+      if (!answer) throw cancelled();
+      // Sent, but the pages as they were could not be kept first: the person is told.
+      if (answer === "no-snapshot") api.onNoSnapshot?.();
       return;
     }
     onConfirm?.();
-    await call("dc.send", {
+    const sent = await call("dc.send", {
       ...(request.slug ? { slug: request.slug } : {}),
       kind: request.kind,
       text: request.text,
       ...(request.terminalId ? { terminalId: request.terminalId } : {}),
       ...(request.image ? { image: request.image } : {}),
     });
+    if (sent?.snapshotFailed) api.onNoSnapshot?.();
   }
 
   /**
@@ -164,7 +169,7 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = {}, 
     await deliver(request.kind === "new" ? { ...request, slug: null } : request, onConfirm);
   }
 
-  return {
+  const api: CanvasApi = {
     listDesigns: () => call("dc.list"),
     // The panel's own requests: dc.home has every workspace's designs with their state and age, dc.cover a design's first page.
     async homeDesigns() {
@@ -204,9 +209,20 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = {}, 
       return { ...meta, artboards };
     },
     getDesignVersion: async (slug) => (await call("dc.version", { slug })).version,
-    addComment: async (slug, body, anchor: Anchor) => (await call("dc.comment.add", { slug, body, anchor })).comment,
-    updateComment: async (slug, id, patch: { body?: string; status?: CommentStatus }) =>
-      (await call("dc.comment.update", { slug, id, ...patch })).comment,
+    addComment: async (slug, body, anchor: Anchor, images = []) => {
+      // The pictures go first, in parts; the worker checks each and names its file once the comment has an id.
+      const uploads = await Promise.all(images.map((file) => uploadParts(file, (name, input) => call(name, input))));
+      return (await call("dc.comment.add", { slug, body, anchor, ...(uploads.length ? { uploads } : {}) })).comment;
+    },
+    updateComment: async (slug, id, patch: { body?: string; status?: CommentStatus; addImages?: File[]; removeImages?: string[] }) => {
+      const { addImages = [], removeImages = [], ...rest } = patch;
+      const uploads = await Promise.all(addImages.map((file) => uploadParts(file, (name, input) => call(name, input))));
+      return (await call("dc.comment.update", { slug, id, ...rest, ...(uploads.length ? { uploads } : {}), ...(removeImages.length ? { removeImages } : {}) })).comment;
+    },
+    async commentImage(slug, image) {
+      const { text, last } = await readChunks((offset, transfer) => call("dc.comment.image", { slug, image, offset, ...(transfer ? { transfer } : {}) }));
+      return { type: last.type as string, base64: text };
+    },
     reopenComment: async (slug, id, reply) => (await call("dc.comment.reopen", { slug, id, ...(reply ? { reply } : {}) })).comment,
     deleteComment: async (slug, id) => {
       await call("dc.comment.delete", { slug, id });
@@ -214,6 +230,25 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = {}, 
     opened: (slug) => call("dc.opened", { slug }),
     designState: (slug, since) => call("dc.designState", { slug, ...(since !== undefined ? { since } : {}) }),
     rounds: (slug) => call("dc.rounds", { slug }),
+    async snapshots(slug) {
+      return (await call("dc.snapshots", { slug })).snapshots;
+    },
+    async lookBefore(slug, snapshot) {
+      const view: SnapshotView = await call("dc.snapshot.design", { slug, snapshot });
+      const artboards = await inBatches(view.artboards, PARALLEL_PAGES, async (board): Promise<ArtboardView> => {
+        // A page the snapshot did not keep has its reason already; there is nothing to read.
+        if (board.error) return board;
+        try {
+          const { text, last } = await readChunks((offset, transfer) => call("dc.snapshot.artboard", { slug, snapshot, artboardId: board.id, offset, ...(transfer ? { transfer } : {}) }));
+          return { ...board, html: last.error ? null : text, error: last.error, version: last.version, source: last.source };
+        } catch (error) {
+          if (error instanceof Error && error.message === TRANSFER_CHANGED) return { ...board, html: null, error: t("pageChanging") };
+          throw error;
+        }
+      });
+      return { ...view, artboards };
+    },
+    restoreSnapshot: (slug, snapshot) => call("dc.snapshot.restore", { slug, snapshot }),
     markSent: async (slug, ids) => {
       await call("dc.comment.markSent", { slug, ids });
     },
@@ -281,4 +316,5 @@ export function createApi(ws: string, request: Requester, hooks: ApiHooks = {}, 
     },
     pickZip: () => (hooks.pickZip ? hooks.pickZip() : Promise.resolve(null)),
   };
+  return api;
 }

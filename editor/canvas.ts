@@ -1,11 +1,12 @@
 // Ported from paseo-design-canvas 0.4.1 (MIT, © 2026 961853266hyt).
-import { type Anchor, type Comment, type CommentStatus, DESIGN_DIR, type DesignKind, isOpen, type MoveStyle, type Rect, SIZE_PRESETS, type TextTarget, type ThreadEntry } from "../shared/design";
+import { type Anchor, type Comment, COMMENT_IMAGE_LIMIT, COMMENT_IMAGE_TYPES, commentImageProblem, type CommentStatus, DESIGN_DIR, type DesignKind, isOpen, type MoveStyle, type Rect, SIZE_PRESETS, type TextTarget, type ThreadEntry } from "../shared/design";
 import { applyTweaksPrompt, buildPrompt, commentsPrompt, fixDesignPrompt, tweaksPrompt, variantsPrompt } from "../shared/prompts";
 import { agentKindName } from "../shared/agent-name";
 import type { DefaultAgent } from "../shared/settings";
 import { holdModal } from "./modal";
 import { commentsSummary, pickedName, sheetModel } from "./send-sheet";
-import type { AgentRow, HomeDesign } from "../shared/protocol";
+import type { AgentRow, HomeDesign, SnapshotView } from "../shared/protocol";
+import type { SnapshotInfo } from "../shared/snapshots";
 import type { SendRequest } from "./api";
 import { short } from "../panel/home-dom";
 import { stateOfRow } from "../panel/home-lines";
@@ -15,6 +16,7 @@ import { createKindControl, DEFAULT_KIND, KIND_PLACEHOLDER_KEY, promptKind, type
 import type { ArtboardView, DesignList, DesignSummary, DesignView } from "../shared/views";
 import {
   type CanvasMode,
+  type CheckFinding,
   type FromRuntime,
   fromRuntimeSchema,
   type Picked,
@@ -28,6 +30,7 @@ import {
   formatValue,
   overrides,
   prune,
+  renderTweaksCss,
   type Tweak,
   type TweakValue,
   type TweakValues,
@@ -36,6 +39,7 @@ import {
 import { describeDesignError, describeExportFailure, describeFailure, describePageError } from "./errors";
 import { fileToBase64 } from "./files";
 import { safeFileName } from "../shared/file-names";
+import { checkSentence } from "./checks";
 import { claudeMark, icon, type IconName, PLUGIN_ICON_SVG } from "./icons";
 import {
   type BoardSize,
@@ -88,8 +92,12 @@ export interface CanvasApi {
   cover?(slug: string): Promise<{ text: string; width: number } | null>;
   getDesign(slug: string): Promise<DesignView>;
   getDesignVersion(slug: string): Promise<string>;
-  addComment(slug: string, body: string, anchor: Anchor): Promise<Comment>;
-  updateComment(slug: string, id: string, patch: { body?: string; status?: CommentStatus }): Promise<Comment>;
+  /** `images` are the pictures the person attached; the worker checks and stores them with the comment. */
+  addComment(slug: string, body: string, anchor: Anchor, images?: File[]): Promise<Comment>;
+  /** `addImages` and `removeImages` (file names the comment lists) change its pictures with the rest of the patch. */
+  updateComment(slug: string, id: string, patch: { body?: string; status?: CommentStatus; addImages?: File[]; removeImages?: string[] }): Promise<Comment>;
+  /** One of a comment's pictures, as base64 with its type, for showing as a data: image. Absent where the host cannot. */
+  commentImage?(slug: string, image: string): Promise<{ type: string; base64: string }>;
   /** A resolved comment goes back to not sent; `reply` answers the agent's note. */
   reopenComment(slug: string, id: string, reply?: string): Promise<Comment>;
   deleteComment(slug: string, id: string): Promise<void>;
@@ -100,6 +108,14 @@ export interface CanvasApi {
   designState?(slug: string, since?: number): Promise<DesignState>;
   /** The design's comments as a thread: not sent yet, then each round. */
   rounds?(slug: string): Promise<CommentRounds>;
+  /** The pages kept before each request that asked the agent to change the design, newest first (History's See before and Restore). */
+  snapshots?(slug: string): Promise<SnapshotInfo[]>;
+  /** One snapshot's design with every page loaded, for the read-only look. */
+  lookBefore?(slug: string, snapshot: string): Promise<SnapshotView>;
+  /** Puts a snapshot's pages back; `before` is the snapshot made of the pages as they were, to undo with. */
+  restoreSnapshot?(slug: string, snapshot: string): Promise<{ restored: number; before: string }>;
+  /** Set by the canvas: a request went out but the pages as they were could not be kept first. */
+  onNoSnapshot?: () => void;
   /** Writes a moved element's style into its page; rejects when the page changed since `expected`. */
   moveElement(slug: string, artboardId: string, dcId: string, style: MoveStyle, expected: string): Promise<{ source: string; version: string }>;
   /** Replaces one text node's text in its page; rejects when the page changed since `expected`. */
@@ -137,7 +153,7 @@ export interface CanvasApi {
   /** Offers a file in Orca's Save As; throws `cancelled()` when the person cancels. */
   saveFile?(fileName: string, bytes: Uint8Array, mimeType: string): Promise<void>;
   /** Unpacks an exported design (a zip, in base64) into this workspace. */
-  importDesign(base64: string): Promise<{ slug: string; title: string; kept: string[] }>;
+  importDesign(base64: string): Promise<{ slug: string; title: string; kept: string[]; droppedImages?: number }>;
   /** Asks the user for a zip to import; null when they cancel. */
   pickZip(): Promise<Blob | null>;
 }
@@ -275,7 +291,19 @@ interface Board {
   resizeTimer: ReturnType<typeof setTimeout> | null;
   /** When the design was last loaded again because its page left, so a page that keeps leaving is not loaded forever. */
   leftAt: number;
+  /**
+   * What the Checks tab found on this page, and the version of the page it found it in. `failed`: the page did not
+   * answer or its checks went wrong, so nothing is known; `partial`: the page was too large to check all of.
+   */
+  checks: { version: string; findings: CheckFinding[]; failed?: boolean; partial?: boolean } | null;
+  /** The version the page was last asked to check, until it answers. */
+  checkAsked: string | null;
+  checkTimer: ReturnType<typeof setTimeout> | null;
+  /** A finding to outline once this page is running again. */
+  showFinding: { dcId?: string; path: string } | null;
 }
+
+type SideTab = "comments" | "tweaks" | "checks";
 
 type UndoEntry =
   | { kind: "element"; boardId: string; dcId: string; before: MoveStyle; after: MoveStyle }
@@ -293,8 +321,16 @@ type Popover =
       crumbs: string[];
       /** Orca: what the person typed, kept while they step between parent and child. */
       draft: string;
+      /** The pictures attached so far, kept the same way. */
+      pics: PicDraft;
     }
-  | { kind: "existing"; id: string; boardId: string; viewport: { x: number; y: number; width: number; height: number }; editing: boolean };
+  | { kind: "existing"; id: string; boardId: string; viewport: { x: number; y: number; width: number; height: number }; editing: boolean; pics?: PicDraft };
+
+/** The pictures of a comment being written or edited: files to add, and the names of the comment's own that the person took off. */
+interface PicDraft {
+  files: File[];
+  removed: string[];
+}
 
 /** One collator for the design menu: building one per sort is slow with hundreds of designs. */
 const COLLATOR = new Intl.Collator(undefined, { sensitivity: "base" });
@@ -548,6 +584,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   const sideHead = el("div", "dc-side-head");
   const commentsTab = button(t("review"), null, () => (seenReview(), setSide("comments")), "dc-tab");
   const tweaksTab = button(t("tweaks"), null, () => setSide("tweaks"), "dc-tab");
+  const checksTab = button(t("checks"), null, () => setSide("checks"), "dc-tab");
   const resolvedToggle = el("label", "dc-check");
   const resolvedBox = el("input");
   resolvedBox.type = "checkbox";
@@ -557,11 +594,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   // The W3C tab pattern: a tablist of two tabs, one tabpanel each, arrow keys (and Home, End) move between the tabs.
   const commentsCount = el("span", "dc-tab-n");
   const tweaksCount = el("span", "dc-tab-n");
+  const checksCount = el("span", "dc-tab-n");
   commentsTab.append(commentsCount);
   tweaksTab.append(tweaksCount);
+  checksTab.append(checksCount);
   sideHead.setAttribute("role", "tablist");
   sideHead.setAttribute("aria-label", t("sidePanel"));
-  for (const [tab, pane] of [[commentsTab, "dc-pane-review"], [tweaksTab, "dc-pane-tweaks"]] as const) {
+  for (const [tab, pane] of [[commentsTab, "dc-pane-review"], [tweaksTab, "dc-pane-tweaks"], [checksTab, "dc-pane-checks"]] as const) {
     tab.setAttribute("role", "tab");
     tab.id = `${pane}-tab`;
     tab.setAttribute("aria-controls", pane);
@@ -569,17 +608,19 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   commentsTab.setAttribute("aria-selected", "true");
   tweaksTab.setAttribute("aria-selected", "false");
   tweaksTab.tabIndex = -1;
+  checksTab.setAttribute("aria-selected", "false");
+  checksTab.tabIndex = -1;
   sideHead.addEventListener("keydown", (event) => {
-    const tabs = [commentsTab, tweaksTab];
+    const tabs = [commentsTab, tweaksTab, checksTab];
     const at = tabs.indexOf(doc.activeElement as HTMLButtonElement);
     if (at < 0 || event.altKey || event.ctrlKey || event.metaKey) return;
-    const next = event.key === "ArrowRight" ? (at + 1) % 2 : event.key === "ArrowLeft" ? (at + 1) % 2 : event.key === "Home" ? 0 : event.key === "End" ? 1 : -1;
+    const next = event.key === "ArrowRight" ? (at + 1) % tabs.length : event.key === "ArrowLeft" ? (at + tabs.length - 1) % tabs.length : event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : -1;
     if (next < 0) return;
     event.preventDefault();
     tabs[next]!.click();
     tabs[next]!.focus();
   });
-  sideHead.append(commentsTab, tweaksTab);
+  sideHead.append(commentsTab, tweaksTab, checksTab);
   const commentsPane = el("div", "dc-pane");
   commentsPane.id = "dc-pane-review";
   commentsPane.setAttribute("role", "tabpanel");
@@ -620,11 +661,30 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   const tweakHint = el("span", "dc-hint");
   tweakFoot.append(tweakActions, tweakQuiet, tweakHint);
   tweaksPane.append(tweakList, tweakFoot);
+  const checksPane = el("div", "dc-pane");
+  checksPane.dataset.testid = "design-canvas-checks";
+  checksPane.id = "dc-pane-checks";
+  checksPane.setAttribute("role", "tabpanel");
+  checksPane.setAttribute("aria-labelledby", checksTab.id);
+  checksPane.hidden = true;
+  const checksBar = el("div", "dc-pane-bar dc-checks-bar");
+  // Said politely, so a screen reader hears that the checks are running or what they found without being moved.
+  const checksStatus = el("div", "dc-checks-status");
+  checksStatus.setAttribute("role", "status");
+  const checksAsk = el("div", "dc-checks-ask");
+  checksBar.append(checksStatus);
+  const checksList = el("div", "dc-side-list dc-checks");
+  checksPane.append(checksBar, checksAsk, checksList);
   const sideInner = el("div", "dc-side-inner");
-  sideInner.append(sideHead, commentsPane, tweaksPane);
+  sideInner.append(sideHead, commentsPane, tweaksPane, checksPane);
   side.append(sideInner);
   body.append(stage, side);
-  root.append(toolbar, body);
+  // The bar across the top of the read-only look at the pages before a round (see "Looking before a round" below).
+  const lookBar = el("div", "dc-look");
+  lookBar.hidden = true;
+  lookBar.setAttribute("role", "region");
+  lookBar.dataset.testid = "design-canvas-look";
+  root.append(toolbar, lookBar, body);
   host.append(root);
 
   // ---- State -------------------------------------------------------------------------------
@@ -645,7 +705,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   let unmovableToastAt = 0;
   let guides = false;
   let showResolved = false;
-  let sideTab: "comments" | "tweaks" = "comments";
+  let sideTab: SideTab = "comments";
   let sideManual: boolean | null = options.initialSide ?? null;
   /** The pin colour of comments not sent yet. */
   let pinPaint = options.pinColor ?? "";
@@ -654,6 +714,31 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   let roundsKey = "";
   /** dc.rounds could not be read: the Review tab keeps its plain sections. */
   let roundsFailed = false;
+  /** The pages kept before each request (worker/snapshots.ts), for the rounds' See before and Restore; null until read. */
+  let snapshots: { slug: string; list: SnapshotInfo[] } | null = null;
+  /**
+   * The read-only look at the pages as they were before a round, or null. While it lasts `design` and `tweakValues` are the
+   * snapshot's, and the live ones wait here; nothing the canvas writes (a move, a comment, a tweak, a send) can happen.
+   */
+  let looking: {
+    slug: string;
+    id: string;
+    /** The round the snapshot came before, or null for the pages a restore replaced. */
+    round: number | null;
+    live: DesignView | null;
+    liveTweaks: TweakValues;
+    /** The newest design the poll read meanwhile, shown again when the look ends. */
+    latest: DesignView | null;
+    /** The tool in use before the look, which Back to now goes back to. */
+    returnMode: CanvasMode;
+    differs: Map<string, "differs" | "gone">;
+    /** The tweak values then and now differ: tweaks.css (part of the snapshot) is made from them, so the pages may look different. */
+    tweaksDiffer: boolean;
+  } | null = null;
+  let opening = false;
+  /** The snapshot a Restore was asked for and is waiting to be confirmed, and whether one is running. */
+  let restoreAsk: string | null = null;
+  let restoring = false;
   /** Artboards the agent changed since the person last looked, with the timer that drops each tag. */
   const changedBoards = new Map<string, ReturnType<typeof setTimeout>>();
   /** Comments the agent resolved since the person last opened the design, and when that stops being news. */
@@ -823,6 +908,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     node.addEventListener("mouseleave", run);
     run();
   }
+
+  api.onNoSnapshot = () => toast(t("noSnapshot"));
 
   function fail(error: unknown): void {
     // Orca: closing the send sheet is not an error.
@@ -1273,7 +1360,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const reloadLabel = t(stuck === "broken" ? "boardReload" : "boardReloadPage");
     // The status takes its width before the title is fitted; when it does not fit, or the artboard is too small for words, only the alert icon shows.
     const fullStatus = stuck ? LABEL_GAP + STATUS_ICON_PX + 6 + measure(statusText) + LABEL_GAP + measure(reloadLabel) + STATUS_CHROME_PX : 0;
-    const tagged = changedBoards.has(artboard.id);
+    // In the look at earlier pages the tag says how the page differs from now (the label keeps its size at any zoom); the agent's
+    // "Changed" tags are about the pages now, so they wait.
+    const lookTag = looking ? looking.differs.get(artboard.id) : undefined;
+    const tagged = looking ? !!lookTag : changedBoards.has(artboard.id);
     const reserved = (board.tweakCounts ? BADGE_SPACE : 0) + (mode === "move" ? GRIP_SPACE : 0) + (tagged ? CHANGED_SPACE : 0) + (groupOf(artboard) ? POSITION_SPACE : 0);
     // Orca: a label takes at least LABEL_MIN_PX, overflowing into the gap, but stops short of the next label in its row.
     const nextPx = nextLabelPx(placedNow(), artboard.id, view.zoom);
@@ -1327,6 +1417,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       nodes.badge.classList.toggle("dc-on", n > 0);
     }
     nodes.changed.hidden = !tagged || hideName || statusShape === "icon";
+    nodes.changed.textContent = t(lookTag === "gone" ? "lookBoardGone" : lookTag ? "lookBoardDiffers" : "changedTag");
+    if (lookTag) nodes.changed.setAttribute("aria-label", t(lookTag === "gone" ? "lookBoardGoneLabel" : "lookBoardDiffersLabel", { title: artboard.title }));
+    else nodes.changed.removeAttribute("aria-label");
     const mates = groupOf(artboard);
     nodes.position.hidden = !mates || hideName || statusShape === "icon";
     if (mates) {
@@ -1411,6 +1504,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       board.stalled = true;
       markLoad(board);
       boardLabel(board);
+      renderChecks();
       return;
     }
     board.leftAt = now;
@@ -1448,6 +1542,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       board.stalled = true;
       markLoad(board);
       boardLabel(board);
+      renderChecks();
     }, STALL_MS);
   }
 
@@ -1513,6 +1608,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     board.left = false;
     board.loads = 0;
     board.pageLoaded = false;
+    // A page that is loaded again has not been asked for its checks, and whatever was asked of the old one is moot.
+    board.checkAsked = null;
+    if (board.checkTimer) clearTimeout(board.checkTimer);
+    board.checkTimer = null;
     board.token = crypto.randomUUID().replace(/-/g, "");
     // A picture asked of the page before this load will never come: the new page does not know the request.
     for (const [id, waiting] of captures) {
@@ -1590,7 +1689,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     for (const board of boards.values()) {
       if (board.view.html === null) continue;
       const near = !!board.placed && (!range || overlaps(board.placed, range));
-      if (near || inUse(board)) {
+      if (near || inUse(board) || checksWanted(board)) {
         board.offSince = null;
         if (!board.frame) {
           if (board.placed) waiting.push(board);
@@ -1648,7 +1747,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const handle = el("div", "dc-board-resize");
     handle.setAttribute("role", "slider");
     handle.tabIndex = 0;
-    handle.hidden = mode === "preview";
+    handle.hidden = mode === "preview" || !!looking;
     handle.setAttribute("aria-label", t("resizeHandle", { title: artboard.title }));
     handle.title = t("resizeHandleHint");
     handle.setAttribute("aria-valuemin", "160");
@@ -1695,6 +1794,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       handle,
       readout,
       resizeTimer: null,
+      checks: null,
+      checkAsked: null,
+      checkTimer: null,
+      showFinding: null,
     };
     wireResize(board);
     label.addEventListener("pointerdown", (event) => {
@@ -1745,6 +1848,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     for (const [id, board] of boards) {
       if (!wanted.has(id)) {
         stopStall(board);
+        if (board.checkTimer) clearTimeout(board.checkTimer);
         board.wrap.remove();
         boards.delete(id);
       }
@@ -1773,6 +1877,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       if (resized || reload) queueLayout();
     }
     queueLayout();
+    // A page that changed is checked again, quietly: its old findings stay up until the new ones arrive.
+    pumpChecks();
+    renderChecks();
   }
 
   /** Rings a board without moving the camera: what a single press on its label does. */
@@ -1807,6 +1914,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   // ---- Pins and comments -------------------------------------------------------------------
 
   function visibleComments(): Comment[] {
+    // The pages as they were had other pins, if any; the look shows none.
+    if (looking) return [];
     // Resolved pins stay on the boards for the latest round (where the agent acted), as well as under "Show resolved".
     const latest = rounds && rounds.slug === slug ? rounds.data.rounds[rounds.data.rounds.length - 1] : undefined;
     const recent = new Set(latest ? latest.comments.map((comment) => comment.id) : []);
@@ -1957,6 +2066,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       text.append(note);
     }
     item.append(hit);
+    // Beside the button, not in it: a thumbnail is a button of its own.
+    const pictures = pictureRow(comment, "dc-pics dc-item-pics");
+    if (pictures) item.append(pictures);
     if (comment.status === "resolved") item.append(reopenControls(comment, "dc-reopen-row"));
     // Long bodies are clamped to three lines; the selected comment and "Show more" open them.
     const long = comment.body.length > 160 || comment.body.split("\n").length > 3;
@@ -2048,9 +2160,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         card.append(buildItem(comment));
       }
     }
-    const groups: { n: number; sentAt: number; items: Comment[] }[] = data.rounds.map((round: CommentRound) => ({
+    const groups: { n: number; sentAt: number; request: string | null; items: Comment[] }[] = data.rounds.map((round: CommentRound) => ({
       n: round.n,
       sentAt: round.sentAt,
+      request: round.request,
       items: round.comments.map((comment) => live.get(comment.id)).filter((comment): comment is Comment => !!comment && comment.status !== "pending"),
     }));
     const placed = new Set(groups.flatMap((group) => group.items.map((comment) => comment.id)));
@@ -2074,6 +2187,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       const card = inProgress
         ? threadCard("loader", t("roundN", { n: String(group.n) }), t("roundRevising", { agent: speaker() }), { round: group.n, tone: "info", spin: true, late: true, facts })
         : threadCard("history", t("roundN", { n: String(group.n) }), t("roundSent", { time: ago(group.sentAt) }), { round: group.n, late: true, facts });
+      // The pages as they were before this round, when the worker kept them.
+      const kept = snapshotOf(group);
+      if (kept) card.append(snapshotRow(group.n, kept));
       for (const comment of group.items) {
         shown++;
         card.append(buildItem(comment, comment.status === "resolved"));
@@ -2087,6 +2203,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         shown++;
         card.append(buildItem(comment, statusName === "resolved"));
       }
+    }
+    // The pages each restore replaced: no round names them, so they are their own rows, oldest first like the rounds.
+    for (const info of restoredSnapshots().slice().reverse()) {
+      const card = threadCard("history", t("beforeRestoring", { time: clockOf(info.at) }), ago(info.at), { late: true });
+      card.dataset.restored = info.id;
+      card.append(snapshotRow(null, info));
     }
     return shown;
   }
@@ -2143,12 +2265,20 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     // An unreadable design has nothing to send; the error card offers the fix.
     sideFoot.hidden = !!design && !design.manifest;
     sendButton.classList.toggle("dc-success", sentFlash && !sending);
-    sendButton.disabled = count === 0 && !sentFlash ? true : sending || !slug;
-    sendCaret.disabled = count === 0 || sending || !slug;
+    sendButton.disabled = count === 0 && !sentFlash ? true : sending || !slug || !!looking;
+    sendCaret.disabled = count === 0 || sending || !slug || !!looking;
     commentBadge.textContent = count ? String(count) : "";
     sendHint.textContent = running && count ? t("agentBusyHint", { agent: name }) : "";
     renderReview();
     renderPill();
+    // The look turns off sending, the tweaks and every comment; only History's own buttons stay.
+    const frozen = !!looking;
+    sideFoot.toggleAttribute("inert", frozen);
+    tweaksPane.toggleAttribute("inert", frozen);
+    // The checks read the pages as they are now and add comments to them; the look shows other pages.
+    checksPane.toggleAttribute("inert", frozen);
+    checksTab.disabled = frozen;
+    for (const item of sideList.querySelectorAll(".dc-item")) item.toggleAttribute("inert", frozen);
     const open = comments.filter(isOpen).length;
     const items = open + declaredTweaks().length;
     sideBadge.textContent = items ? String(items) : "";
@@ -2159,6 +2289,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       items ? `${t("sidePanel")}, ${t("sidePanelCounts", { comments: countText("openComments", open), tweaks: countText("tweakCount", tweakTotal) })}` : t("sidePanel"),
     );
     renderTweakButtons();
+    renderChecks();
   }
 
   /** Reads whether the Send button must say it will ask for an agent; the label follows once it is known. */
@@ -2238,6 +2369,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   function openPopover(state: Popover): void {
+    if (looking) return;
     const hadFocus = !!popover && popover.node.contains(doc.activeElement);
     popover?.node.remove();
     focusAfterRemoving(hadFocus);
@@ -2276,10 +2408,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   function draftAtRisk(): boolean {
     if (!popover) return false;
     const { state, node } = popover;
-    if (state.kind === "new") return state.draft.trim() !== "";
+    if (state.kind === "new") return state.draft.trim() !== "" || state.pics.files.length > 0;
     if (!state.editing) return false;
     const comment = comments.find((candidate) => candidate.id === state.id);
     const area = node.querySelector("textarea");
+    if (state.pics && (state.pics.files.length > 0 || state.pics.removed.length > 0)) return true;
     return !!comment && !!area && area.value.trim() !== "" && area.value !== comment.body;
   }
 
@@ -2301,10 +2434,141 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     setTimeout(() => node.querySelector("textarea")?.focus(), 0);
   }
 
+  // ---- Pictures on comments ----------------------------------------------------------------
+
+  /** A comment's pictures as data: URLs, read from the worker in chunks, kept for a while so reopening a popover does not read them again. */
+  const imageCache = new Map<string, Promise<string>>();
+  const IMAGE_CACHE_MAX = 24;
+  function commentImageSrc(owner: string, name: string): Promise<string> {
+    const key = `${owner}/${name}`;
+    let found = imageCache.get(key);
+    if (!found) {
+      found = (api.commentImage ? api.commentImage(owner, name) : Promise.reject(new Error("No way to read images"))).then(({ type, base64 }) => `data:${type};base64,${base64}`);
+      found.catch(() => imageCache.delete(key));
+      imageCache.set(key, found);
+      for (const oldest of imageCache.keys()) {
+        if (imageCache.size <= IMAGE_CACHE_MAX) break;
+        imageCache.delete(oldest);
+      }
+    }
+    return found;
+  }
+
+  /** A picked or pasted file as a data: URL, for its thumbnail before anything is sent. */
+  const fileUrls = new WeakMap<File, Promise<string>>();
+  function fileSrc(file: File): Promise<string> {
+    let found = fileUrls.get(file);
+    if (!found) {
+      found = new Promise<string>((resolve, reject) => {
+        const reader = new win!.FileReader();
+        reader.onload = () => (typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Not readable")));
+        reader.onerror = () => reject(new Error("Not readable"));
+        reader.readAsDataURL(file);
+      });
+      fileUrls.set(file, found);
+    }
+    return found;
+  }
+
+  /** A comment's picture, read as a data: URL, as a file again: what Undo of a delete sends back to the worker. */
+  function dataUrlFile(url: string, name: string): File | null {
+    const found = /^data:([^;,]+);base64,(.*)$/.exec(url);
+    if (!found) return null;
+    const binary = atob(found[2]!);
+    const bytes = new Uint8Array(binary.length);
+    for (let at = 0; at < binary.length; at++) bytes[at] = binary.charCodeAt(at);
+    return new win!.File([bytes], name, { type: found[1]! });
+  }
+
+  let lightbox: HTMLDivElement | null = null;
+  let releaseLightbox = () => {};
+
+  function closeLightbox(): void {
+    const gone = lightbox;
+    lightbox = null;
+    releaseLightbox();
+    releaseLightbox = () => {};
+    if (!gone) return;
+    gone.classList.add("dc-leaving");
+    gone.toggleAttribute("inert", true);
+    setTimeout(() => gone.remove(), 100);
+  }
+
+  /** A picture shown larger over the canvas: Escape, the close button or a click outside it puts it away. */
+  function openLightbox(src: string, label: string): void {
+    closeLightbox();
+    const veil = el("div", "dc-modal dc-lightbox");
+    veil.dataset.testid = "design-canvas-lightbox";
+    const card = el("div", "dc-lightbox-card");
+    card.setAttribute("role", "dialog");
+    card.setAttribute("aria-modal", "true");
+    card.setAttribute("aria-label", t("imageDialog"));
+    const img = el("img");
+    img.src = src;
+    img.alt = label;
+    const close = button(t("close"), "close", closeLightbox, "dc-btn dc-icon dc-lightbox-close");
+    card.append(img, close);
+    veil.append(card);
+    veil.addEventListener("pointerdown", (event) => {
+      event.stopPropagation();
+      if (event.target === veil) closeLightbox();
+    });
+    veil.addEventListener("wheel", (event) => event.stopPropagation());
+    root.append(veil);
+    lightbox = veil;
+    releaseLightbox = holdModal(veil, card, closeLightbox);
+    close.focus();
+  }
+
+  /** One thumbnail: a button that opens the picture larger. A picture that can't be read says so in place of the thumbnail. */
+  function pictureButton(src: Promise<string>, n: number, total: number): HTMLButtonElement {
+    const open = el("button", "dc-pic-open");
+    open.type = "button";
+    open.setAttribute("aria-label", t("viewImage", { n: String(n) }));
+    const img = el("img");
+    img.alt = "";
+    open.append(img);
+    src.then(
+      (url) => {
+        img.src = url;
+      },
+      () => {
+        open.classList.add("dc-pic-broken");
+        open.innerHTML = icon("image");
+        open.title = t("imageUnavailable");
+        open.setAttribute("aria-label", t("imageUnavailable"));
+        open.disabled = true;
+      },
+    );
+    open.addEventListener("click", (event) => {
+      event.stopPropagation();
+      void src.then((url) => openLightbox(url, t("imageAlt", { n: String(n), total: String(total) })), () => {});
+    });
+    return open;
+  }
+
+  /** The pictures of a saved comment, as thumbnails; null when it has none. */
+  function pictureRow(comment: Comment, className: string): HTMLElement | null {
+    const owner = slug;
+    if (!owner || !comment.images?.length) return null;
+    const row = el("div", className);
+    const total = comment.images.length;
+    comment.images.forEach((name, index) => row.append(pictureButton(commentImageSrc(owner, name), index + 1, total)));
+    return row;
+  }
+
   function submitHint(): string {
     return t(/mac|iphone|ipad/i.test(win?.navigator.platform ?? "") ? "submitHintMac" : "submitHintOther");
   }
-  function composer(initial: string, submitLabel: string, pendingLabel: string, onSubmit: (text: string) => Promise<void>, onCancel: () => void): HTMLElement {
+  function composer(
+    initial: string,
+    submitLabel: string,
+    pendingLabel: string,
+    onSubmit: (text: string) => Promise<void>,
+    onCancel: () => void,
+    /** The pictures: what the person added or took off, and the names the comment already has (a saved comment being edited). */
+    pictures: { draft: PicDraft; saved: readonly string[] },
+  ): HTMLElement {
     const wrap = el("div");
     const area = el("textarea", "dc-textarea");
     area.value = initial;
@@ -2361,8 +2625,92 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         } else onCancel();
       }
     });
-    row.append(hint, cancel, submit);
-    wrap.append(area, row);
+    // ---- Pictures: paste, drop, or the Attach image button; each shows as a thumbnail with a button that takes it off.
+    const { draft } = pictures;
+    const picker = el("input");
+    picker.type = "file";
+    picker.accept = COMMENT_IMAGE_TYPES.join(",");
+    picker.multiple = true;
+    picker.hidden = true;
+    picker.tabIndex = -1;
+    picker.setAttribute("aria-hidden", "true");
+    const strip = el("div", "dc-pics");
+    const problem = el("div", "dc-pic-msg");
+    problem.setAttribute("role", "alert");
+    const attach = button(t("attachImage"), "image", () => picker.click(), "dc-btn dc-icon");
+    const keptNames = () => pictures.saved.filter((name) => !draft.removed.includes(name));
+    function renderPictures(): void {
+      strip.innerHTML = "";
+      const names = keptNames();
+      const total = names.length + draft.files.length;
+      const add = (src: Promise<string>, n: number, drop: () => void) => {
+        const cell = el("div", "dc-pic");
+        const gone = button(t("removeImage", { n: String(n) }), "close", () => {
+          drop();
+          problem.textContent = "";
+          renderPictures();
+          attach.focus();
+        }, "dc-btn dc-icon dc-mini dc-pic-x");
+        cell.append(pictureButton(src, n, total), gone);
+        strip.append(cell);
+      };
+      const owner = slug;
+      names.forEach((name, index) => owner && add(commentImageSrc(owner, name), index + 1, () => draft.removed.push(name)));
+      draft.files.forEach((file, index) => add(fileSrc(file), names.length + index + 1, () => draft.files.splice(draft.files.indexOf(file), 1)));
+      strip.hidden = total === 0;
+      positionPopover();
+    }
+    function take(files: File[]): void {
+      problem.textContent = "";
+      for (const file of files) {
+        if (keptNames().length + draft.files.length >= COMMENT_IMAGE_LIMIT) {
+          problem.textContent = t("commentImageMax");
+          break;
+        }
+        const wrong = commentImageProblem(file);
+        if (wrong) {
+          problem.textContent = t(wrong === "type" ? "commentImageType" : wrong === "size" ? "commentImageSize" : "commentImageEmpty");
+          continue;
+        }
+        draft.files.push(file);
+      }
+      renderPictures();
+    }
+    picker.addEventListener("change", () => {
+      take(Array.from(picker.files ?? []));
+      picker.value = "";
+    });
+    const imageFiles = (transfer: DataTransfer | null) => Array.from(transfer?.files ?? []).filter((file) => file.type.startsWith("image/"));
+    // Pasted words still go to the comment; only a pasted picture is taken.
+    area.addEventListener("paste", (event) => {
+      const files = imageFiles((event as ClipboardEvent).clipboardData);
+      if (files.length === 0) return;
+      event.preventDefault();
+      take(files);
+    });
+    const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
+    wrap.addEventListener("dragover", (event) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      wrap.classList.add("dc-pic-over");
+    });
+    wrap.addEventListener("dragleave", (event) => {
+      if (!event.relatedTarget || !wrap.contains(event.relatedTarget as Node)) wrap.classList.remove("dc-pic-over");
+    });
+    wrap.addEventListener("drop", (event) => {
+      wrap.classList.remove("dc-pic-over");
+      const files = imageFiles(event.dataTransfer);
+      // A zip dropped here is still an import: the page's own drop handler takes it.
+      if (!event.dataTransfer?.files.length || Array.from(event.dataTransfer.files).some((file) => /\.zip$/i.test(file.name))) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (files.length === 0) problem.textContent = t("commentImageType");
+      else take(files);
+    });
+    renderPictures();
+    row.append(hint, attach, cancel, submit);
+    wrap.append(area, strip, problem, row, picker);
     setTimeout(() => area.focus(), 0);
     return wrap;
   }
@@ -2396,7 +2744,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       const box = composer(state.draft, t("addComment"), t("adding"), async (text) => {
           const owner = slug;
           if (!owner) return;
-          const comment = await api.addComment(owner, text, { artboardId: state.boardId, ...state.picked });
+          const comment = await api.addComment(owner, text, { artboardId: state.boardId, ...state.picked }, state.pics.files);
           if (slug !== owner) return;
           comments = [...comments, comment];
           closePopover();
@@ -2412,7 +2760,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
             }
           }
           else if (sideTab !== "comments") setSide("comments");
-        }, closePopover);
+        }, closePopover, { draft: state.pics, saved: [] });
       const area = box.querySelector("textarea");
       area?.addEventListener("input", () => {
         state.draft = area.value;
@@ -2436,26 +2784,33 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       sub.title = sub.textContent ?? "";
       node.append(head, sub);
       if (state.editing) {
+        const pics = (state.pics ??= { files: [], removed: [] });
         node.append(
           composer(comment.body, t("save"), t("saving"), async (text) => {
             const owner = slug;
             if (!owner) return;
             // An edited comment the agent already saw goes out again with the next batch.
             const patch = comment.status === "sent" ? { body: text, status: "pending" as const } : { body: text };
-            const updated = await api.updateComment(owner, comment.id, patch);
+            const updated = await api.updateComment(owner, comment.id, { ...patch, ...(pics.files.length ? { addImages: pics.files } : {}), ...(pics.removed.length ? { removeImages: pics.removed } : {}) });
             if (slug !== owner) return;
+            // A name that was taken off may be given to a new picture later: the old one must not show in its place.
+            for (const name of pics.removed) imageCache.delete(`${owner}/${name}`);
             comments = comments.map((candidate) => (candidate.id === updated.id ? updated : candidate));
             state.editing = false;
+            state.pics = undefined;
             refreshComments();
           }, () => {
             state.editing = false;
+            state.pics = undefined;
             renderPopover();
-          }),
+          }, { draft: pics, saved: comment.images ?? [] }),
         );
       } else {
         const bodyNode = el("div", "dc-popover-body", comment.body);
         bodyNode.tabIndex = 0;
         node.append(bodyNode);
+        const pictures = pictureRow(comment, "dc-pics");
+        if (pictures) node.append(pictures);
         if (comment.thread?.length) {
           const earlier = el("div", "dc-resolution dc-exchange");
           for (const entry of comment.thread) earlier.append(el("div", `dc-exchange-line dc-by-${entry.by}`, exchangeLine(entry)));
@@ -2485,7 +2840,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
           button(t("delete"), "trash", () => {
             if (!slug) return;
             const deleted = slug;
-            api.deleteComment(deleted, comment.id).then(() => {
+            // The worker removes a deleted comment's pictures, so they are read first (the thumbnails usually have them
+            // already) and held for Undo, which sends them again with the comment it puts back.
+            const held = Promise.all((comment.images ?? []).map((name) => commentImageSrc(deleted, name).then((url) => dataUrlFile(url, name), () => null)));
+            held.then(() => api.deleteComment(deleted, comment.id)).then(() => {
               if (slug !== deleted) return;
               comments = comments.filter((candidate) => candidate.id !== comment.id);
               closePopover();
@@ -2495,7 +2853,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
                 run: () => {
                   if (slug !== deleted) return;
                   // The API takes a status but not a resolution note: a resolved comment comes back resolved, without its note.
-                  api.addComment(deleted, comment.body, comment.anchor).then(async (back) => {
+                  held.then((files) => api.addComment(deleted, comment.body, comment.anchor, files.filter((file): file is File => file !== null))).then(async (back) => {
                     if (comment.status !== "pending") back = await api.updateComment(deleted, back.id, { status: comment.status });
                     if (slug !== deleted) return;
                     comments = [...comments, back];
@@ -2541,7 +2899,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     // agent picked for it and the sheet's facts stay this design's even when another is shown meanwhile.
     const owner = slug;
     const manifest = design?.manifest ?? null;
-    if (!owner || batch.length === 0 || sending) return;
+    if (!owner || batch.length === 0 || sending || looking) return;
     let target = chosenAgent;
     const facts = sendFacts(batch);
     const text = commentsPrompt(owner, manifest, batch);
@@ -2605,6 +2963,9 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   let previewReturn: CanvasMode = "move";
 
   function setMode(next: CanvasMode): void {
+    // The look at earlier pages writes and points at nothing: Move and Comment are Hand there, so leaving Preview (which goes back to
+    // the tool it came from) still ends in a tool the look allows.
+    if (looking && (next === "move" || next === "comment")) next = "hand";
     const wasMove = mode === "move";
     const enteringPreview = next === "preview" && mode !== "preview";
     if (enteringPreview) {
@@ -2613,7 +2974,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     }
     mode = next;
     root.dataset.mode = mode;
-    for (const board of boards.values()) board.handle.hidden = mode === "preview";
+    for (const board of boards.values()) board.handle.hidden = mode === "preview" || !!looking;
     if (mode === "preview") closePopup();
     // The move grip takes room in each label, so the labels are fitted again.
     if (wasMove !== (mode === "move")) {
@@ -2659,7 +3020,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     renderPill();
   }
 
-  function userSide(tab: "comments" | "tweaks" | null): void {
+  function userSide(tab: SideTab | null): void {
     if (tab === "comments") seenReview();
     sideManual = tab !== null;
     options.onSideChange?.(sideManual);
@@ -2667,7 +3028,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   /** The tab to open on: the wanted one, unless it is empty and the other has something in it. */
-  function tabWithItems(wanted: "comments" | "tweaks"): "comments" | "tweaks" {
+  function tabWithItems(wanted: SideTab): SideTab {
     const comments_ = comments.filter(isOpen).length;
     const tweaks_ = declaredTweaks().length;
     if (wanted === "comments" && comments_ === 0 && tweaks_ > 0) return "tweaks";
@@ -2704,7 +3065,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (target) zoomToBoard(target.view.id);
   }
 
-  function setSide(tab: "comments" | "tweaks" | null): void {
+  function setSide(tab: SideTab | null): void {
+    if (tab === "checks" && looking) return;
     // Leaving the Comments list counts as having looked at the new resolutions.
     if (sideOpen() && sideTab === "comments" && tab !== "comments" && unseen.size > 0) {
       unseen.clear();
@@ -2719,12 +3081,16 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (tab) sideTab = tab;
     commentsPane.hidden = sideTab !== "comments";
     tweaksPane.hidden = sideTab !== "tweaks";
+    checksPane.hidden = sideTab !== "checks";
     commentsTab.classList.toggle("dc-on", sideTab === "comments");
     tweaksTab.classList.toggle("dc-on", sideTab === "tweaks");
+    checksTab.classList.toggle("dc-on", sideTab === "checks");
     commentsTab.setAttribute("aria-selected", String(sideTab === "comments"));
     tweaksTab.setAttribute("aria-selected", String(sideTab === "tweaks"));
+    checksTab.setAttribute("aria-selected", String(sideTab === "checks"));
     commentsTab.tabIndex = sideTab === "comments" ? 0 : -1;
     tweaksTab.tabIndex = sideTab === "tweaks" ? 0 : -1;
+    checksTab.tabIndex = sideTab === "checks" ? 0 : -1;
     sideButton.classList.toggle("dc-on", tab !== null);
     sideButton.setAttribute("aria-expanded", String(tab !== null));
     placeDock();
@@ -2738,6 +3104,10 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       }
     }
     sendTweakScan();
+    // Opening Checks starts them; leaving it lets pages that were loaded only for the checks go again.
+    queueMounts();
+    pumpChecks();
+    renderChecks();
   }
 
   function handleKey(key: string, meta: boolean, shift: boolean): boolean {
@@ -2762,6 +3132,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       if (popup) closePopup();
       else if (menu) closeMenu();
       else if (modal) closeModal();
+      else if (restoreAsk) cancelRestore();
+      else if (looking) void endLook(true);
       else if (popover) closePopover();
       else if (sideOverlays()) userSide(null);
       else if (mode === "comment") setMode("move");
@@ -2946,7 +3318,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   async function undo(): Promise<void> {
     const owner = slug;
-    if (!owner) return;
+    // Undo changes the pages as they are now, which the look at earlier pages does not show.
+    if (!owner || looking) return;
     await flushMoves();
     const list = history(owner);
     const entry = list.undo.pop();
@@ -2956,7 +3329,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   async function redo(): Promise<void> {
     const owner = slug;
-    if (!owner) return;
+    if (!owner || looking) return;
     await flushMoves();
     const list = history(owner);
     const entry = list.redo.pop();
@@ -3110,6 +3483,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     board.resizeTimer = null;
     const owner = slug;
     if (to === null || !owner) return;
+    // The look at earlier pages shows a snapshot's widths: nothing there is saved into the design.
+    if (looking) return setBoardWidth(board, board.view.width);
     const from = board.view.width;
     setBoardWidth(board, to);
     if (to === from) return;
@@ -3183,6 +3558,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** What an artboard's menu offers. Entries for more actions are added here. */
   function boardMenuEntries(board: Board): PopupItem[] {
+    // The look at earlier pages changes nothing: a picture of the page as it was is all its menu offers.
+    if (looking) return [{ label: t("exportPng"), icon: "download", onPick: () => void exportPng(board) }];
     const current = board.view.width;
     const entries: PopupItem[] = DEVICES.map((device) => ({
       label: t(device.name),
@@ -3725,7 +4102,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   function setTweak(tweak: Tweak, value: TweakValue): TweakValue | null {
-    if (design?.tweaksError) return null;
+    if (design?.tweaksError || looking) return null;
     const checked = checkValue(tweak, value);
     if (checked === null) return null;
     tweakValues = { ...tweakValues, [tweak.id]: checked };
@@ -3753,6 +4130,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** Saves the values on screen (or the given values of the given design), after earlier saves. */
   function persistTweaks(wanted: string | null = slug, values?: TweakValues): Promise<boolean> {
+    // The tweak values on screen are the snapshot's during the look: they are never written.
+    if (looking) return Promise.resolve(false);
     if (tweakSave && tweakSave.slug === wanted) {
       clearTimeout(tweakSave.timer);
       tweakSave = null;
@@ -3785,6 +4164,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   async function resetTweaks(): Promise<void> {
+    if (looking) return;
     const owner = slug;
     const before = tweakValues;
     const kept = prune(declaredTweaks(), before);
@@ -3818,7 +4198,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** The page's CSS is the agent's, so writing values into the design is the agent's job. */
   async function applyTweaks(): Promise<void> {
-    if (applyingTweaks || !slug || !design?.manifest || !Object.keys(prune(declaredTweaks(), tweakValues)).length) return;
+    if (looking || applyingTweaks || !slug || !design?.manifest || !Object.keys(prune(declaredTweaks(), tweakValues)).length) return;
     // The request is this design's even if another is opened while the values are saved.
     const owner = slug;
     const manifest = design.manifest;
@@ -3839,7 +4219,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   async function suggestTweaks(): Promise<void> {
-    if (askingTweaks || !slug) return;
+    if (looking || askingTweaks || !slug) return;
     askingTweaks = true;
     suggestButton.disabled = true;
     try {
@@ -3939,7 +4319,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   }
 
   async function askToFix(reason: string): Promise<void> {
-    if (askingFix || !slug) return;
+    if (looking || askingFix || !slug) return;
     askingFix = true;
     try {
       await api.sendToAgent({ text: fixDesignPrompt(slug, reason), kind: "fix", slug });
@@ -4080,6 +4460,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         rounds = { slug: wanted, data };
         roundsFailed = false;
         renderSide();
+        loadSnapshots(wanted);
       },
       () => {
         if (roundsKey === key) roundsKey = "";
@@ -4093,13 +4474,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
 
   /** The history button: the Review tab, scrolled to the rounds. */
   function showHistory(): void {
-    if (!rounds || rounds.data.rounds.length === 0) {
+    if ((!rounds || rounds.data.rounds.length === 0) && restoredSnapshots().length === 0) {
       toast(t("historyEmpty"));
       return;
     }
     const wasOpen = sideOpen() && sideTab === "comments";
     setSide("comments");
-    const first = sideList.querySelector<HTMLElement>("[data-round]");
+    const first = sideList.querySelector<HTMLElement>("[data-round]") ?? sideList.querySelector<HTMLElement>("[data-restored] .dc-side-section");
     first?.scrollIntoView?.({ block: "start" });
     first?.focus?.({ preventScroll: true });
     // Already on screen: a brief highlight shows where it is, instead of nothing visibly happening.
@@ -4108,6 +4489,301 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       void first.offsetWidth;
       first.classList.add("dc-round-flash");
       win?.setTimeout(() => first.classList.remove("dc-round-flash"), 1000);
+    }
+  }
+
+  // ---- Looking before a round --------------------------------------------------------------
+  // History's See before puts the canvas in a read-only look at the pages as a snapshot kept them, with a bar across the
+  // top to leave it or to restore them. The live design waits in `looking.live` and is shown again by Back to now,
+  // Escape, or switching design.
+
+  /** The snapshots are looked up again each time the rounds are; a design without any (an older one) has none to offer. */
+  function loadSnapshots(wanted: string): void {
+    if (!api.snapshots) return;
+    api.snapshots(wanted).then(
+      (list) => {
+        if (destroyed || slug !== wanted) return;
+        snapshots = { slug: wanted, list };
+        renderSide();
+      },
+      () => {},
+    );
+  }
+
+  /** The snapshot kept before this round's request, if there is one. */
+  function snapshotOf(round: { request: string | null }): SnapshotInfo | null {
+    if (!round.request || !snapshots || snapshots.slug !== slug) return null;
+    return snapshots.list.find((info) => info.requests.includes(round.request!)) ?? null;
+  }
+
+  /** The pages a restore replaced ("Before restoring"), which no round names: History lists them on their own, newest first. */
+  function restoredSnapshots(): SnapshotInfo[] {
+    if (!snapshots || snapshots.slug !== slug) return [];
+    return snapshots.list.filter((info) => info.kind === "restore");
+  }
+
+  /** The time of day a snapshot was taken, as "14:02". */
+  function clockOf(at: number): string {
+    return new Date(at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  }
+
+  /**
+   * What the buttons, the bar and the question say about a snapshot: `n` is the round it came before, or null for the pages
+   * a restore replaced.
+   */
+  function keptWords(n: number | null, info: SnapshotInfo): { title: string; see: string; restore: string; ask: string; done: string } {
+    if (n !== null) {
+      const round = { n: String(n) };
+      return { title: t("lookBefore", round), see: t("snapshotSeeBeforeLabel", round), restore: t("snapshotRestoreLabel", round), ask: t("restoreAsk", round), done: t("restored", round) };
+    }
+    const time = { time: clockOf(info.at) };
+    return { title: t("lookBeforeRestoring", time), see: t("restoringSeeBeforeLabel", time), restore: t("restoringRestoreLabel", time), ask: t("restoringAsk", time), done: t("restoringDone", time) };
+  }
+
+  /** A round's See before and Restore (or a "Before restoring" row's), or the question a Restore asks. */
+  function snapshotRow(n: number | null, info: SnapshotInfo): HTMLElement {
+    const words = keptWords(n, info);
+    const row = el("div", "dc-snap");
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", words.title);
+    row.addEventListener("click", (event) => event.stopPropagation());
+    // While these pages are on the canvas the question is asked in the bar across the top, once.
+    if (restoreAsk === info.id && looking?.id !== info.id) {
+      row.classList.add("dc-asking");
+      row.append(...restoreQuestion(n, info));
+      return row;
+    }
+    const see = button(t("snapshotSeeBefore"), null, () => void startLook(n, info), "dc-btn dc-mini");
+    see.setAttribute("aria-label", words.see);
+    see.dataset.snapshot = info.id;
+    see.classList.toggle("dc-on", looking?.id === info.id);
+    see.setAttribute("aria-pressed", String(looking?.id === info.id));
+    // The earlier pages are being read: a second press would only start the same read again.
+    see.disabled = opening;
+    see.setAttribute("aria-busy", String(opening));
+    const restore = button(t("snapshotRestore"), null, () => askRestore(info), "dc-btn dc-mini");
+    restore.setAttribute("aria-label", words.restore);
+    restore.disabled = restoring;
+    row.append(see, restore);
+    return row;
+  }
+
+  /** The one question a Restore asks, with its two answers; the same in the round and in the bar. */
+  function restoreQuestion(n: number | null, info: SnapshotInfo): HTMLElement[] {
+    const text = el("span", "dc-snap-ask", keptWords(n, info).ask);
+    text.id = `dc-restore-ask-${info.id}`;
+    const yes = button(restoring ? t("restoring") : t("restoreAskYes"), null, () => void restoreFrom(n, info), "dc-btn dc-mini dc-primary");
+    yes.setAttribute("aria-describedby", text.id);
+    yes.dataset.testid = "design-canvas-restore-confirm";
+    yes.disabled = restoring;
+    const no = button(t("cancel"), null, () => cancelRestore(), "dc-btn dc-mini");
+    no.disabled = restoring;
+    return [text, yes, no];
+  }
+
+  function askRestore(info: SnapshotInfo): void {
+    restoreAsk = info.id;
+    renderSide();
+    renderLookBar();
+    // The question is a new line of the card or the bar: focus goes to its answer, so a keyboard needs no search.
+    win?.setTimeout(() => (root.querySelector<HTMLElement>('[data-testid="design-canvas-restore-confirm"]') ?? null)?.focus(), 0);
+  }
+
+  function cancelRestore(): void {
+    if (restoring) return;
+    const id = restoreAsk;
+    restoreAsk = null;
+    renderSide();
+    renderLookBar();
+    root.querySelector<HTMLElement>(`[data-snapshot="${id}"]`)?.focus();
+  }
+
+  async function restoreFrom(n: number | null, info: SnapshotInfo): Promise<void> {
+    const owner = slug;
+    if (!owner || !api.restoreSnapshot || restoring) return;
+    restoring = true;
+    renderSide();
+    renderLookBar();
+    try {
+      const done = await api.restoreSnapshot(owner, info.id);
+      restoring = false;
+      restoreAsk = null;
+      if (slug !== owner) return;
+      if (looking) await endLook(false);
+      await loadDesign();
+      loadSnapshots(owner);
+      renderSide();
+      toast(keptWords(n, info).done, {
+        ok: true,
+        action: { label: t("restoredUndo"), run: () => void undoRestore(owner, done.before) },
+      });
+    } catch (error) {
+      restoring = false;
+      restoreAsk = null;
+      renderSide();
+      renderLookBar();
+      fail(error);
+    }
+  }
+
+  /** Puts back the pages the restore replaced: they were kept as "Before restoring" first. */
+  async function undoRestore(owner: string, before: string): Promise<void> {
+    if (!api.restoreSnapshot || slug !== owner) return;
+    try {
+      await api.restoreSnapshot(owner, before);
+      if (slug !== owner) return;
+      await loadDesign();
+      loadSnapshots(owner);
+      toast(t("restoreUndone"), { ok: true });
+    } catch (error) {
+      fail(error);
+    }
+  }
+
+  async function startLook(n: number | null, info: SnapshotInfo): Promise<void> {
+    const owner = slug;
+    if (!owner || !api.lookBefore || opening || !design?.manifest || looking?.id === info.id) return;
+    // A comment being written would be lost behind the look.
+    if (guardDraft()) return;
+    opening = true;
+    renderSide();
+    try {
+      // What the person just moved or typed is written to the live pages before they are put away.
+      if (!looking) {
+        await flushMoves();
+        flushTweaks();
+      }
+      const before = await api.lookBefore(owner, info.id);
+      if (destroyed || slug !== owner) return;
+      const live = looking ? looking.live : design;
+      const differs = new Map<string, "differs" | "gone">();
+      for (const board of before.artboards) {
+        const now = live?.artboards.find((candidate) => candidate.id === board.id);
+        if (!now) differs.set(board.id, "gone");
+        else if (now.source !== board.source) differs.set(board.id, "differs");
+      }
+      const shown: DesignView = {
+        ...(live ?? design!),
+        manifest: before.manifest,
+        error: null,
+        artboards: before.artboards,
+        comments: [],
+        commentsError: null,
+        tweaksError: null,
+        tweakValues: before.tweakValues,
+        version: `snapshot:${info.id}`,
+      };
+      looking = {
+        slug: owner,
+        id: info.id,
+        round: n,
+        live: live ?? null,
+        liveTweaks: looking ? looking.liveTweaks : tweakValues,
+        latest: looking?.latest ?? null,
+        returnMode: looking ? looking.returnMode : mode,
+        differs,
+        // What the pages see of the values is the CSS made from them, the same as tweaks.css.
+        tweaksDiffer:
+          renderTweaksCss(before.manifest.tweaks ?? [], before.tweakValues) !== renderTweaksCss(live?.manifest?.tweaks ?? [], looking ? looking.liveTweaks : tweakValues),
+      };
+      restoreAsk = null;
+      design = shown;
+      tweakValues = before.tweakValues;
+      root.classList.add("dc-looking");
+      closePopover();
+      // Move and Comment write or point; the look takes neither.
+      if (mode === "move" || mode === "comment") setMode("hand");
+      for (const [name, node] of tools) if (name === "move" || name === "comment") node.disabled = true;
+      closePopup();
+      syncBoards(shown);
+      // The width handles would save a width into the design.
+      for (const board of boards.values()) board.handle.hidden = true;
+      markLooked();
+      sendTweaks();
+      sendTweakScan();
+      sendPins();
+      renderTweaks(true);
+      renderSide();
+      renderLookBar();
+      win?.setTimeout(() => lookBar.querySelector<HTMLElement>("[data-look-back]")?.focus(), 0);
+    } catch (error) {
+      fail(error);
+    } finally {
+      opening = false;
+      renderSide();
+    }
+  }
+
+  /** Marks the boards that differ from the pages now: a ring, and a tag in the label (see boardLabel), which reads at any zoom. */
+  function markLooked(): void {
+    for (const board of boards.values()) {
+      board.wrap.classList.toggle("dc-differs", !!looking?.differs.has(board.view.id));
+      board.labelZoom = NaN;
+    }
+    queueLabels();
+  }
+
+  /** The bar across the top while looking: what is shown, how many pages differ, and the two ways out. */
+  function renderLookBar(): void {
+    lookBar.replaceChildren();
+    lookBar.hidden = !looking;
+    if (!looking) return;
+    const { round, id, differs, tweaksDiffer } = looking;
+    const info = snapshots?.list.find((candidate) => candidate.id === id);
+    const heading = info ? keptWords(round, info).title : t("lookBefore", { n: String(round) });
+    lookBar.setAttribute("aria-label", heading);
+    lookBar.insertAdjacentHTML("beforeend", icon("history"));
+    if (restoreAsk === id && info) {
+      lookBar.classList.add("dc-asking");
+      lookBar.append(...restoreQuestion(round, info));
+      return;
+    }
+    lookBar.classList.remove("dc-asking");
+    const title = el("strong", "dc-look-title", heading);
+    const count = differs.size;
+    const pages = count ? t(count === 1 ? "lookDiffers_one" : "lookDiffers_other", { count: String(count) }) : null;
+    const what = pages ? (tweaksDiffer ? `${pages}, ${t("lookTweaksToo")}` : pages) : tweaksDiffer ? t("lookOnlyTweaks") : t("lookSame");
+    const note = el("span", "dc-look-note", `${what} · ${t("lookReadOnly")}`);
+    const back = button(t("lookBackToNow"), null, () => void endLook(true), "dc-btn dc-mini");
+    back.dataset.lookBack = "";
+    const restore = button(t("lookRestore"), null, () => info && askRestore(info), "dc-btn dc-mini dc-primary");
+    restore.disabled = !info || restoring;
+    lookBar.append(title, note, el("span", "dc-spacer"), back, restore);
+  }
+
+  /** Leaves the look. `show`: put the live pages back on the canvas (not needed when the design is being switched or reloaded). */
+  async function endLook(show: boolean): Promise<void> {
+    const was = looking;
+    if (!was) return;
+    looking = null;
+    restoreAsk = null;
+    root.classList.remove("dc-looking");
+    lookBar.hidden = true;
+    lookBar.replaceChildren();
+    for (const [name, node] of tools) if (name === "move" || name === "comment") node.disabled = false;
+    closePopup();
+    for (const board of boards.values()) {
+      board.wrap.classList.remove("dc-differs");
+      board.handle.hidden = mode === "preview";
+      board.labelZoom = NaN;
+    }
+    queueLabels();
+    if (mode === "hand" && was.returnMode !== "hand" && was.returnMode !== "preview") setMode(was.returnMode);
+    if (show && slug === was.slug) {
+      const next = was.latest ?? was.live;
+      design = next;
+      tweakValues = was.liveTweaks;
+      if (next?.manifest) syncBoards(next);
+      sendTweaks();
+      sendTweakScan();
+      sendPins();
+      renderTweaks(true);
+      renderSide();
+      const refocus = () => root.querySelector<HTMLElement>(`[data-snapshot="${was.id}"]`)?.focus();
+      refocus();
+      // The poll's view may have moved on while the look lasted; reading it draws the list again, so the focus is put back after.
+      await loadDesign();
+      if (!looking && slug === was.slug) refocus();
     }
   }
 
@@ -4746,8 +5422,11 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     if (!file) return;
     importing = true;
     try {
-      const { slug: imported, title, kept } = await api.importDesign(await fileToBase64(file));
-      toast(kept.length ? t("designImportedKept", { title, files: kept.join(", ") }) : t("designImported", { title }));
+      const { slug: imported, title, kept, droppedImages = 0 } = await api.importDesign(await fileToBase64(file));
+      const note = droppedImages ? t(droppedImages === 1 ? "importedImages_one" : "importedImages_other", { count: String(droppedImages) }) : "";
+      const said = kept.length ? t("designImportedKept", { title, files: kept.join(", ") }) : t("designImported", { title });
+      // The note is a sentence of its own: "Imported “X”" has no full stop of its own, the kept-files line has.
+      toast(note ? `${said}${said.endsWith(".") ? "" : "."} ${note}` : said);
       await loadList();
       hideEmpty();
       await selectDesign(imported);
@@ -5087,8 +5766,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       flushMoves();
       flushTweaks();
     }
+    // Switching design leaves the look at earlier pages; the new design is shown by what follows.
+    if (looking) void endLook(false);
     slug = next;
     options.onSlugChange(next);
+    snapshots = null;
+    restoreAsk = null;
     design = null;
     chosenAgent = null;
     chosenName = null;
@@ -5130,6 +5813,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     try {
       const next = await api.getDesign(wanted);
       if (destroyed || slug !== wanted) return;
+      // During the look at earlier pages the design read is kept for when it ends; what is shown stays.
+      if (looking) {
+        looking.latest = next;
+        if (!next.commentsError) comments = next.comments;
+        return;
+      }
       design = next;
       // A comments.json or tweaks.json that can't be read is not "no comments" or the defaults: what was last
       // read of this design stays (switching designs empties both), and the notice says why (C9).
@@ -5212,7 +5901,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         forceList = false;
         await loadList();
       }
-      if (slug && design && !popoverEditing() && ![...boards.values()].some((board) => board.editing)) {
+      if (slug && design && !looking && !popoverEditing() && ![...boards.values()].some((board) => board.editing)) {
         const version = await api.getDesignVersion(slug);
         if (!destroyed && version !== design.version) await loadDesign();
       }
@@ -5230,6 +5919,274 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
   /** Reloading under an open comment box would move it; wait until it closes. */
   function popoverEditing(): boolean {
     return popover?.state.kind === "new" || (popover?.state.kind === "existing" && popover.state.editing);
+  }
+
+  // ---- Checks -------------------------------------------------------------------------------
+  // The Checks tab asks every page to look at itself (contrast, missing descriptions, overflow) and lists what the pages
+  // report. A page that is not running is loaded for the check, a few at a time, by the same rule as the pages on screen.
+
+  /** The pages are asked only while the tab is open. */
+  function checksOpen(): boolean {
+    return sideOpen() && sideTab === "checks" && !!design?.manifest && !looking;
+  }
+
+  /** The page has no findings for its current version yet (a page that never loaded, or never answered, is given up on). */
+  function checksWanted(board: Board): boolean {
+    if (!checksOpen() || board.view.html === null || board.stalled || board.left) return false;
+    return board.checks?.version !== board.view.version;
+  }
+
+  const CHECK_ANSWER_MS = 10_000;
+
+  /** Asks each running page that has no up-to-date findings; the answers come back as `checks` messages. */
+  function pumpChecks(): void {
+    if (!checksOpen()) return;
+    for (const board of boards.values()) {
+      if (!board.ready || !board.pageLoaded || !board.frame || !checksWanted(board) || board.checkAsked === board.view.version) continue;
+      const version = board.view.version;
+      board.checkAsked = version;
+      post(board, { type: "checks-run" });
+      if (board.checkTimer) clearTimeout(board.checkTimer);
+      // A page that does not answer is not waited for, and not counted as fine either: it could not be checked.
+      board.checkTimer = setTimeout(() => {
+        board.checkTimer = null;
+        if (board.checkAsked !== version) return;
+        board.checkAsked = null;
+        board.checks = { version, findings: [], failed: true };
+        queueMounts();
+        renderChecks();
+      }, CHECK_ANSWER_MS);
+    }
+    queueMounts();
+  }
+
+  /** Nothing is known about this page's current version: it did not answer, its checks broke, or it is not running. */
+  function checkFailed(board: Board): boolean {
+    const current = board.checks?.version === board.view.version;
+    if (current) return !!board.checks!.failed;
+    return board.view.html === null || board.stalled || board.left;
+  }
+
+  /** Check again loads the page afresh, which also helps one that stopped answering. */
+  function checkAgain(board: Board): void {
+    board.checks = null;
+    board.checkAsked = null;
+    if (board.checkTimer) clearTimeout(board.checkTimer);
+    board.checkTimer = null;
+    void reloadBoard(board);
+    queueMounts();
+    renderChecks();
+  }
+
+  /** The comment that already says this about this element, if the person added it. */
+  function checkComment(board: Board, finding: CheckFinding): Comment | undefined {
+    const sentence = checkSentence(t, finding);
+    return comments.find((comment) => comment.anchor.artboardId === board.view.id && comment.anchor.path === finding.picked.path && comment.body === sentence);
+  }
+
+  interface CheckRow {
+    board: Board;
+    finding: CheckFinding;
+    sentence: string;
+    key: string;
+  }
+
+  function checkRows(): CheckRow[] {
+    const rows: CheckRow[] = [];
+    for (const artboard of design?.artboards ?? []) {
+      const board = boards.get(artboard.id);
+      if (!board?.checks) continue;
+      board.checks.findings.forEach((finding, index) => {
+        const sentence = checkSentence(t, finding);
+        rows.push({ board, finding, sentence, key: `${artboard.id}:${index}:${finding.picked.path}` });
+      });
+    }
+    return rows;
+  }
+
+  /** Comments being added, by row key, so a second press on the same finding adds nothing. */
+  const checksAdding = new Set<string>();
+  let checksConfirming = false;
+  let checksRendered = "";
+
+  async function addCheckComment(row: CheckRow): Promise<boolean> {
+    const owner = slug;
+    // A finding is about a page as it is now; the look at earlier pages adds nothing.
+    if (looking) return true;
+    if (!owner || checksAdding.has(row.key) || checkComment(row.board, row.finding)) return true;
+    checksAdding.add(row.key);
+    renderChecks();
+    try {
+      // The same call as a comment the person writes in Comment mode, so it gets a pin and goes out with the next Send.
+      const comment = await api.addComment(owner, row.sentence, { artboardId: row.board.view.id, ...row.finding.picked });
+      if (slug !== owner) return true;
+      comments = [...comments, comment];
+      refreshComments();
+      return true;
+    } catch (error) {
+      toast(t("checkAddFailed", { error: describeFailure(error) }), { error: true });
+      return false;
+    } finally {
+      checksAdding.delete(row.key);
+      renderChecks();
+    }
+  }
+
+  async function addAllChecks(): Promise<void> {
+    checksConfirming = false;
+    const owner = slug;
+    for (const row of checkRows()) {
+      // Another design opened meanwhile: the rest belong to the one that was open.
+      if (slug !== owner) break;
+      if (checkComment(row.board, row.finding)) continue;
+      // One that fails is said once and stops the rest: the same error would repeat for each.
+      if (!(await addCheckComment(row))) break;
+    }
+    renderChecks();
+  }
+
+  /** Glides to the artboard so the element is in view, then outlines it on the page. */
+  function showCheck(row: CheckRow): void {
+    const { board, finding } = row;
+    if (guardDraft()) return;
+    if (popover && !draftAtRisk()) closePopover();
+    const show = { path: finding.picked.path, ...(finding.picked.dcId ? { dcId: finding.picked.dcId } : {}) };
+    const outline = () => {
+      if (board.frame && board.ready) post(board, { type: "checks-show", ...show });
+      else board.showFinding = show;
+    };
+    if (!board.placed) return outline();
+    const { width, height } = visibleSize();
+    const rect = finding.picked.rect;
+    const target = { x: board.placed.x + rect.x, y: board.placed.y + rect.y, width: rect.width, height: rect.height };
+    const next = revealRect(view, target, width, height - DOCK_RESERVE, 48);
+    if (next.x === view.x && next.y === view.y) outline();
+    else glide(next, 240, outline, outline);
+  }
+
+  function renderChecks(): void {
+    const rows = checkRows();
+    const pages = [...boards.values()];
+    const open = checksOpen();
+    const failed = open ? pages.filter(checkFailed) : [];
+    const waiting = open ? pages.filter((board) => board.checks === null && !checkFailed(board)) : [];
+    const partial = pages.filter((board) => board.checks?.partial);
+    // The count is what is left to deal with: a finding added as a comment no longer counts, so it goes down as the person works.
+    const todo = new Set(rows.filter((row) => !checkComment(row.board, row.finding)));
+    checksCount.textContent = todo.size ? String(todo.size) : "";
+    checksTab.replaceChildren(t("checks"), checksCount);
+    if (!open && !rows.length) return;
+    if (!todo.size) checksConfirming = false;
+    const signature = JSON.stringify([
+      open,
+      waiting.length,
+      pages.length,
+      checksConfirming,
+      failed.map((board) => board.view.id),
+      partial.map((board) => board.view.id),
+      rows.map((row) => [row.key, row.sentence, checksAdding.has(row.key), !todo.has(row)]),
+    ]);
+    if (signature === checksRendered) return;
+    checksRendered = signature;
+    const focused = checksPane.contains(doc.activeElement) ? (doc.activeElement as HTMLElement) : null;
+    const focusKey = focused ? `${focused.dataset.checkKey ?? ""}|${focused.className}` : null;
+    const scrollTop = checksList.scrollTop;
+    // Where the pages are, in words; a page that has answered before is re-checked without a word.
+    const status: string[] = [];
+    if (waiting.length) status.push(t("checksRunning", { done: String(pages.length - waiting.length + 1), total: String(pages.length) }));
+    if (todo.size) status.push(t(todo.size === 1 ? "checksFound_one" : "checksFound_other", { count: String(todo.size) }));
+    else if (rows.length) status.push(t("checksAllAdded"));
+    // "Nothing found" only where every page was looked at in full.
+    else if (!waiting.length && !failed.length) status.push(t(!pages.length ? "checksNoPages" : partial.length ? "checksEmptyPartial" : "checksEmpty"));
+    if (failed.length) status.push(t(failed.length === 1 ? "checksFailed_one" : "checksFailed_other", { count: String(failed.length) }));
+    checksStatus.textContent = status.join(" · ");
+    checksBar.replaceChildren(checksStatus);
+    if (todo.size) {
+      const all = button(t("checkAddAll"), "comment", () => ((checksConfirming = true), renderChecks(), focusChecks("confirm")), "dc-btn dc-mini dc-ghost");
+      all.disabled = checksConfirming;
+      all.dataset.checkKey = "all";
+      checksBar.append(all);
+    }
+    checksAsk.replaceChildren();
+    checksAsk.hidden = !checksConfirming;
+    if (checksConfirming) {
+      const count = String(todo.size);
+      const one = todo.size === 1;
+      const asking = t(one ? "checkAddAllAsk_one" : "checkAddAllAsk_other", { count });
+      const sure = el("div", "dc-checks-sure");
+      sure.setAttribute("role", "group");
+      sure.setAttribute("aria-label", asking);
+      const yes = button(t(one ? "checkAddAllYes_one" : "checkAddAllYes_other", { count }), null, () => void addAllChecks(), "dc-btn dc-mini dc-primary");
+      yes.dataset.checkKey = "confirm";
+      const no = button(t("cancel"), null, () => ((checksConfirming = false), renderChecks(), focusChecks("all")), "dc-btn dc-mini dc-ghost");
+      no.dataset.checkKey = "cancel";
+      sure.append(el("span", "dc-checks-sure-text", asking), el("span", "dc-checks-sure-row"));
+      sure.lastElementChild!.append(yes, no);
+      checksAsk.append(sure);
+    }
+    checksList.replaceChildren();
+    for (const artboard of design?.artboards ?? []) {
+      const board = boards.get(artboard.id);
+      const mine = rows.filter((row) => row.board === board);
+      const unknown = !!board && failed.includes(board);
+      const cut = !!board?.checks?.partial;
+      if (!board || (!mine.length && !unknown && !cut)) continue;
+      const card = el("section", "dc-group dc-check-group");
+      const heading = el("div", "dc-side-section");
+      heading.append(artboard.title);
+      if (mine.length) heading.append(el("span", "dc-count-n", String(mine.length)));
+      card.append(heading);
+      if (unknown || cut) {
+        // Said, and never counted as fine: nobody looked at this page, or at all of it.
+        const note = el("div", "dc-item dc-check-item dc-check-unknown");
+        const again = button(t("checkAgain"), null, () => checkAgain(board), "dc-btn dc-mini");
+        again.dataset.checkKey = `again:${artboard.id}`;
+        again.setAttribute("aria-label", t("checkAgainLabel", { title: artboard.title }));
+        again.disabled = board.reloading;
+        const actions = el("div", "dc-check-actions");
+        actions.append(again);
+        note.append(el("span", "dc-check-unknown-text", t(unknown ? "checkFailedNote" : "checkPartialNote")), actions);
+        card.append(note);
+      }
+      for (const row of mine) card.append(checkItem(row, !todo.has(row)));
+      checksList.append(card);
+    }
+    checksList.scrollTop = scrollTop;
+    if (focusKey) {
+      const [key, className] = focusKey.split("|");
+      const same = [...checksPane.querySelectorAll<HTMLElement>("[data-check-key]")].find((node) => node.dataset.checkKey === key && node.className === className);
+      same?.focus({ preventScroll: true });
+    }
+  }
+
+  function focusChecks(key: string): void {
+    checksPane.querySelector<HTMLElement>(`[data-check-key="${key}"]`)?.focus({ preventScroll: true });
+  }
+
+  function checkItem(row: CheckRow, added: boolean): HTMLElement {
+    const item = el("div", "dc-item dc-check-item");
+    // The sentence is the control that shows the element; the page's words in it are put in as text.
+    const hit = el("button", "dc-item-hit");
+    hit.type = "button";
+    hit.dataset.checkKey = row.key;
+    hit.setAttribute("aria-label", t("checkShow", { sentence: row.sentence }));
+    hit.append(el("span", "dc-item-text", row.sentence));
+    hit.addEventListener("click", () => showCheck(row));
+    const actions = el("div", "dc-check-actions");
+    if (added) {
+      const done = el("span", "dc-check-added");
+      done.insertAdjacentHTML("beforeend", icon("check"));
+      done.append(t("checkAdded"));
+      actions.append(done);
+    } else {
+      const add = button(t("checkAdd"), null, () => void addCheckComment(row), "dc-btn dc-mini");
+      add.dataset.checkKey = `add:${row.key}`;
+      add.setAttribute("aria-label", t("checkAddLabel", { sentence: row.sentence }));
+      add.disabled = checksAdding.has(row.key);
+      actions.append(add);
+    }
+    item.append(hit, actions);
+    return item;
   }
 
   // ---- Events ------------------------------------------------------------------------------
@@ -5252,6 +6209,7 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     switch (message.type) {
       case "loaded":
         board.pageLoaded = true;
+        pumpChecks();
         break;
       case "ready":
         // A page reports ready once. A second one is the page loading itself again, which the canvas did not ask for.
@@ -5275,6 +6233,22 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
         if (tweakShown) post(board, { type: "tweak-show", name: tweakShown });
         sendPins();
         resize(board, message.height);
+        if (board.showFinding) post(board, { type: "checks-show", ...board.showFinding });
+        board.showFinding = null;
+        break;
+      case "checks":
+        // Only an answer to a question the canvas asked counts.
+        if (board.checkAsked === null) break;
+        board.checks = message.failed
+          ? { version: board.checkAsked, findings: [], failed: true }
+          : { version: board.checkAsked, findings: message.findings, ...(message.partial ? { partial: true } : {}) };
+        board.checkAsked = null;
+        if (board.checkTimer) clearTimeout(board.checkTimer);
+        board.checkTimer = null;
+        // A page that changed while it was being checked is asked again; one that is done may go off screen.
+        pumpChecks();
+        queueMounts();
+        renderChecks();
         break;
       case "size":
         resize(board, message.height);
@@ -5289,11 +6263,12 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
             current.crumbs = message.crumbs ?? [];
             renderPopover();
           } else {
-            openPopover({ kind: "new", boardId: board.view.id, picked: message.picked, viewport: message.viewport, crumbs: message.crumbs ?? [], draft: popover?.state.kind === "new" ? popover.state.draft : "" });
+            openPopover({ kind: "new", boardId: board.view.id, picked: message.picked, viewport: message.viewport, crumbs: message.crumbs ?? [], draft: popover?.state.kind === "new" ? popover.state.draft : "", pics: popover?.state.kind === "new" ? popover.state.pics : { files: [], removed: [] } });
           }
         }
         break;
       case "pin":
+        if (looking) break;
         if (!(popover?.state.kind === "existing" && popover.state.id === message.id) && guardDraft()) break;
         openPopover({ kind: "existing", id: message.id, boardId: board.view.id, viewport: message.viewport, editing: false });
         break;
@@ -5771,6 +6746,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     },
     destroy() {
       destroyed = true;
+      api.onNoSnapshot = undefined;
+      closeLightbox();
       if (focusTimer) clearTimeout(focusTimer);
       focusTimer = null;
       flushMoves();
