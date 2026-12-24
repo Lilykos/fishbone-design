@@ -174,6 +174,8 @@ export async function inlineHtml(
     allow?: (file: string) => boolean;
     /** Files whose contents are given: a reference that resolves to one of these paths (not followed through links) reads these bytes, as a snapshot's page uses its own tweaks.css. */
     overrides?: ReadonlyMap<string, Buffer>;
+    /** Like `overrides`, for files too many to hold at once: `has` says whether a path (as the page names it) is one of them, and `read` is asked for the bytes only when the page's rendering needs them. */
+    provide?: { has(file: string): boolean; read(file: string): Promise<Buffer | null> };
   } = {},
 ): Promise<InlineResult> {
   /**
@@ -196,8 +198,10 @@ export async function inlineHtml(
     if (!collect && ++references > MAX_INLINED_FILES) throw new PageBudgetError("page_too_many_files", `${name} refers to files more than ${MAX_INLINED_FILES} times`);
     const relative = fileNameOf(stripQuery(reference));
     let file: string;
-    const given = options.overrides?.get(path.resolve(fromDir, relative));
-    if (given) file = path.resolve(fromDir, relative);
+    const asNamed = path.resolve(fromDir, relative);
+    const given = options.overrides?.get(asNamed);
+    const provided = !given && options.provide?.has(asNamed) === true;
+    if (given || provided) file = asNamed;
     else {
       try {
         file = await resolveInside(allowedRoot, fromDir, relative);
@@ -215,6 +219,7 @@ export async function inlineHtml(
     if (!read) {
       read = (async () => {
         if (given) return given;
+        if (provided) return options.provide!.read(file).then((bytes) => (bytes && bytes.length <= MAX_ASSET_BYTES ? bytes : null), () => null);
         try {
           const info = await stat(file);
           if (!info.isFile() || info.size > MAX_ASSET_BYTES) return null;

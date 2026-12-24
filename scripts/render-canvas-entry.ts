@@ -70,8 +70,10 @@ function sketch(seed: number, width = 320, height = 200): HTMLCanvasElement {
 const revising = scene.includes("revising");
 // "snaprounds": History offers See before and Restore on round 1; "seebefore" opens the read-only look at the pages before it
 // (the pricing page was different then and the mobile page is gone), "restoreask" asks the Restore question in the round and
-// "lookrestoreask" asks it in the look's bar.
+// "lookrestoreask" asks it in the look's bar. "skipped" (with them) makes the snapshot say a video was too large to keep, and the
+// Tablet page differs only through a stylesheet it uses (T18).
 const snaps = /snaprounds|seebefore|restoreask|restoredrow/.test(scene);
+const skippedFile = scene.includes("skipped");
 const oldPricing = pricing.replace("Choose your ritual", "Pick a plan");
 const beforeView = {
   id: "20260101-120000-000", at: at(34), label: "Before 1 comment",
@@ -101,7 +103,7 @@ const fake = makeFake({
       : [{ n: 1, sentAt: at(34), request: snaps ? "r1.md" : null, comments: [sent] }],
   },
   // "restoredrow": a restore was made since, so the pages it replaced have their own History row.
-  ...(snaps ? { snapshots: [...(scene.includes("restoredrow") ? [{ id: "20260101-123000-000", at: at(4), kind: "restore", label: "Before restoring", requests: [], pages: 4 }] : []), { id: "20260101-120000-000", at: at(34), kind: "comments", label: "Before 1 comment", requests: ["r1.md"], pages: 4 }], before: beforeView } : {}),
+  ...(snaps ? { snapshots: [...(scene.includes("restoredrow") ? [{ id: "20260101-123000-000", at: at(4), kind: "restore", label: "Before restoring", requests: [], pages: 4 }] : []), { id: "20260101-120000-000", at: at(34), kind: "comments", label: "Before 1 comment", requests: ["r1.md"], pages: 4, ...(skippedFile ? { skipped: ["media/hero-loop.mp4"] } : {}) }], before: skippedFile ? { ...beforeView, filesDiffer: ["tablet"] } : beforeView } : {}),
   openedState: { unsent: 0, resolved: 0, changedArtboards: scene.includes("changed") ? ["home", "mobile"] : [], isNew: false },
 });
 

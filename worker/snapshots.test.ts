@@ -1,6 +1,6 @@
 // Snapshots (T13): the pages kept before each request, and put back on request.
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { makeRoot, workspaces } from '../tests/helpers.ts'
@@ -61,7 +61,7 @@ test('the snapshot holds design.json, every page and the tweak files, and a labe
   const outcome = await snapshotBefore(root, 'minimal', 'comments', body, T0)
   assert.equal(outcome.status, 'kept')
   const id = snapshotsOf(root)[0]!
-  assert.deepEqual(readdirSync(design(root, '.snapshots', id)).sort(), ['a.html', 'design.json', 'meta.json', 'tweaks.css', 'tweaks.json'])
+  assert.deepEqual(readdirSync(design(root, '.snapshots', id)).sort(), ['a.html', 'design.json', 'files', 'meta.json', 'tweaks.css', 'tweaks.json'])
   const [info] = await listSnapshots(root, 'minimal')
   assert.equal(info!.kind, 'comments')
   assert.equal(info!.pages, 1)
@@ -368,4 +368,295 @@ test('the HTML export reads nothing from .snapshots, even for a page that links 
   assert.ok(html.includes('Now'))
   assert.ok(!html.includes('SNAPSHOT_SECRET'))
   assert.ok(!html.includes('Kept then'))
+})
+
+// ---- The files the pages use (T18) ----
+
+const page2 = (...hrefs: string[]) => `<!doctype html><html><head>${hrefs.map((h) => `<link rel="stylesheet" href="${h}">`).join('')}</head><body><h1 data-dc-id="t">Hi</h1></body></html>`
+const specOf = (...files: string[]) => JSON.stringify({ version: 1, title: 'T', kind: 'other', artboards: files.map((file, n) => ({ id: `p${n}`, title: `P${n}`, file, width: 390 })) })
+const heldIn = (root: string, id: string, ...more: string[]) => design(root, '.snapshots', id, 'files', ...more)
+const idOf = (outcome: { status: string; id?: string }) => (outcome as { id: string }).id
+
+/** A design with two pages that share panel.css (which imports base/tokens.css), a script, an image in a subfolder and a file outside the design. */
+function richDesign(root: string) {
+  mkdirSync(design(root, 'css/deep'), { recursive: true })
+  mkdirSync(design(root, 'img'), { recursive: true })
+  mkdirSync(path.join(root, 'fishbone-design/systems'), { recursive: true })
+  writeFileSync(path.join(root, 'fishbone-design/systems/brand.css'), 'body{color:#111}')
+  writeFileSync(design(root, 'design.json'), specOf('a.html', 'b.html'))
+  writeFileSync(design(root, 'a.html'), `<link rel="stylesheet" href="panel.css"><link rel="stylesheet" href="../systems/brand.css"><script src="css/deep/app.js"></script><img src="img/logo.png"><p data-dc-id="t">A</p>`)
+  writeFileSync(design(root, 'b.html'), page2('panel.css') + '<img src="img/logo.png">')
+  writeFileSync(design(root, 'panel.css'), '@import "css/tokens.css"; h1{color:var(--c)}')
+  writeFileSync(design(root, 'css/tokens.css'), ':root{--c:red}')
+  writeFileSync(design(root, 'css/deep/app.js'), 'console.log(1)')
+  writeFileSync(design(root, 'img/logo.png'), Buffer.from([1, 2, 3, 4]))
+  writeFileSync(design(root, 'unused.css'), 'x{}')
+  mkdirSync(design(root, '.hidden'), { recursive: true })
+}
+
+test('a snapshot keeps the stylesheets, imports, scripts and images the pages use, at their paths, and not what is outside the design or unused (T18)', async () => {
+  const root = makeRoot([])
+  richDesign(root)
+  const out = await takeSnapshot(root, 'minimal', 'comments', 'Before 1 comment', T0)
+  assert.equal(out.status, 'kept')
+  const id = idOf(out)
+  const kept: string[] = []
+  const walk = (dir: string, prefix = '') => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) e.isDirectory() ? walk(path.join(dir, e.name), `${prefix}${e.name}/`) : kept.push(prefix + e.name)
+  }
+  walk(heldIn(root, id))
+  assert.deepEqual(kept.sort(), ['css/deep/app.js', 'css/tokens.css', 'img/logo.png', 'panel.css'])
+  assert.equal(readFileSync(heldIn(root, id, 'css/tokens.css'), 'utf8'), ':root{--c:red}')
+  const [info] = await listSnapshots(root, 'minimal')
+  assert.equal(info!.pages, 2)
+  assert.equal(info!.skipped, undefined)
+})
+
+test('a file whose bytes equal the previous snapshot is a hard link to it, and the size count does not count it twice (T18)', async () => {
+  const root = makeRoot([])
+  richDesign(root)
+  writeFileSync(design(root, 'img/logo.png'), Buffer.alloc(6 * 1024 * 1024, 7))
+  const ids: string[] = []
+  // 12 snapshots of a 6 MB image would be 72 MB if each held a copy; only the page text changes between them.
+  for (let n = 0; n < 12; n++) {
+    writeFileSync(design(root, 'b.html'), page2('panel.css') + `<img src="img/logo.png"><p>${n}</p>`)
+    const out = await takeSnapshot(root, 'minimal', 'fix', `Before ${n}`, T0 + n * 1000)
+    assert.equal(out.status, 'kept')
+    ids.push(idOf(out))
+  }
+  assert.equal((await listSnapshots(root, 'minimal')).length, 12, 'none went for size')
+  const first = lstatSync(heldIn(root, ids[0]!, 'img/logo.png'))
+  assert.equal(lstatSync(heldIn(root, ids[11]!, 'img/logo.png')).ino, first.ino)
+  assert.equal(first.nlink, 12)
+  // Changing the image breaks the sharing for that snapshot and later ones only.
+  writeFileSync(design(root, 'img/logo.png'), Buffer.alloc(6 * 1024 * 1024, 9))
+  const next = idOf(await takeSnapshot(root, 'minimal', 'fix', 'Before images', T0 + 99_000))
+  assert.notEqual(lstatSync(heldIn(root, next, 'img/logo.png')).ino, first.ino)
+  assert.equal(readFileSync(heldIn(root, ids[0]!, 'img/logo.png'))[0], 7)
+})
+
+test('the oldest snapshot goes when distinct files pass 50 MB, and a shared file goes only with the last snapshot holding it (T18)', async () => {
+  const root = makeRoot([])
+  richDesign(root)
+  const img = (byte: number) => writeFileSync(design(root, 'img/logo.png'), Buffer.alloc(9 * 1024 * 1024, byte))
+  const ids: string[] = []
+  for (let n = 0; n < 7; n++) {
+    img(n + 1)
+    ids.push(idOf(await takeSnapshot(root, 'minimal', 'fix', `Before ${n}`, T0 + n * 1000)))
+  }
+  // 7 x 9 MB of different bytes is 63 MB: the two oldest went.
+  const left = (await listSnapshots(root, 'minimal')).map((one) => one.label)
+  assert.deepEqual(left, ['Before 6', 'Before 5', 'Before 4', 'Before 3', 'Before 2'])
+})
+
+test('a file too large to keep is left out, named in meta.json and the listing, and a restore leaves it as it is (T18)', async () => {
+  const root = makeRoot([])
+  richDesign(root)
+  writeFileSync(design(root, 'a.html'), `<link rel="stylesheet" href="panel.css"><video src="media/hero.mp4"></video><p data-dc-id="t">A</p>`)
+  mkdirSync(design(root, 'media'))
+  writeFileSync(design(root, 'media/hero.mp4'), Buffer.alloc(10 * 1024 * 1024 + 1, 1))
+  const id = idOf(await takeSnapshot(root, 'minimal', 'comments', 'Before 1 comment', T0))
+  assert.deepEqual(JSON.parse(readFileSync(design(root, '.snapshots', id, 'meta.json'), 'utf8')).skipped, ['media/hero.mp4'])
+  assert.equal(existsSync(heldIn(root, id, 'media/hero.mp4')), false)
+  assert.deepEqual((await listSnapshots(root, 'minimal'))[0]!.skipped, ['media/hero.mp4'])
+  writeFileSync(design(root, 'media/hero.mp4'), 'newer')
+  writeFileSync(design(root, 'panel.css'), 'h1{color:blue}')
+  await restoreSnapshot(root, 'minimal', id, T0 + 60_000)
+  assert.equal(readFileSync(design(root, 'media/hero.mp4'), 'utf8'), 'newer')
+  assert.equal(readFileSync(design(root, 'panel.css'), 'utf8'), '@import "css/tokens.css"; h1{color:var(--c)}')
+  // The same files and the same left-out file: nothing new is kept.
+  assert.equal((await takeSnapshot(root, 'minimal', 'fix', 'x', T0 + 120_000)).status, 'kept', 'the restore left a different hero.mp4, so this is new')
+})
+
+test('"nothing is copied when the files equal the newest" also looks at the files the pages use (T18)', async () => {
+  const root = makeRoot([])
+  richDesign(root)
+  const first = await takeSnapshot(root, 'minimal', 'fix', 'a', T0)
+  assert.equal((await takeSnapshot(root, 'minimal', 'fix', 'b', T0 + 1000)).status, 'unchanged')
+  writeFileSync(design(root, 'css/tokens.css'), ':root{--c:blue}')
+  const second = await takeSnapshot(root, 'minimal', 'fix', 'c', T0 + 2000)
+  assert.equal(second.status, 'kept', 'only an imported stylesheet changed')
+  assert.notEqual(idOf(second), idOf(first))
+  assert.equal(readFileSync(heldIn(root, idOf(second), 'css/tokens.css'), 'utf8'), ':root{--c:blue}')
+  // A file the pages stopped using does not make a difference either way.
+  writeFileSync(design(root, 'unused.css'), 'y{}')
+  assert.equal((await takeSnapshot(root, 'minimal', 'fix', 'd', T0 + 3000)).status, 'unchanged')
+})
+
+test('a page that changed only through its stylesheet shows the snapshot\'s stylesheet and is reported as different, its text unchanged (T18)', async () => {
+  const root = makeRoot([])
+  richDesign(root)
+  const id = idOf(await takeSnapshot(root, 'minimal', 'comments', 'Before 1 comment', T0))
+  const unchanged = await snapshotView(root, 'minimal', id)
+  assert.equal(unchanged.filesDiffer, undefined)
+  writeFileSync(design(root, 'css/tokens.css'), ':root{--c:blue}')
+  writeFileSync(design(root, 'unused.css'), 'z{}')
+  const view = await snapshotView(root, 'minimal', id)
+  const live = await viewArtboard(root, 'minimal', 'p0')
+  assert.equal(view.artboards[0]!.source, live.source, 'source stays the page\'s own text')
+  assert.deepEqual(view.filesDiffer, ['p0', 'p1'])
+  assert.equal(view.artboards[0]!.version, unchanged.artboards[0]!.version, 'the snapshot\'s own page and files did not change')
+  const shown = await snapshotPage(root, 'minimal', id, 'p0')
+  assert.match(shown.html!, /--c:red/)
+  assert.ok(!/--c:blue/.test(shown.html!))
+  assert.equal(shown.version, view.artboards[0]!.version)
+  // The shared file outside the design is the live one.
+  writeFileSync(path.join(root, 'fishbone-design/systems/brand.css'), 'body{color:#abc}')
+  assert.match((await snapshotPage(root, 'minimal', id, 'p0')).html!, /#abc/)
+  // Page a uses the image and script; a changed script marks only the page that uses it.
+  writeFileSync(design(root, 'css/tokens.css'), ':root{--c:red}')
+  writeFileSync(design(root, 'css/deep/app.js'), 'console.log(2)')
+  assert.deepEqual((await snapshotView(root, 'minimal', id)).filesDiffer, ['p0'])
+  // A snapshot that kept another stylesheet is another version of the page, so the canvas draws it again.
+  writeFileSync(design(root, 'css/tokens.css'), ':root{--c:blue}')
+  const other = idOf(await takeSnapshot(root, 'minimal', 'fix', 'Later', T0 + 5000))
+  assert.notEqual((await snapshotView(root, 'minimal', other)).artboards[0]!.version, unchanged.artboards[0]!.version)
+})
+
+test('a snapshot page reads only the kept files it uses, not every one (T18)', async () => {
+  const root = makeRoot([])
+  richDesign(root)
+  const id = idOf(await takeSnapshot(root, 'minimal', 'comments', 'Before 1 comment', T0))
+  // A kept file no page uses (made up in the folder) that cannot be read: if the page read everything it would fail.
+  writeFileSync(heldIn(root, id, 'extra.css'), 'x{}')
+  const { chmodSync } = await import('node:fs')
+  chmodSync(heldIn(root, id, 'extra.css'), 0)
+  const shown = await snapshotPage(root, 'minimal', id, 'p1')
+  assert.equal(shown.error, null)
+  assert.match(shown.html!, /--c:red/)
+  chmodSync(heldIn(root, id, 'extra.css'), 0o644)
+})
+
+test('restore puts the stylesheets and other kept files back with the pages, and "Before restoring" keeps the current ones first (T18)', async () => {
+  const root = makeRoot([])
+  richDesign(root)
+  const id = idOf(await takeSnapshot(root, 'minimal', 'comments', 'Before 1 comment', T0))
+  writeFileSync(design(root, 'panel.css'), 'h1{color:green}')
+  writeFileSync(design(root, 'css/tokens.css'), ':root{--c:blue}')
+  writeFileSync(design(root, 'b.html'), page2('panel.css') + '<p>changed</p>')
+  rmSync(design(root, 'img'), { recursive: true })
+  writeFileSync(design(root, 'later.css'), 'later{}')
+  const result = await restoreSnapshot(root, 'minimal', id, T0 + 60_000)
+  assert.equal(readFileSync(design(root, 'panel.css'), 'utf8'), '@import "css/tokens.css"; h1{color:var(--c)}')
+  assert.equal(readFileSync(design(root, 'css/tokens.css'), 'utf8'), ':root{--c:red}')
+  assert.deepEqual([...readFileSync(design(root, 'img/logo.png'))], [1, 2, 3, 4])
+  assert.equal(readFileSync(design(root, 'later.css'), 'utf8'), 'later{}', 'a file that is not in the snapshot is left alone')
+  assert.equal(readFileSync(heldIn(root, result.before, 'panel.css'), 'utf8'), 'h1{color:green}')
+  // And going back is the same.
+  await restoreSnapshot(root, 'minimal', result.before, T0 + 120_000)
+  assert.equal(readFileSync(design(root, 'panel.css'), 'utf8'), 'h1{color:green}')
+  // The "before" snapshot had no img/, and a file that is not in a snapshot is left alone.
+  assert.ok(existsSync(design(root, 'img/logo.png')))
+})
+
+test('a restore that stops partway puts the kept files, the folders it made and the pages back (T18)', async () => {
+  const root = makeRoot([])
+  richDesign(root)
+  const id = idOf(await takeSnapshot(root, 'minimal', 'comments', 'Before 1 comment', T0))
+  writeFileSync(design(root, 'panel.css'), 'h1{color:green}')
+  writeFileSync(design(root, 'a.html'), page2('panel.css') + '<p>changed</p>')
+  rmSync(design(root, 'img'), { recursive: true })
+  const names = ['panel.css', 'a.html', 'design.json']
+  const was = () => names.map((name) => readFileSync(design(root, name), 'utf8'))
+  const before = was()
+  for (const failAt of [1, 3, 5]) {
+    let n = 0
+    await assert.rejects(
+      restoreSnapshot(root, 'minimal', id, T0 + 60_000 + failAt, () => {
+        if (++n === failAt) throw new Error('disk gone')
+      }),
+      /They are as they were/,
+    )
+    assert.deepEqual(was(), before, `failing at file ${failAt}`)
+    assert.equal(existsSync(design(root, 'img')), false)
+    assert.equal(readFileSync(design(root, 'css/tokens.css'), 'utf8'), ':root{--c:red}')
+  }
+  assert.deepEqual(readdirSync(design(root, '.snapshots')).filter((name) => name.startsWith('.restore-')), [])
+})
+
+test('a link or a made-up name in a snapshot\'s files cannot make a restore write or read elsewhere (T18)', async () => {
+  const root = makeRoot([])
+  richDesign(root)
+  const outside = mkdtempSync(path.join(tmpdir(), 'dc-outside-'))
+  writeFileSync(path.join(outside, 'secret.css'), 'SECRET')
+  const id = idOf(await takeSnapshot(root, 'minimal', 'comments', 'Before 1 comment', T0))
+  writeFileSync(design(root, 'panel.css'), 'h1{color:green}')
+
+  // A kept file that is a link out.
+  rmSync(heldIn(root, id, 'css/tokens.css'))
+  symlinkSync(path.join(outside, 'secret.css'), heldIn(root, id, 'css/tokens.css'))
+  await assert.rejects(restoreSnapshot(root, 'minimal', id, T0 + 1000), /not a plain file/)
+  assert.equal(readFileSync(design(root, 'panel.css'), 'utf8'), 'h1{color:green}')
+  // A folder in the kept files that is a link out.
+  rmSync(heldIn(root, id, 'css/tokens.css'))
+  writeFileSync(heldIn(root, id, 'css/tokens.css'), ':root{--c:red}')
+  rmSync(heldIn(root, id, 'img'), { recursive: true })
+  symlinkSync(outside, heldIn(root, id, 'img'))
+  await assert.rejects(restoreSnapshot(root, 'minimal', id, T0 + 2000), /not a plain file/)
+  assert.deepEqual(readdirSync(outside), ['secret.css'])
+  // The page never reads through them either.
+  assert.ok(!/SECRET/.test((await snapshotPage(root, 'minimal', id, 'p0')).html ?? ''))
+  // A kept file that has the name of a page, and one with a dot-folder in its path, are not files a design keeps.
+  rmSync(heldIn(root, id, 'img'))
+  mkdirSync(heldIn(root, id, 'img'))
+  writeFileSync(heldIn(root, id, 'a.html'), 'x')
+  await assert.rejects(restoreSnapshot(root, 'minimal', id, T0 + 3000), /not a file a design keeps/)
+  rmSync(heldIn(root, id, 'a.html'))
+  mkdirSync(heldIn(root, id, '.git'))
+  writeFileSync(heldIn(root, id, '.git/config'), 'x')
+  await assert.rejects(restoreSnapshot(root, 'minimal', id, T0 + 4000), /not a file a design keeps/)
+  assert.equal(readFileSync(design(root, 'panel.css'), 'utf8'), 'h1{color:green}')
+})
+
+test('a link in the design where a kept file goes is not written through (T18)', async () => {
+  const root = makeRoot([])
+  richDesign(root)
+  const outside = mkdtempSync(path.join(tmpdir(), 'dc-outside-'))
+  const id = idOf(await takeSnapshot(root, 'minimal', 'comments', 'Before 1 comment', T0))
+  // img/ is a link out now; the restore must not put logo.png into it.
+  rmSync(design(root, 'img'), { recursive: true })
+  symlinkSync(outside, design(root, 'img'))
+  await assert.rejects(restoreSnapshot(root, 'minimal', id, T0 + 1000), /not a folder in the design now/)
+  assert.deepEqual(readdirSync(outside), [])
+  // The file itself being a link out is replaced as a link, never written through.
+  rmSync(design(root, 'img'))
+  mkdirSync(design(root, 'img'))
+  writeFileSync(path.join(outside, 'logo.png'), 'KEEP')
+  symlinkSync(path.join(outside, 'logo.png'), design(root, 'img/logo.png'))
+  await restoreSnapshot(root, 'minimal', id, T0 + 2000)
+  assert.equal(readFileSync(path.join(outside, 'logo.png'), 'utf8'), 'KEEP')
+  assert.ok(lstatSync(design(root, 'img/logo.png')).isFile())
+})
+
+test('a snapshot written before kept files existed still lists, shows and restores (T18)', async () => {
+  const root = makeRoot(['minimal'])
+  writeFileSync(design(root, 'a.html'), '<link rel="stylesheet" href="style.css"><h1 data-dc-id="t">Before</h1>')
+  const id = idOf(await takeSnapshot(root, 'minimal', 'comments', 'Before 1 comment', T0))
+  rmSync(design(root, '.snapshots', id, 'files'), { recursive: true, force: true })
+  const meta = JSON.parse(readFileSync(design(root, '.snapshots', id, 'meta.json'), 'utf8'))
+  assert.equal(meta.skipped, undefined)
+  writeFileSync(design(root, 'a.html'), '<h1 data-dc-id="t">After</h1>')
+  writeFileSync(design(root, 'style.css'), 'h1{color:pink}')
+  assert.equal((await listSnapshots(root, 'minimal'))[0]!.pages, 1)
+  const view = await snapshotView(root, 'minimal', id)
+  assert.equal(view.filesDiffer, undefined)
+  assert.match(view.artboards[0]!.version, /^[0-9a-f]{16}$/)
+  // Its page reads the stylesheet as it is now, as it did.
+  assert.match((await snapshotPage(root, 'minimal', id, 'a')).html ?? '', /h1\{color:pink\}/)
+  await restoreSnapshot(root, 'minimal', id, T0 + 1000)
+  assert.equal(readFileSync(design(root, 'a.html'), 'utf8'), '<link rel="stylesheet" href="style.css"><h1 data-dc-id="t">Before</h1>')
+  assert.equal(readFileSync(design(root, 'style.css'), 'utf8'), 'h1{color:pink}')
+})
+
+test('the answers through the worker carry the left-out files and the pages that differ through a file (T18)', async () => {
+  const root = makeRoot([])
+  richDesign(root)
+  const id = idOf(await takeSnapshot(root, 'minimal', 'comments', 'Before 1 comment', T0))
+  writeFileSync(design(root, 'css/tokens.css'), ':root{--c:blue}')
+  const { worker } = await boot(root)
+  const design2 = await worker.request('dc.snapshot.design', { ws: 'w1', slug: 'minimal', snapshot: id })
+  assert.deepEqual(design2.filesDiffer, ['p0', 'p1'])
+  await worker.request('dc.snapshot.restore', { ws: 'w1', slug: 'minimal', snapshot: id })
+  assert.equal(readFileSync(design(root, 'css/tokens.css'), 'utf8'), ':root{--c:red}')
+  await worker.deactivate()
 })
