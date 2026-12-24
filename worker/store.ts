@@ -1650,6 +1650,8 @@ export function undoKeep(root: string, slug: string, undoId: string): Promise<{ 
       if (!within(folder, from) || path.dirname(from) !== folder) throw new PathError(`${artboard.file} is not a page of this keep`);
       const to = await inDesign(root, slug, artboard.file);
       if (!(await exists(from))) continue;
+      // Anything in the trash may have been put there by hand or by an agent: a link that leads out of the canvas folder is not moved in.
+      await inDesign(root, slug, path.join(TRASH_DIR, undoId, artboard.file));
       if (await exists(to)) throw new Error(`${artboard.file} exists in the design again, so it was not overwritten.`);
       moves.push({ from, to });
     }
@@ -1658,6 +1660,7 @@ export function undoKeep(root: string, slug: string, undoId: string): Promise<{ 
     for (const name of pictures) {
       const from = path.join(folder, COMMENTS_DIR, name);
       if (!(await exists(from))) continue;
+      await inDesign(root, slug, path.join(TRASH_DIR, undoId, COMMENTS_DIR, name));
       const to = await inDesign(root, slug, path.join(COMMENTS_DIR, name));
       if (await exists(to)) throw new Error(`The picture ${name} exists in the design again, so it was not overwritten.`);
       moves.push({ from, to });

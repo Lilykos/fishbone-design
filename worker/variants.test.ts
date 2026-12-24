@@ -253,3 +253,18 @@ test('a variants request is written to .requests/<time>-variants.md and the agen
   assert.equal(JSON.parse(readFileSync(path.join(dir(root), '.snapshots', kept[0]!, 'meta.json'), 'utf8')).label, 'Before variants')
   await worker.deactivate()
 })
+
+test('review: a page or picture in the trash that links out of the canvas folder is not moved back by Undo', async () => {
+  const root = await setup()
+  const { undoId } = await keepArtboard(root, SLUG, 'ledger-mac', WHEN)
+  const outside = mkdtempSync(path.join(tmpdir(), 'dc-outside-'))
+  writeFileSync(path.join(outside, 'secret.html'), 'secret')
+  const trash = path.join(dir(root), '.trash', undoId)
+  const { rmSync } = await import('node:fs')
+  rmSync(path.join(trash, 'studio-mac.html'))
+  symlinkSync(path.join(outside, 'secret.html'), path.join(trash, 'studio-mac.html'))
+  await assert.rejects(undoKeep(root, SLUG, undoId), /links outside|outside/)
+  assert.equal(existsSync(path.join(dir(root), 'studio-mac.html')), false)
+  assert.equal(readFileSync(path.join(outside, 'secret.html'), 'utf8'), 'secret')
+  assert.equal((await readManifest(root, SLUG)).manifest!.artboards.length, 4)
+})
