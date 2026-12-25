@@ -146,6 +146,11 @@ export interface SnapshotView {
   manifest: Manifest;
   artboards: ArtboardView[];
   tweakValues: TweakValues;
+  /**
+   * Artboards whose own text may equal the page now but which use a kept file (a stylesheet, a script, an image) that differs
+   * from now; `source` keeps meaning the page's text alone. Absent in a snapshot of pages only.
+   */
+  filesDiffer?: string[];
 }
 
 declare module "orca" {

@@ -16,6 +16,8 @@ export const snapshotMetaSchema = z.object({
   label: z.string().max(200).optional(),
   /** The request files (in <slug>/.requests/) it is the "before" of: more than one when nothing changed in between. */
   requests: z.array(z.string().max(120)).max(50).optional(),
+  /** Files the pages use that were too large to keep (T18); restoring leaves them as they are now. Paths inside the design folder. */
+  skipped: z.array(z.string().max(300)).max(50).optional(),
 });
 export type SnapshotMeta = z.infer<typeof snapshotMetaSchema>;
 
@@ -29,6 +31,10 @@ export interface SnapshotInfo {
   requests: string[];
   /** How many pages it holds. */
   pages: number;
+  /** Files its pages use that were too large to keep, so a restore does not bring them back; absent when none. */
+  skipped?: string[];
+  /** The ids of the artboards its design.json lists, so a Restore can say which artboards added since leave the canvas; absent from an older worker. */
+  artboards?: string[];
 }
 
 /** What the person is told when a request went out without a snapshot of the pages as they were. */

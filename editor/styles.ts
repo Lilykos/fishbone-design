@@ -502,7 +502,8 @@ html.dark .dc-root { --dc-raised: 0 0 0 1px rgba(255,255,255,.08); --dc-floating
 .dc-looking .dc-item[inert], .dc-looking .dc-pane[inert], .dc-looking .dc-side-foot[inert] { opacity: .55; }
 .dc-look > svg { width: 14px; height: 14px; flex: none; }
 .dc-look-title { font-size: 13px; font-weight: 700; color: var(--dc-fg); }
-.dc-look-note { min-width: 0; }
+/* A long note (pages that differ, artboards added since, files left out) wraps inside itself, so the two buttons stay on its line. */
+.dc-look-note { flex: 1 1 280px; min-width: 0; }
 .dc-look .dc-snap-ask { flex: 1 1 280px; min-width: 0; color: var(--dc-fg); }
 .dc-look .dc-btn.dc-mini { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dc-info) 40%, transparent); }
 .dc-look .dc-btn.dc-mini.dc-primary { box-shadow: none; color: var(--dc-accent-fg); }

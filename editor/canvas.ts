@@ -4591,9 +4591,33 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     return row;
   }
 
+  /** "1 file was too large to keep and stays as it is now: hero.mp4"; null when the snapshot kept every file its pages use. */
+  function skippedNote(info: SnapshotInfo): string | null {
+    const skipped = info.skipped ?? [];
+    if (!skipped.length) return null;
+    const names = skipped.length > 3 ? `${skipped.slice(0, 3).join(", ")} ${t("lookSkippedMore", { count: String(skipped.length - 3) })}` : skipped.join(", ");
+    return t(skipped.length === 1 ? "lookSkipped_one" : "lookSkipped_other", { count: String(skipped.length), names });
+  }
+
+  /**
+   * How many artboards the design has now that the snapshot does not: a restore puts its design.json back, so they leave the
+   * canvas (their pages stay in the folder). While looking, the look's own copy of the snapshot is the one compared.
+   */
+  function addedSince(info: SnapshotInfo): number {
+    const lookingAt = looking?.id === info.id ? looking : null;
+    const then = lookingAt ? design?.artboards.map((artboard) => artboard.id) : info.artboards;
+    const now = lookingAt ? (lookingAt.latest ?? lookingAt.live) : design;
+    if (!then || !now) return 0;
+    const kept = new Set(then);
+    return now.artboards.filter((artboard) => !kept.has(artboard.id)).length;
+  }
+
   /** The one question a Restore asks, with its two answers; the same in the round and in the bar. */
   function restoreQuestion(n: number | null, info: SnapshotInfo): HTMLElement[] {
-    const text = el("span", "dc-snap-ask", keptWords(n, info).ask);
+    const left = skippedNote(info);
+    const added = addedSince(info);
+    const leaving = added ? t(added === 1 ? "restoreAdded_one" : "restoreAdded_other", { count: String(added) }) : null;
+    const text = el("span", "dc-snap-ask", [keptWords(n, info).ask, leaving, left ? `${left}.` : null].filter(Boolean).join(" "));
     text.id = `dc-restore-ask-${info.id}`;
     const yes = button(restoring ? t("restoring") : t("restoreAskYes"), null, () => void restoreFrom(n, info), "dc-btn dc-mini dc-primary");
     yes.setAttribute("aria-describedby", text.id);
@@ -4683,7 +4707,8 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
       for (const board of before.artboards) {
         const now = live?.artboards.find((candidate) => candidate.id === board.id);
         if (!now) differs.set(board.id, "gone");
-        else if (now.source !== board.source) differs.set(board.id, "differs");
+        // `source` is the page's own text; a stylesheet, script or image it uses that differs is told apart by the worker.
+        else if (now.source !== board.source || before.filesDiffer?.includes(board.id)) differs.set(board.id, "differs");
       }
       const shown: DesignView = {
         ...(live ?? design!),
@@ -4765,8 +4790,13 @@ export function mountCanvas(options: CanvasOptions): CanvasHandle {
     const title = el("strong", "dc-look-title", heading);
     const count = differs.size;
     const pages = count ? t(count === 1 ? "lookDiffers_one" : "lookDiffers_other", { count: String(count) }) : null;
-    const what = pages ? (tweaksDiffer ? `${pages}, ${t("lookTweaksToo")}` : pages) : tweaksDiffer ? t("lookOnlyTweaks") : t("lookSame");
-    const note = el("span", "dc-look-note", `${what} · ${t("lookReadOnly")}`);
+    // Artboards added since are not on the canvas in the look, and a restore takes them off: never "Nothing differs" then.
+    const added = info ? addedSince(info) : 0;
+    const extra = added ? t(added === 1 ? "lookAdded_one" : "lookAdded_other", { count: String(added) }) : null;
+    const listed = [pages, extra].filter(Boolean).join(", ");
+    const what = listed ? (tweaksDiffer ? `${listed}, ${t("lookTweaksToo")}` : listed) : tweaksDiffer ? t("lookOnlyTweaks") : t("lookSame");
+    const left = info ? skippedNote(info) : null;
+    const note = el("span", "dc-look-note", `${what} · ${left ? `${left} · ` : ""}${t("lookReadOnly")}`);
     const back = button(t("lookBackToNow"), null, () => void endLook(true), "dc-btn dc-mini");
     back.dataset.lookBack = "";
     const restore = button(t("lookRestore"), null, () => info && askRestore(info), "dc-btn dc-mini dc-primary");
