@@ -165,7 +165,14 @@ async function heldFiles(dir: string, strict: boolean): Promise<Held[]> {
       const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
       const info = plainName(entry.name) ? await lstat(path.join(folder, entry.name)) : null;
       if (info?.isDirectory()) await walk(path.join(folder, entry.name), rel, depth + 1);
-      else if (info?.isFile()) out.push({ rel, size: info.size, key: `${info.dev}:${info.ino}` });
+      else if (info?.isFile()) {
+        // A snapshot never keeps more than MAX_USED_FILES; a folder made to hold millions is not walked whole.
+        if (out.length >= MAX_USED_FILES) {
+          if (strict) throw new SnapshotError("That snapshot holds too many files, so it can't be restored.");
+          return;
+        }
+        out.push({ rel, size: info.size, key: `${info.dev}:${info.ino}` });
+      }
       else if (strict) throw new SnapshotError(`${rel} in that snapshot is not a plain file (a link, or an odd name), so it can't be restored.`);
     }
   }
@@ -196,6 +203,10 @@ export async function listSnapshots(root: string, slug: string): Promise<Snapsho
     const dir = path.join(folder, id);
     const meta = await readMeta(dir, id);
     const files = await filesOf(dir).catch(() => []);
+    // Its artboard ids, so the Restore question can say which artboards added since leave the canvas; none when it can't be read.
+    const manifest = await readRegular(path.join(dir, MANIFEST_FILE), 2_000_000)
+      .then((bytes) => manifestSchema.safeParse(safeJson(bytes.toString("utf8"))))
+      .catch(() => null);
     out.push({
       id,
       at: meta.at,
@@ -204,6 +215,7 @@ export async function listSnapshots(root: string, slug: string): Promise<Snapsho
       requests: meta.requests ?? [],
       pages: files.filter((file) => PAGE_NAME.test(file.name)).length,
       ...(meta.skipped?.length ? { skipped: meta.skipped } : {}),
+      ...(manifest?.success ? { artboards: manifest.data.artboards.map((artboard) => artboard.id) } : {}),
     });
   }
   return out;
@@ -216,7 +228,9 @@ function keepableName(rel: string): boolean {
   if (rel === "" || rel === ".." || rel.startsWith("../") || path.isAbsolute(rel) || rel.endsWith(".tmp")) return false;
   const parts = rel.split("/");
   if (parts.some((part) => part.startsWith("."))) return false;
-  return !(parts.length === 1 && (rel === MANIFEST_FILE || rel === TWEAKS_FILE || rel === TWEAKS_CSS || rel === COMMENTS_FILE || PAGE_NAME.test(rel)));
+  // Compared without case: on macOS and Windows Comments.json or HOME.HTML is the same file as comments.json or home.html.
+  const lower = rel.toLowerCase();
+  return !(parts.length === 1 && (lower === MANIFEST_FILE || lower === TWEAKS_FILE || lower === TWEAKS_CSS || lower === COMMENTS_FILE || PAGE_NAME.test(lower)));
 }
 
 /**
@@ -224,12 +238,25 @@ function keepableName(rel: string): boolean {
  * any depth. What a page uses from outside the design (a shared systems/ folder) is not here: other designs use it too.
  * Those over SNAPSHOT_MAX_FILE_BYTES, or that no longer fit under `room`, are `skipped`.
  */
-async function usedFiles(dir: string, contents: ReadonlyMap<string, Buffer>, room: number): Promise<{ plan: { rel: string; abs: string; size: number }[]; skipped: string[] }> {
+async function usedFiles(
+  dir: string,
+  contents: ReadonlyMap<string, Buffer>,
+  room: number,
+  also: readonly string[] = [],
+): Promise<{ plan: { rel: string; abs: string; size: number }[]; skipped: string[] }> {
   const text = contents.get(MANIFEST_FILE);
   const parsed = text ? manifestSchema.safeParse(safeJson(text.toString("utf8"))) : null;
   if (!parsed?.success) return { plan: [], skipped: [] };
   const real = await realpath(dir);
   const found = new Map<string, { abs: string; size: number }>();
+  // Files a restore is about to replace, used by the snapshot's pages if no longer by these: kept too, so Undo brings them back.
+  for (const rel of also) {
+    if (!keepableName(rel)) continue;
+    const used = await resolveInside(real, real, rel).catch(() => null);
+    if (!used || !within(real, used) || path.relative(real, used).split(path.sep).join("/") !== rel) continue;
+    const info = await lstat(used).catch(() => null);
+    if (info?.isFile()) found.set(rel, { abs: used, size: info.size });
+  }
   for (const artboard of parsed.data.artboards) {
     const source = contents.get(artboard.file);
     if (source === undefined) continue;
@@ -276,7 +303,15 @@ function safeJson(text: string): unknown {
  * newest snapshot's copy is a hard link to it where the disk allows, else a copy. Never throws: a snapshot that can't be taken
  * is reported, and what asked for it goes on.
  */
-export function takeSnapshot(root: string, slug: string, kind: string, label: string, now: number): Promise<SnapshotOutcome> {
+export function takeSnapshot(
+  root: string,
+  slug: string,
+  kind: string,
+  label: string,
+  now: number,
+  /** Files inside the design (with "/") to keep as well, whether or not the pages use them: what a restore will replace. */
+  also: readonly string[] = [],
+): Promise<SnapshotOutcome> {
   const dir = designDir(root, slug);
   return serialize(path.join(dir, "#snapshots"), async (): Promise<SnapshotOutcome> => {
     try {
@@ -291,7 +326,7 @@ export function takeSnapshot(root: string, slug: string, kind: string, label: st
         if (total > SNAPSHOT_MAX_BYTES) throw new SnapshotError("The pages are too big to keep a snapshot.");
         contents.set(name, bytes);
       }
-      const { plan, skipped } = await usedFiles(dir, contents, SNAPSHOT_MAX_BYTES - total);
+      const { plan, skipped } = await usedFiles(dir, contents, SNAPSHOT_MAX_BYTES - total, also);
       const folder = path.join(dir, SNAPSHOTS_DIR);
       await mkdirInside(root, folder);
       if (!(await lstat(folder)).isDirectory()) throw new SnapshotError("The snapshots folder is not a folder.");
@@ -492,7 +527,11 @@ export async function snapshotView(root: string, slug: string, id: string): Prom
     return hashes.get(rel)!;
   };
   const differsNow = async (rel: string) => {
-    if (!differ.has(rel)) differ.set(rel, !(await sameBytes(path.join(designDir(root, slug), ...rel.split("/")), await readRegular(heldPath(dir, rel), SNAPSHOT_MAX_FILE_BYTES).catch(() => Buffer.alloc(0)))));
+    if (!differ.has(rel)) {
+      // The live file as the page reaches it, never through a folder that leads out of the design.
+      const live = await resolveInside(designDir(root, slug), designDir(root, slug), rel).catch(() => null);
+      differ.set(rel, !live || !(await sameBytes(live, await readRegular(heldPath(dir, rel), SNAPSHOT_MAX_FILE_BYTES).catch(() => Buffer.alloc(0)))));
+    }
     return differ.get(rel)!;
   };
   const filesDiffer: string[] = [];
@@ -589,8 +628,18 @@ export function restoreSnapshot(
     const { files, manifest, used } = await readSnapshot(source);
     const current = await currentFiles(dir).catch(() => [] as string[]);
     // The pages as they are now, so the restore itself can be undone. Without that copy nothing is changed.
-    const before = await takeSnapshot(root, slug, "restore", "Before restoring", now);
+    // The kept files it will replace are kept too, even ones the pages no longer use: else Undo could not bring them back.
+    const before = await takeSnapshot(
+      root,
+      slug,
+      "restore",
+      "Before restoring",
+      now,
+      used.map((file) => file.rel),
+    );
     if (before.status === "failed") throw new SnapshotError(`The current pages could not be saved first (${before.reason}), so nothing was restored.`);
+    const notKept = ((await readMeta(path.join(dir, SNAPSHOTS_DIR, before.id), before.id)).skipped ?? []).filter((rel) => used.some((file) => file.rel === rel));
+    if (notKept.length) throw new SnapshotError(`${notKept.join(", ")} is too large to save first, so nothing was restored.`);
 
     const folder = path.join(dir, SNAPSHOTS_DIR);
     const staging = path.join(folder, `.restore-${randomBytes(4).toString("hex")}`);

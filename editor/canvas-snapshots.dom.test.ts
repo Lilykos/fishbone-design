@@ -390,3 +390,58 @@ test('T18: a snapshot that left out nothing says nothing about files', async () 
   await c.settle(20)
   assert.ok(!bar(c).textContent!.includes('too large'))
 })
+
+/** The snapshot as it was before two variants were added: the same Home and Pricing as now, and nothing else. */
+const beforeVariants: SnapshotView = {
+  ...before,
+  manifest: { ...before.manifest, artboards: before.manifest.artboards.filter((a) => a.id !== 'faq') },
+  artboards: before.artboards.filter((a) => a.id !== 'faq').map((a) => (a.id === 'pricing' ? { ...a, source: 's-pricing' } : a)),
+}
+const withVariants = (count: number) => ({
+  artboards: [
+    { id: 'home', title: 'Home', file: 'home.html', width: 800, height: 600, html: '<h1>Welcome</h1>', error: null, version: 'v-home', source: 's-home' },
+    { id: 'pricing', title: 'Pricing', file: 'pricing.html', width: 800, height: 600, html: '<h1>Pricing</h1>', error: null, version: 'v-pricing', source: 's-pricing' },
+    ...Array.from({ length: count }, (_, n) => ({ id: `variant-${n}`, title: `Variant ${n}`, file: `variant-${n}.html`, width: 800, height: 600, html: '<h1>V</h1>', error: null, version: `v-${n}`, source: `s-${n}` })),
+  ],
+})
+
+test('T18 review: artboards added since the snapshot are counted in the bar, which never says nothing differs then', async () => {
+  const c = await mount({ before: beforeVariants, ...withVariants(2), snapshots: [info('s1', ['r1.md'], { artboards: ['home', 'pricing'] })] })
+  seeBefore(c).click()
+  await c.settle(30)
+  const text = bar(c).textContent!
+  assert.ok(text.includes(t('lookAdded_other', { count: '2' })), text)
+  assert.ok(!text.includes(t('lookSame')), text)
+  assert.deepEqual(c.$$('.dc-board.dc-differs').map((b) => b.dataset.board), [])
+  // With pages that differ too, both are said.
+  unmount(m)
+  const d = await mount({ ...withVariants(1), snapshots: [info('s1', ['r1.md'])] })
+  seeBefore(d).click()
+  await d.settle(30)
+  assert.ok(bar(d).textContent!.includes(`${t('lookDiffers_other', { count: '2' })}, ${t('lookAdded_one', { count: '1' })}`), bar(d).textContent!)
+})
+
+test('T18 review: the Restore question says the artboards added since leave the canvas, in the bar and from History', async () => {
+  const c = await mount({ before: beforeVariants, ...withVariants(2), snapshots: [info('s1', ['r1.md'], { artboards: ['home', 'pricing'] })] })
+  // From History, without looking: the listing's artboard ids are compared with the design now.
+  restoreButton(c).click()
+  await c.settle()
+  const words = t('restoreAdded_other', { count: '2' })
+  assert.match(words, /leave the canvas; their pages stay in the design's folder, and Undo brings them back/)
+  assert.ok(c.$('.dc-snap-ask')!.textContent!.includes(words), c.$('.dc-snap-ask')!.textContent!)
+  ;(c.$$('.dc-snap button').find((b) => b.textContent === t('cancel')) as HTMLButtonElement).click()
+  await c.settle()
+  seeBefore(c).click()
+  await c.settle(30)
+  ;(bar(c).querySelector('button.dc-primary') as HTMLButtonElement).click()
+  await c.settle()
+  const ask = bar(c).querySelector('.dc-snap-ask')!.textContent!
+  assert.ok(ask.startsWith(t('restoreAsk', { n: '1' })), ask)
+  assert.ok(ask.includes(words), ask)
+  // A snapshot that has every artboard the design has now says nothing about it.
+  unmount(m)
+  const d = await mount({ before: beforeVariants, snapshots: [info('s1', ['r1.md'], { artboards: ['home', 'pricing'] })] })
+  restoreButton(d).click()
+  await d.settle()
+  assert.ok(!d.$('.dc-snap-ask')!.textContent!.includes('leave'), d.$('.dc-snap-ask')!.textContent!)
+})

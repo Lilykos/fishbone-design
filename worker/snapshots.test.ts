@@ -660,3 +660,93 @@ test('the answers through the worker carry the left-out files and the pages that
   assert.equal(readFileSync(design(root, 'css/tokens.css'), 'utf8'), ':root{--c:red}')
   await worker.deactivate()
 })
+
+test('T18 review: three pages share panel.css and a round changes only it; See before marks all three with the old stylesheet, Restore puts it back and Undo brings the new one again', async () => {
+  const root = makeRoot([])
+  mkdirSync(design(root, 'panel-directions'), { recursive: true })
+  writeFileSync(design(root, 'design.json'), specOf('a.html', 'b.html', 'c.html'))
+  for (const name of ['a.html', 'b.html', 'c.html']) writeFileSync(design(root, name), page2('panel-directions/panel.css'))
+  writeFileSync(design(root, 'panel-directions/panel.css'), 'h1{color:red}')
+  const id = idOf(await snapshotBefore(root, 'minimal', 'comments', '', T0))
+  writeFileSync(design(root, 'panel-directions/panel.css'), 'h1{color:blue}')
+  const view = await snapshotView(root, 'minimal', id)
+  assert.deepEqual(view.filesDiffer, ['p0', 'p1', 'p2'])
+  for (const artboard of ['p0', 'p1', 'p2']) {
+    const html = (await snapshotPage(root, 'minimal', id, artboard)).html!
+    assert.match(html, /color:red/)
+    assert.ok(!/color:blue/.test(html))
+  }
+  const { before } = await restoreSnapshot(root, 'minimal', id, T0 + 60_000)
+  assert.equal(readFileSync(design(root, 'panel-directions/panel.css'), 'utf8'), 'h1{color:red}')
+  await restoreSnapshot(root, 'minimal', before, T0 + 120_000)
+  assert.equal(readFileSync(design(root, 'panel-directions/panel.css'), 'utf8'), 'h1{color:blue}')
+})
+
+test('T18 review: "Before restoring" keeps a file the restore replaces even when the pages no longer use it, so Undo brings it back', async () => {
+  const root = makeRoot([])
+  mkdirSync(design(root), { recursive: true })
+  writeFileSync(design(root, 'design.json'), specOf('a.html'))
+  writeFileSync(design(root, 'a.html'), page2('old.css'))
+  writeFileSync(design(root, 'old.css'), 'h1{color:red}')
+  const id = idOf(await takeSnapshot(root, 'minimal', 'comments', 'Before 1 comment', T0))
+  // The agent moved the page to new.css and reused old.css for something else.
+  writeFileSync(design(root, 'a.html'), page2('new.css'))
+  writeFileSync(design(root, 'new.css'), 'h1{color:green}')
+  writeFileSync(design(root, 'old.css'), 'p{margin:0}')
+  const { before } = await restoreSnapshot(root, 'minimal', id, T0 + 60_000)
+  assert.equal(readFileSync(design(root, 'old.css'), 'utf8'), 'h1{color:red}')
+  assert.equal(readFileSync(heldIn(root, before, 'old.css'), 'utf8'), 'p{margin:0}')
+  await restoreSnapshot(root, 'minimal', before, T0 + 120_000)
+  assert.equal(readFileSync(design(root, 'old.css'), 'utf8'), 'p{margin:0}')
+  assert.equal(readFileSync(design(root, 'new.css'), 'utf8'), 'h1{color:green}')
+})
+
+test('T18 review: pruning the oldest snapshots by count keeps the bytes a newer snapshot links to', async () => {
+  const root = makeRoot([])
+  richDesign(root)
+  writeFileSync(design(root, 'img/logo.png'), Buffer.alloc(1024, 5))
+  const ids: string[] = []
+  for (let n = 0; n < SNAPSHOT_KEEP + 3; n++) {
+    writeFileSync(design(root, 'b.html'), page2('panel.css') + `<img src="img/logo.png"><p>${n}</p>`)
+    ids.push(idOf(await takeSnapshot(root, 'minimal', 'fix', `Before ${n}`, T0 + n * 1000)))
+  }
+  assert.deepEqual(snapshotsOf(root), ids.slice(3))
+  const newest = lstatSync(heldIn(root, ids.at(-1)!, 'img/logo.png'))
+  assert.equal(newest.nlink, SNAPSHOT_KEEP, 'one disk file for the 20 left, none for the ones that went')
+  assert.deepEqual([...readFileSync(heldIn(root, ids[3]!, 'img/logo.png'))], [...Buffer.alloc(1024, 5)])
+})
+
+test('T18 review: on a disk that ignores case, Comments.json or HOME.HTML is never kept as a page\'s file nor written by a restore', async () => {
+  const root = makeRoot([])
+  mkdirSync(design(root), { recursive: true })
+  writeFileSync(design(root, 'design.json'), specOf('a.html'))
+  writeFileSync(design(root, 'a.html'), '<img src="Comments.JSON"><img src="B.HTML"><link rel="stylesheet" href="s.css">')
+  writeFileSync(design(root, 'Comments.JSON'), '{}')
+  writeFileSync(design(root, 'B.HTML'), 'x')
+  writeFileSync(design(root, 's.css'), 'a{}')
+  const id = idOf(await takeSnapshot(root, 'minimal', 'comments', 'Before 1 comment', T0))
+  assert.deepEqual(readdirSync(heldIn(root, id)), ['s.css'])
+  writeFileSync(heldIn(root, id, 'Design.JSON'), '{"version":1}')
+  await assert.rejects(restoreSnapshot(root, 'minimal', id, T0 + 1000), /not a file a design keeps/)
+})
+
+test('T18 review: a kept file is compared with the live one only inside the design, never through a folder that links out', async () => {
+  const root = makeRoot([])
+  richDesign(root)
+  const id = idOf(await takeSnapshot(root, 'minimal', 'comments', 'Before 1 comment', T0))
+  const outside = mkdtempSync(path.join(tmpdir(), 'dc-outside-'))
+  mkdirSync(path.join(outside, 'deep'))
+  writeFileSync(path.join(outside, 'tokens.css'), ':root{--c:red}')
+  writeFileSync(path.join(outside, 'deep/app.js'), 'console.log(1)')
+  rmSync(design(root, 'css'), { recursive: true })
+  symlinkSync(outside, design(root, 'css'))
+  // The same bytes sit outside, but the live page cannot reach them, so the pages count as different.
+  assert.deepEqual((await snapshotView(root, 'minimal', id)).filesDiffer, ['p0', 'p1'])
+})
+
+test('T18 review: the listing names each snapshot\'s artboards, so Restore can say which ones added since leave the canvas', async () => {
+  const root = makeRoot([])
+  richDesign(root)
+  await takeSnapshot(root, 'minimal', 'comments', 'Before 1 comment', T0)
+  assert.deepEqual((await listSnapshots(root, 'minimal'))[0]!.artboards, ['p0', 'p1'])
+})

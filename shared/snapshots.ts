@@ -33,6 +33,8 @@ export interface SnapshotInfo {
   pages: number;
   /** Files its pages use that were too large to keep, so a restore does not bring them back; absent when none. */
   skipped?: string[];
+  /** The ids of the artboards its design.json lists, so a Restore can say which artboards added since leave the canvas; absent from an older worker. */
+  artboards?: string[];
 }
 
 /** What the person is told when a request went out without a snapshot of the pages as they were. */
