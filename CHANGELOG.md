@@ -27,8 +27,9 @@
   Tablet and Desktop are one click away, the keyboard works on the handle, and Undo brings the old width back.
 - **See before and Restore:** the pages are kept just before each request that changes a design. History shows
   **See before** on each round, a read-only look at the pages as they were with the ones that differ marked, and
-  **Restore**, which first keeps the pages as they are now so it can be undone. The newest 20 rounds are kept, in
-  the design's `.snapshots/` folder.
+  **Restore**, which first keeps the pages as they are now so it can be undone. The stylesheets, scripts and
+  images the pages use from the design's own folder are kept and restored with them, and the look says which
+  artboards were added since. The newest 20 rounds are kept, in the design's `.snapshots/` folder.
 - **Export:** **Export PNG** in an artboard's menu (its size label, or a right-click) saves a 2x picture of the whole
   artboard. **Export as HTML** in the design's menu saves the design as one file that opens in any browser and
   prints one artboard per page, which is how to get a PDF.

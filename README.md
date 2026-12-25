@@ -62,7 +62,8 @@ More on the canvas:
   sideways and text cut off by its box. Click a finding to see its element; **Add as comment** sends it with the rest.
 - **Export:** the canvas's design menu exports a design as a zip to import elsewhere, or with **Export as HTML** as
   one file that opens in any browser and prints one artboard per page (print it to get a PDF).
-- **History:** the pages are kept before every request that changes a design. Under Review, each round has
+- **History:** the pages, and the stylesheets, scripts and images they use from the design's folder, are kept
+  before every request that changes a design. Under Review, each round has
   **See before**, a read-only look at the pages as they were, and **Restore**, which can be undone.
 - **Navigate:** scroll to pan, `Cmd/Ctrl`+scroll to zoom, `+` and `-` to zoom, `0` to fit, `1` for 100%, `Shift+G` for the layout grid.
   `Cmd/Ctrl+Z` undoes moves, resizes and text edits.
