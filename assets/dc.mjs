@@ -9361,8 +9361,10 @@ async function inlineHtml(html, htmlFile, allowedRoot, options = {}) {
     if (!collect && ++references > MAX_INLINED_FILES) throw new PageBudgetError("page_too_many_files", `${name} refers to files more than ${MAX_INLINED_FILES} times`);
     const relative = fileNameOf(stripQuery(reference));
     let file;
-    const given = options.overrides?.get(path2.resolve(fromDir, relative));
-    if (given) file = path2.resolve(fromDir, relative);
+    const asNamed = path2.resolve(fromDir, relative);
+    const given = options.overrides?.get(asNamed);
+    const provided = !given && options.provide?.has(asNamed) === true;
+    if (given || provided) file = asNamed;
     else {
       try {
         file = await resolveInside(allowedRoot, fromDir, relative);
@@ -9379,6 +9381,7 @@ async function inlineHtml(html, htmlFile, allowedRoot, options = {}) {
     if (!read2) {
       read2 = (async () => {
         if (given) return given;
+        if (provided) return options.provide.read(file).then((bytes2) => bytes2 && bytes2.length <= MAX_ASSET_BYTES ? bytes2 : null, () => null);
         try {
           const info = await stat(file);
           if (!info.isFile() || info.size > MAX_ASSET_BYTES) return null;
