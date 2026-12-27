@@ -77,7 +77,7 @@ async function checkReports(pages: Array<{ html: string; width?: number }>): Pro
   try {
     const file = join(dir, 'checks.html')
     writeFileSync(file, outer)
-    const chrome = execFile(CHROME!, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${join(dir, 'profile')}`, `file://${file}`])
+    const chrome = execFile(CHROME!, ['--headless=new', '--use-mock-keychain', '--password-store=basic', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${join(dir, 'profile')}`, `file://${file}`])
     try {
       for (let waited = 0; answers.some((answer) => !answer) && waited < 45_000; waited += 100) await new Promise((resolve) => setTimeout(resolve, 100))
     } finally {

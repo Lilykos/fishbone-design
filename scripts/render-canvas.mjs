@@ -20,5 +20,5 @@ if (real) {
   process.exit(0);
 }
 const chrome = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-execFileSync(chrome, ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=2", `--window-size=${width},${height}`, `--virtual-time-budget=${budget}`, `--screenshot=${resolve(out)}`, `file://${join(dir, "index.html")}#theme=${theme}&scene=${encodeURIComponent(scene)}`], { stdio: "ignore" });
+execFileSync(chrome, ["--headless=new", "--use-mock-keychain", "--password-store=basic", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=2", `--window-size=${width},${height}`, `--virtual-time-budget=${budget}`, `--screenshot=${resolve(out)}`, `file://${join(dir, "index.html")}#theme=${theme}&scene=${encodeURIComponent(scene)}`], { stdio: "ignore" });
 console.log(out);

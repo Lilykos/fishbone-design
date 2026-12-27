@@ -53,7 +53,7 @@ async function loadInChrome(file: string, profile: string): Promise<void> {
   let failure: unknown = null
   for (let attempt = 0; attempt < 3; attempt++) {
     const dumped = await new Promise<string | null>((resolve) =>
-      execFile(CHROME!, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, '--virtual-time-budget=3000', '--dump-dom', `file://${file}`], { timeout: 60_000, maxBuffer: 32 << 20 }, (error, stdout) => {
+      execFile(CHROME!, ['--headless=new', '--use-mock-keychain', '--password-store=basic', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, '--virtual-time-budget=3000', '--dump-dom', `file://${file}`], { timeout: 60_000, maxBuffer: 32 << 20 }, (error, stdout) => {
         if (!error || String(stdout).includes('<html')) return resolve(String(stdout))
         failure = error
         resolve(null)
@@ -69,7 +69,7 @@ async function loadInChrome(file: string, profile: string): Promise<void> {
  * server) until `done()` is true, then closes Chrome. For pages that navigate after they have loaded.
  */
 async function runInChrome(file: string, profile: string, done: () => boolean): Promise<void> {
-  const chrome = execFile(CHROME!, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, `file://${file}`])
+  const chrome = execFile(CHROME!, ['--headless=new', '--use-mock-keychain', '--password-store=basic', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, `file://${file}`])
   try {
     for (let waited = 0; !done() && waited < 30_000; waited += 100) await new Promise((resolve) => setTimeout(resolve, 100))
   } finally {
@@ -326,7 +326,7 @@ test('N6: in Chrome, a Space held in an artboard turns a drag on an element into
 /** Opens one HTML file in headless Chrome for its virtual time to run out, and returns the DOM it dumps. */
 function dumpInChrome(file: string, profile: string): Promise<string> {
   return new Promise<string>((resolve, reject) =>
-    execFile(CHROME!, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, '--virtual-time-budget=3000', '--dump-dom', `file://${file}`], { timeout: 60_000, maxBuffer: 32 << 20 }, (error, stdout) =>
+    execFile(CHROME!, ['--headless=new', '--use-mock-keychain', '--password-store=basic', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, '--virtual-time-budget=3000', '--dump-dom', `file://${file}`], { timeout: 60_000, maxBuffer: 32 << 20 }, (error, stdout) =>
       // Chrome can die in its own shutdown after it has dumped the page: the page is complete then, as loadInChrome treats it.
       error && !String(stdout).includes('<html') ? reject(error) : resolve(stdout)),
   )

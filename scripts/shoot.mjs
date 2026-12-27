@@ -8,7 +8,7 @@ import { join } from "node:path";
 export async function shootWhenReady({ page, out, width, height, settleMs = 400, scale = 2 }) {
   const dir = mkdtempSync(join(tmpdir(), "shoot-"));
   const chrome = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-  const child = spawn(chrome, ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--remote-debugging-port=0", `--user-data-dir=${join(dir, "profile")}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  const child = spawn(chrome, ["--headless=new", "--use-mock-keychain", "--password-store=basic", "--disable-gpu", "--hide-scrollbars", "--remote-debugging-port=0", `--user-data-dir=${join(dir, "profile")}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
   const endpoint = await new Promise((done, fail) => {
     let seen = "";
     child.stderr.on("data", (chunk) => {

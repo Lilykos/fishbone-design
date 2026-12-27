@@ -75,7 +75,7 @@ test('#79: in Chrome, a status update leaves focus on the brief and on the Stop 
     const file = join(dir, 'index.html')
     writeFileSync(file, `<!doctype html><meta charset="utf-8"><body><script type="module">${code}</script>`)
     const dom = await new Promise<string>((done, fail) =>
-      execFile(CHROME, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${join(dir, 'profile')}`, '--virtual-time-budget=8000', '--dump-dom', `file://${file}`], { timeout: 60_000, maxBuffer: 16 * 1024 * 1024 }, (error, out) =>
+      execFile(CHROME, ['--headless=new', '--use-mock-keychain', '--password-store=basic', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${join(dir, 'profile')}`, '--virtual-time-budget=8000', '--dump-dom', `file://${file}`], { timeout: 60_000, maxBuffer: 16 * 1024 * 1024 }, (error, out) =>
         // Chrome sometimes dies in its own teardown after the page has been dumped: the dump is what counts.
         error && !out.includes('</html>') ? fail(error) : done(out)),
     )

@@ -16,7 +16,7 @@ const SEND_MS = 60_000
 /** Runs `use` with a page of a fresh headless Chrome. Chrome is closed, and its profile removed, afterwards. */
 export async function withChrome<T>(use: (send: Send) => Promise<T>): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), 'dc-chrome-'))
-  const chrome = spawn(CHROME!, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${join(dir, 'profile')}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+  const chrome = spawn(CHROME!, ['--headless=new', '--use-mock-keychain', '--password-store=basic', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${join(dir, 'profile')}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
   const exited = new Promise<void>((resolve) => {
     chrome.once('exit', () => resolve())
     // A Chrome that could not start reports it here, not as an exit; it ends the test as a failure below.
