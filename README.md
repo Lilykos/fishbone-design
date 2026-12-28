@@ -7,7 +7,12 @@ designs as HTML artboards in `fishbone-design/`; you look at them side by side o
 change, move things, fix text and tune values, and the agent revises. The designs are files in your repo,
 so the agent that drew them can build them too.
 
-![The fishbone Design canvas in Orca: four artboards of a tea shop landing page, the floating toolbar, and the Review thread on the right with a comment Claude has resolved and one waiting to be sent.](docs/images/canvas-review-dark.png)
+[![Watch the 54-second fishbone Design preview. A pinned comment asks the agent to make the ticket button orange.](https://lilykos.github.io/fishbone-design/media/poster.jpg)](https://lilykos.github.io/fishbone-design/#demo)
+
+**[Watch the narrated demo (0:54)](https://lilykos.github.io/fishbone-design/#demo)** · [Explore the features](https://lilykos.github.io/fishbone-design/#features) · [Download the MP4](https://lilykos.github.io/fishbone-design/media/demo.mp4)
+
+Follow a festival site from its first brief to a build request. The video previews Studio, Compare and
+in-panel model controls. The [installation guide](https://lilykos.github.io/fishbone-design/#install) covers the released v1.1.0 plugin.
 
 A port of the MIT-licensed Paseo plugin
 [paseo-design-canvas](https://github.com/961853266hyt/paseo-plugins/tree/main/plugins/design-canvas)
@@ -20,6 +25,8 @@ Run `orca plugin install Lilykos/fishbone-design`, then approve the access Orca 
 newer. Open the **fishbone Design** panel from the right sidebar to start.
 
 ## Use it
+
+![The fishbone Design canvas in Orca: four artboards of a tea shop landing page, the floating toolbar, and the Review thread on the right with a comment Claude has resolved and one waiting to be sent.](docs/images/canvas-review-dark.png)
 
 1. **Start a design.** Open the **fishbone Design** panel in the right sidebar (the status bar item and **Design: Open panel** do the same; or press `Cmd/Ctrl+Alt+G` for
    **Design: Open canvas**, which creates `fishbone-design/canvas.design.json` the first time). Describe what you want,
