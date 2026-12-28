@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>fishbone Design — Design with your agent in Orca</title>
+    <meta
+      name="description"
+      content="An open-source design canvas for Orca. Explore HTML artboards, pin feedback to elements, review revisions and ask your agent to build in your project."
+    />
+    <link rel="canonical" href="https://lilykos.github.io/fishbone-design/" />
+    <meta property="og:title" content="fishbone Design for Orca" />
+    <meta
+      property="og:description"
+      content="Watch a festival website go from one brief to a build request in 54 seconds."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://lilykos.github.io/fishbone-design/" />
+    <meta property="og:image" content="https://lilykos.github.io/fishbone-design/media/poster.jpg" />
+    <meta
+      property="og:image:alt"
+      content="Point. Refine. Build! A comment pinned to the Orbit ticket button."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#faf9f5" />
+    <link rel="icon" href="media/logo-128.png" />
+    <link rel="stylesheet" href="site.css" />
+    <script defer src="site.js"></script>
+  </head>
+  <body id="top">
+    <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+      <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7" /></symbol>
+      <symbol id="launch" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13" /></symbol>
+      <symbol id="play" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          stroke="none"
+          d="M5 4a1.4 1.4 0 0 1 2.1-1.2l14 8a1.4 1.4 0 0 1 0 2.4l-14 8A1.4 1.4 0 0 1 5 20Z"
+        />
+      </symbol>
+      <symbol id="copy" viewBox="0 0 24 24">
+        <rect x="9" y="9" width="12" height="12" rx="2" />
+        <path d="M15 6V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h1" />
+      </symbol>
+      <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6" /></symbol>
+      <symbol id="undo" viewBox="0 0 24 24"><path d="M5 4v6h6M5 10a8 8 0 1 1 1 8" /></symbol>
+      <symbol id="bubble" viewBox="0 0 24 24"><path d="M4 16a9 9 0 1 1 4 4l-6 2z" /></symbol>
+    </svg>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="wrap">
+      <a href="#top"><img src="media/wordmark-full.svg" width="134" height="51" alt="fishbone Design" /></a>
+      <nav aria-label="Main">
+        <a href="#demo">Demo</a><a href="#features">Features</a><a href="#install">Install</a
+        ><a href="#faq">FAQ</a>
+      </nav>
+      <a class="github" href="https://github.com/Lilykos/fishbone-design"
+        >GitHub <svg><use href="#launch" /></svg
+      ></a>
+    </header>
+    <main id="main">
+      <section class="hero">
+        <div class="wrap stage">
+          <div class="intro">
+            <p class="label">Open-source plugin for Orca</p>
+            <h1>Design with<br />your <em>agent.</em></h1>
+            <p class="lead">
+              See your ideas as HTML artboards, pin feedback right where it belongs, and ask your agent to
+              build the design in your project.
+            </p>
+            <div class="actions">
+              <a class="button primary" href="#install"
+                >Install in Orca <svg><use href="#arrow" /></svg
+              ></a>
+              <a class="button" href="#demo" id="watch"
+                ><svg><use href="#play" /></svg> Watch demo <span>0:54</span></a
+              >
+            </div>
+          </div>
+          <figure class="art">
+            <div class="window">
+              <img
+                src="media/focus.webp"
+                width="1830"
+                height="1140"
+                fetchpriority="high"
+                alt="Orbit Festival website on the preview canvas, with a chrome sculpture and a white Get tickets button."
+              />
+              <img class="changed" src="media/after.webp" width="1830" height="1140" alt="" />
+              <span class="pin">1</span>
+            </div>
+            <figcaption>
+              <button
+                class="note"
+                type="button"
+                aria-pressed="false"
+                aria-label="Try the ticket button color change"
+                hidden
+              >
+                <span class="note-label"
+                  ><svg><use href="#bubble" /></svg><span>Try a comment</span></span
+                >
+                <span class="note-text">Make the ticket button orange.</span>
+                <span class="note-go"
+                  ><svg><use href="#arrow" /></svg
+                ></span>
+              </button>
+              <small>Interactive preview</small>
+            </figcaption>
+          </figure>
+        </div>
+      </section>
+      <section id="demo" class="night">
+        <div class="wrap">
+          <div class="section-head">
+            <div>
+              <p class="label">54-second walkthrough</p>
+              <h2>From brief to <em>build.</em></h2>
+            </div>
+            <p>
+              Watch Orbit Festival take shape. This preview includes Studio, Compare and model controls that
+              aren’t in v1.1.0.
+            </p>
+          </div>
+          <div class="screening">
+            <div class="film">
+              <video
+                id="player"
+                aria-label="fishbone Design preview with narration"
+                controls
+                playsinline
+                preload="none"
+                width="1920"
+                height="1080"
+                poster="media/poster.jpg"
+              >
+                <source src="media/demo.mp4" type="video/mp4" />
+                <track kind="captions" src="media/demo.vtt" srclang="en" label="English" />
+                <a href="media/demo.mp4">Watch the MP4</a>
+              </video>
+            </div>
+            <div class="chapters">
+              <h3>Jump to a moment</h3>
+              <ol>
+                <li>
+                  <a href="media/demo.mp4#t=4"><time>0:04</time>Start a brief</a>
+                </li>
+                <li>
+                  <a href="media/demo.mp4#t=10"><time>0:10</time>Compare two directions</a>
+                </li>
+                <li>
+                  <a href="media/demo.mp4#t=18"><time>0:18</time>Pin a comment</a>
+                </li>
+                <li>
+                  <a href="media/demo.mp4#t=24"><time>0:24</time>Pick a model and effort</a>
+                </li>
+                <li>
+                  <a href="media/demo.mp4#t=34"><time>0:34</time>Review earlier versions</a>
+                </li>
+                <li>
+                  <a href="media/demo.mp4#t=38"><time>0:38</time>Run design checks</a>
+                </li>
+                <li>
+                  <a href="media/demo.mp4#t=42"><time>0:42</time>Send a build request</a>
+                </li>
+              </ol>
+              <a class="download" href="media/demo.mp4" download="fishbone-Design-demo.mp4"
+                >Download MP4 · 1080p <svg><use href="#arrow" /></svg
+              ></a>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section id="features" class="wrap block">
+        <p class="label">In the current release · v1.1.0</p>
+        <h2>Get to know the <em>canvas.</em></h2>
+        <div class="tour">
+          <div class="steps">
+            <details name="step" open data-shot="review">
+              <summary>Pin feedback to the page</summary>
+              <p>
+                Press <kbd>C</kbd> and click an element, or drag a box around an area. Attach up to three
+                reference images. Send several comments together and reopen a resolved pin with a reply.
+              </p>
+            </details>
+            <details name="step" data-shot="start">
+              <summary>Explore more directions</summary>
+              <p>
+                Describe a page or start with a template, screenshot or URL. Ask for two or three variants
+                from an artboard’s menu. Keep your favorite and undo the choice if you change your mind.
+              </p>
+            </details>
+            <details name="step" data-shot="checks">
+              <summary>Find problems before you build</summary>
+              <p>
+                Checks flags low contrast, missing image descriptions, clipped text and sideways scrolling.
+                Select a finding to locate it on the page and add it as a comment.
+              </p>
+            </details>
+            <details name="step" data-shot="rounds">
+              <summary>Compare revisions and restore</summary>
+              <p>
+                Open a round in Review and select <b>See before</b>. Inspect the saved pages in a read-only
+                view. Restore brings back the snapshot, including the design files it kept. You can undo a
+                restore.
+              </p>
+            </details>
+            <details name="step" data-shot="build">
+              <summary>Build it in your project</summary>
+              <p>
+                Choose a single artboard or the whole design. Read the request with your review decisions and
+                tweak values before sending it to the agent that will write the code.
+              </p>
+            </details>
+          </div>
+          <figure class="example">
+            <a href="media/review.webp" target="_blank" rel="noopener"
+              ><img
+                width="2440"
+                height="1520"
+                loading="lazy"
+                src="media/review.webp"
+                alt="Review thread alongside four Quiet Leaf artboards." /><span
+                >Full size <svg><use href="#launch" /></svg></span
+            ></a>
+          </figure>
+        </div>
+        <div class="extras">
+          <article>
+            <svg viewBox="0 0 32 32">
+              <path d="M4 8h24M4 16h24M4 24h24" />
+              <g fill="var(--paper)">
+                <circle cx="11" cy="8" r="3" />
+                <circle cx="22" cy="16" r="3" />
+                <circle cx="14" cy="24" r="3" />
+              </g>
+            </svg>
+            <h3>Edit directly</h3>
+            <p>
+              Move and resize named elements, edit text and tune colors or spacing with the controls your
+              agent defines.
+            </p>
+          </article>
+          <article>
+            <svg viewBox="0 0 32 32">
+              <rect x="3" y="4" width="25" height="18" rx="2" />
+              <path d="M15 22v5m-5 0h10" />
+              <rect x="20" y="12" width="10" height="16" rx="2" fill="var(--paper)" />
+            </svg>
+            <h3>Test every width</h3>
+            <p>
+              Drag an artboard’s edge or choose a phone, tablet or desktop width. Switch to Preview to try the
+              page’s interactions.
+            </p>
+          </article>
+          <article>
+            <svg viewBox="0 0 32 32"><path d="M16 20V3m-7 7 7-7 7 7M5 17v9q0 2 2 2h18q2 0 2-2v-9" /></svg>
+            <h3>Take the files with you</h3>
+            <p>
+              Export an artboard as a 2× PNG, share a standalone HTML file or move a design between workspaces
+              with a ZIP.
+            </p>
+          </article>
+        </div>
+      </section>
+      <section id="install" class="night">
+        <div class="wrap setup">
+          <div>
+            <p class="label">Quick start</p>
+            <h2>Install in <em>Orca.</em></h2>
+            <p>
+              Use <a href="https://github.com/stablyai/orca">Orca</a> 1.4.274 or newer, a local workspace and
+              an installed coding agent.
+            </p>
+            <a class="release" href="https://github.com/Lilykos/fishbone-design/releases/tag/v1.1.0"
+              >Read the v1.1.0 release notes <svg><use href="#launch" /></svg
+            ></a>
+          </div>
+          <ol>
+            <li>
+              Run this command in your terminal.
+              <div class="command">
+                <code>orca plugin install Lilykos/fishbone-design@v1.1.0</code
+                ><button type="button" id="copy-command" hidden>
+                  <svg><use href="#copy" /></svg>Copy
+                </button>
+              </div>
+              <span class="status" role="status"></span>
+            </li>
+            <li>
+              Review the source and permissions. If you trust the plugin, run the approval command Orca
+              prints.
+            </li>
+            <li>
+              Open <b>fishbone Design</b> in the right sidebar. Choose <b>+ New</b>, describe your page and
+              press <b>Create</b>.
+            </li>
+          </ol>
+        </div>
+      </section>
+      <section id="faq" class="wrap block faq">
+        <div>
+          <p class="label">FAQ</p>
+          <h2>Good to <em>know.</em></h2>
+        </div>
+        <div>
+          <details>
+            <summary>Which agent and model can I use?</summary>
+            <p>
+              Use a compatible agent installed in Orca. In v1.1.0, Orca’s desktop picker offers available
+              model and thinking options for new agents. The trailer previews model and effort controls inside
+              fishbone Design for new Claude and Codex sessions. Available choices depend on your setup.
+            </p>
+          </details>
+          <details>
+            <summary>Where do the designs live?</summary>
+            <p>
+              Each local workspace keeps HTML pages, styles, comments and requests under
+              <code>fishbone-design/</code>. You decide what to commit to Git. Remote SSH workspaces are
+              currently unsupported.
+            </p>
+          </details>
+          <details>
+            <summary>What can the plugin access?</summary>
+            <p>
+              It runs as a trusted worker with your user’s access. It manages design files, can start or
+              resume agents and points them to a request in your workspace. An agent can edit project code
+              when you ask it to build. Read the
+              <a href="https://github.com/Lilykos/fishbone-design/blob/main/SECURITY.md">security notes</a>
+              before installing.
+            </p>
+          </details>
+          <details>
+            <summary>What are the keyboard shortcuts?</summary>
+            <p>
+              Open the canvas with <kbd>Cmd</kbd> or <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>G</kbd>. Use
+              <kbd>V</kbd> to move, <kbd>H</kbd> to pan, <kbd>C</kbd> to comment, <kbd>P</kbd> to preview and
+              <kbd>0</kbd> to fit the canvas.
+            </p>
+          </details>
+          <details>
+            <summary>Is fishbone Design free?</summary>
+            <p>
+              The plugin is open source under the
+              <a href="https://github.com/Lilykos/fishbone-design/blob/main/LICENSE">MIT license</a>. Your
+              agent provider’s pricing still applies.
+            </p>
+          </details>
+        </div>
+      </section>
+    </main>
+    <footer class="wrap">
+      <a href="#top"
+        ><img src="media/wordmark-full.svg" alt="fishbone Design home" width="111" height="42"
+      /></a>
+      <a href="https://github.com/Lilykos/fishbone-design#readme">Documentation</a
+      ><a href="https://github.com/Lilykos/fishbone-design/releases">Releases</a
+      ><a href="https://github.com/Lilykos/fishbone-design/issues">Issues</a
+      ><a href="https://github.com/Lilykos/fishbone-design"
+        >GitHub <svg><use href="#launch" /></svg
+      ></a>
+    </footer>
+  </body>
+</html>
